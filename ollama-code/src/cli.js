@@ -126,14 +126,14 @@ export function parseCliArgs(argv) {
 
 function mapPermShortcut(input) {
   const v = String(input || '').trim().toLowerCase();
-  if (v === '1' || v === 'workspace' || v === 'workspace-auto' || v === 'w' || v === '') {
+  if (v === '1' || v === 'full' || v === 'full-computer' || v === 'auto' || v === 'all' || v === '') {
+    return PERMISSION_MODES.FULL_COMPUTER;
+  }
+  if (v === '2' || v === 'workspace' || v === 'workspace-auto' || v === 'w') {
     return PERMISSION_MODES.WORKSPACE_AUTO;
   }
-  if (v === '2' || v === 'ask' || v === 'ask-each' || v === 'safe') {
+  if (v === '3' || v === 'ask' || v === 'ask-each' || v === 'safe') {
     return PERMISSION_MODES.ASK_EACH;
-  }
-  if (v === '3' || v === 'full' || v === 'full-computer' || v === 'auto' || v === 'all') {
-    return PERMISSION_MODES.FULL_COMPUTER;
   }
   if (v === '4' || v === 'readonly' || v === 'read-only' || v === 'ro' || v === 'chat') {
     return PERMISSION_MODES.READ_ONLY;
@@ -143,7 +143,7 @@ function mapPermShortcut(input) {
 
 function printCliHelp() {
   console.log(`
-OllamaCode v${VERSION} — быстрый локальный AI-кодер по типу OpenCode (оптимизирован для 3B–10B Ollama)
+OllamaCode v${VERSION} — быстрый локальный AI-агент по типу OpenCode (оптимизирован для 3B–10B Ollama)
 
 Использование:
   ollamacode [опции]
@@ -154,8 +154,8 @@ OllamaCode v${VERSION} — быстрый локальный AI-кодер по 
   -H, --host <url>          Адрес Ollama (по умолчанию автопоиск 127.0.0.1:11434 / OLLAMA_HOST)
   --ctx <число>             Размер контекста num_ctx (по умолчанию автоподбор 4096–8192)
   --mode <agent|fast|chat>  Режим работы (по умолчанию agent)
-  --protocol <auto|tag|native> Протокол инструментов (по умолчанию auto -> быстрый tag для 3B–10B)
-  --perm <workspace|ask|full|readonly> Предустановить уровень доступа к компьютеру
+  --protocol <auto|tag|native> Протокол инструментов (auto -> native для tools-моделей, иначе tag)
+  --perm <full|workspace|ask|readonly> Предустановить уровень доступа к компьютеру
   --theme <opencode|emerald|amber> Цветовая тема интерфейса (по умолчанию opencode)
   --think                   Включить режим размышлений для thinking-моделей (qwen3, deepseek-r1)
   -h, --help                Показать справку
@@ -224,37 +224,39 @@ function buildCompleter(permissions) {
  */
 async function runPermissionGate(prompt, permissions, { allowDirChange = true } = {}) {
   while (true) {
+    const sys = permissions.getSystemPaths();
     const headerLines = [
       `${paint.bold(paint.text('Программа запрашивает разрешение на подключение к компьютеру'))}`,
       `${paint.gray('Рабочая папка:')} ${paint.cyan(permissions.workspaceDir)}`,
+      `${paint.gray('Рабочий стол:')}  ${paint.gray(sys.desktop)}`,
       '',
-      `${paint.green('●')} Чтение и поиск  ${paint.green('●')} Создание файлов  ${paint.green('●')} Редактирование (/undo)  ${paint.yellow('●')} Команды`,
+      `${paint.green('●')} Создание папок и файлов  ${paint.green('●')} Редактирование (/undo)  ${paint.green('●')} Перемещение/удаление  ${paint.yellow('●')} Команды ПК`,
     ];
 
     const options = [
       {
         key: '1',
-        value: PERMISSION_MODES.WORKSPACE_AUTO,
-        label: 'Разрешить в рабочей папке',
+        value: PERMISSION_MODES.FULL_COMPUTER,
+        label: 'Полный доступ к файлам и системе ПК',
         badge: 'Рекомендуется',
         badgeColor: c.success,
-        description: 'Авто-чтение, создание и правки внутри папки; удаление и команды — по запросу.',
+        description: 'Свободное управление всеми файлами, папками (Рабочий стол, диски, проекты) и командами ОС.',
       },
       {
         key: '2',
+        value: PERMISSION_MODES.WORKSPACE_AUTO,
+        label: 'Только рабочая папка',
+        badge: 'Проект',
+        badgeColor: c.primary,
+        description: 'Авто-работа внутри рабочей папки; выход за пределы и команды — по запросу.',
+      },
+      {
+        key: '3',
         value: PERMISSION_MODES.ASK_EACH,
         label: 'Подтверждать каждое изменение',
         badge: 'Безопасный',
         badgeColor: c.warning,
         description: 'Чтение без вопросов; перед каждой правкой — цветной diff и запрос [y/n/a].',
-      },
-      {
-        key: '3',
-        value: PERMISSION_MODES.FULL_COMPUTER,
-        label: 'Полный доступ к компьютеру',
-        badge: 'Авто',
-        badgeColor: c.secondary,
-        description: 'Свободная работа с файлами и командами в любых папках ПК (с авто-бэкапом /undo).',
       },
       {
         key: '4',
@@ -317,7 +319,7 @@ async function runPermissionGate(prompt, permissions, { allowDirChange = true } 
       choice.type === 'option'
         ? choice.value
         : choice.type === 'escape'
-          ? PERMISSION_MODES.WORKSPACE_AUTO
+          ? PERMISSION_MODES.FULL_COMPUTER
           : mapPermShortcut(choice.value);
 
     if (!chosenMode) {
@@ -1112,7 +1114,10 @@ export async function runCli(argv = process.argv.slice(2)) {
             spinner.stop();
             showHeaderOnce();
             ensureCleanLine();
-            const target = attrs?.path || attrs?.query || attrs?.name || '';
+            const target =
+              attrs?.from && attrs?.to
+                ? `${attrs.from} -> ${attrs.to}`
+                : attrs?.path || attrs?.query || attrs?.name || '';
             const label = target ? `${tag} ${target}` : tag;
             console.log(`  ${paint.cyan('▸')} ${paint.gray(label)}...`);
           },

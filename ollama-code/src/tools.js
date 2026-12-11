@@ -214,6 +214,14 @@ export function applySmartEdit(originalContent, args) {
   const eol = detectEol(originalContent);
   const contentLf = normalizeLf(originalContent);
 
+  // Strategy 0: Append text to end of file
+  if (args.append) {
+    const addition = normalizeLf(args.new_text ?? args.content ?? '');
+    const sep = contentLf.length > 0 && !contentLf.endsWith('\n') ? '\n' : '';
+    const updated = `${contentLf}${sep}${addition}`.replace(/\n/g, eol);
+    return { ok: true, updated, strategy: 'append' };
+  }
+
   // Strategy 1: Line-range edit (super reliable for 3B models!)
   const startLine = args.start_line ? Number(args.start_line) : null;
   const endLine = args.end_line ? Number(args.end_line) : startLine;
@@ -329,15 +337,16 @@ export function applySmartEdit(originalContent, args) {
  */
 export class UndoManager {
   constructor() {
-    this.history = []; // stack of { id, ts, action, filePath, existedBefore, beforeContent, afterContent, diff }
+    this.history = []; // stack of { id, ts, action, filePath, fromPath?, existedBefore, beforeContent, afterContent, diff }
   }
 
-  record({ action, filePath, existedBefore, beforeContent, afterContent, diff }) {
+  record({ action, filePath, fromPath = null, existedBefore, beforeContent, afterContent, diff }) {
     const entry = {
       id: this.history.length + 1,
       ts: new Date().toISOString(),
       action,
       filePath,
+      fromPath,
       existedBefore,
       beforeContent,
       afterContent,
@@ -352,6 +361,27 @@ export class UndoManager {
       return { ok: false, message: 'Нет изменений для отката.' };
     }
     const last = this.history.pop();
+
+    if (last.action === 'mkdir') {
+      try {
+        await fsp.rmdir(last.filePath);
+        return { ok: true, entry: last, message: `Удалена созданная папка: ${last.filePath}` };
+      } catch (err) {
+        return { ok: false, entry: last, message: `Не удалось удалить папку ${last.filePath} (возможно, она уже не пуста): ${err.message}` };
+      }
+    }
+
+    if (last.action === 'move' && last.fromPath) {
+      await fsp.mkdir(path.dirname(last.fromPath), { recursive: true });
+      await fsp.rename(last.filePath, last.fromPath);
+      return { ok: true, entry: last, message: `Возвращено обратно: ${last.filePath} -> ${last.fromPath}` };
+    }
+
+    if (last.action === 'copy') {
+      await fsp.rm(last.filePath, { recursive: true, force: true });
+      return { ok: true, entry: last, message: `Удалена копия: ${last.filePath}` };
+    }
+
     if (last.existedBefore) {
       await fsp.mkdir(path.dirname(last.filePath), { recursive: true });
       await fsp.writeFile(last.filePath, last.beforeContent ?? '', 'utf8');
@@ -399,6 +429,9 @@ export class ToolExecutor {
       case 'search_files': return 'search';
       case 'write_file': return 'write';
       case 'edit_file': return 'edit';
+      case 'create_folder': return 'mkdir';
+      case 'move_file': return 'move';
+      case 'copy_file': return 'copy';
       case 'delete_file': return 'delete';
       case 'run_command': return 'run';
       default: return 'run';
@@ -410,8 +443,38 @@ export class ToolExecutor {
    */
   async preview(toolName, args = {}) {
     const action = this.getPermissionAction(toolName);
-    const targetPath = args.path ? this.permissions.resolveTargetPath(args.path) : this.permissions.workspaceDir;
+    const primaryInput = args.path || args.from || args.source || '';
+    const targetPath = primaryInput
+      ? this.permissions.resolveTargetPath(primaryInput)
+      : this.permissions.workspaceDir;
     const displayPath = this.permissions.formatDisplayPath(targetPath);
+
+    if (toolName === 'create_folder') {
+      return {
+        action,
+        targetPath,
+        displayPath,
+        summary: `Создание папки ${targetPath}`,
+        diff: null,
+      };
+    }
+
+    if (toolName === 'move_file' || toolName === 'copy_file') {
+      const destInput = args.to || args.destination || args.dest || '';
+      const destPath = destInput ? this.permissions.resolveTargetPath(destInput) : this.permissions.workspaceDir;
+      const destDisplay = this.permissions.formatDisplayPath(destPath);
+      return {
+        action,
+        targetPath,
+        secondaryPath: destPath,
+        displayPath: `${displayPath} -> ${destDisplay}`,
+        summary:
+          toolName === 'move_file'
+            ? `Перемещение / переименование ${displayPath} -> ${destDisplay}`
+            : `Копирование ${displayPath} -> ${destDisplay}`,
+        diff: null,
+      };
+    }
 
     if (toolName === 'write_file') {
       let existed = false;
@@ -428,7 +491,7 @@ export class ToolExecutor {
         action,
         targetPath,
         displayPath,
-        summary: existed ? `Перезапись файла ${displayPath}` : `Создание файла ${displayPath}`,
+        summary: existed ? `Перезапись файла ${targetPath}` : `Создание файла ${targetPath}`,
         existed,
         diff,
       };
@@ -443,7 +506,7 @@ export class ToolExecutor {
             action,
             targetPath,
             displayPath,
-            summary: `Редактирование ${displayPath}`,
+            summary: `Редактирование ${targetPath}`,
             previewError: res.error,
             diff: null,
           };
@@ -453,7 +516,7 @@ export class ToolExecutor {
           action,
           targetPath,
           displayPath,
-          summary: `Редактирование ${displayPath} (${res.strategy})`,
+          summary: `Редактирование ${targetPath} (${res.strategy})`,
           diff,
         };
       } catch (err) {
@@ -461,7 +524,7 @@ export class ToolExecutor {
           action,
           targetPath,
           displayPath,
-          summary: `Редактирование ${displayPath}`,
+          summary: `Редактирование ${targetPath}`,
           previewError: `Файл не найден: ${displayPath} (${err.code || err.message})`,
           diff: null,
         };
@@ -470,8 +533,13 @@ export class ToolExecutor {
 
     if (toolName === 'delete_file') {
       let before = null;
+      let isDir = false;
       try {
-        before = await fsp.readFile(targetPath, 'utf8');
+        const st = await fsp.stat(targetPath);
+        isDir = st.isDirectory();
+        if (!isDir) {
+          before = await fsp.readFile(targetPath, 'utf8');
+        }
       } catch {
         before = null;
       }
@@ -479,7 +547,7 @@ export class ToolExecutor {
         action,
         targetPath,
         displayPath,
-        summary: `Удаление файла ${displayPath}`,
+        summary: isDir ? `Удаление папки ${targetPath}` : `Удаление файла ${targetPath}`,
         diff: before !== null ? computeCompactDiff(before, null, { maxLines: 25 }) : null,
       };
     }
@@ -513,6 +581,9 @@ export class ToolExecutor {
       case 'read_file': return this._readFile(args);
       case 'write_file': return this._writeFile(args);
       case 'edit_file': return this._editFile(args);
+      case 'create_folder': return this._createFolder(args);
+      case 'move_file': return this._moveFile(args);
+      case 'copy_file': return this._copyFile(args);
       case 'delete_file': return this._deleteFile(args);
       case 'list_files': return this._listFiles(args);
       case 'search_files': return this._searchFiles(args);
@@ -602,6 +673,11 @@ export class ToolExecutor {
     await fsp.mkdir(path.dirname(absPath), { recursive: true });
     await fsp.writeFile(absPath, content, 'utf8');
 
+    // Verify real filesystem write succeeded
+    if (!fs.existsSync(absPath)) {
+      return { ok: false, displayPath: display, fullPath: absPath, output: `Не удалось подтвердить создание файла: ${absPath}` };
+    }
+
     const diff = computeCompactDiff(beforeContent, content);
     this.undo.record({
       action: existedBefore ? 'overwrite' : 'create',
@@ -616,10 +692,129 @@ export class ToolExecutor {
     return {
       ok: true,
       displayPath: display,
+      fullPath: absPath,
       diff,
       output: existedBefore
-        ? `Файл обновлён: ${display} (+${diff.added}/-${diff.removed}, всего ${pluralLinesRu(lineCount)})`
-        : `Файл создан: ${display} (${pluralLinesRu(lineCount)})`,
+        ? `Файл обновлён: ${display} (+${diff.added}/-${diff.removed}, всего ${pluralLinesRu(lineCount)}) [${absPath}]`
+        : `Файл создан: ${display} (${pluralLinesRu(lineCount)}) [${absPath}]`,
+    };
+  }
+
+  async _createFolder(args) {
+    const rawPath = args.path || args.dir || args.name || '';
+    if (!rawPath) return { ok: false, output: 'Ошибка: не указан path для создания папки.' };
+    const absPath = this.permissions.resolveTargetPath(rawPath);
+    const display = this.permissions.formatDisplayPath(absPath);
+
+    const existedBefore = fs.existsSync(absPath);
+    if (existedBefore) {
+      const st = await fsp.stat(absPath);
+      if (!st.isDirectory()) {
+        return { ok: false, displayPath: display, fullPath: absPath, output: `Путь ${display} уже существует и это файл, а не папка.` };
+      }
+      return { ok: true, displayPath: display, fullPath: absPath, output: `Папка уже существует: ${display} [${absPath}]` };
+    }
+
+    await fsp.mkdir(absPath, { recursive: true });
+    if (!fs.existsSync(absPath)) {
+      return { ok: false, displayPath: display, fullPath: absPath, output: `Не удалось подтвердить создание папки: ${absPath}` };
+    }
+
+    this.undo.record({
+      action: 'mkdir',
+      filePath: absPath,
+      existedBefore: false,
+      beforeContent: null,
+      afterContent: null,
+      diff: null,
+    });
+
+    return {
+      ok: true,
+      displayPath: display,
+      fullPath: absPath,
+      output: `Папка создана: ${display} [${absPath}]`,
+    };
+  }
+
+  async _moveFile(args) {
+    const fromRaw = args.from || args.source || args.path || '';
+    const toRaw = args.to || args.destination || args.dest || '';
+    if (!fromRaw || !toRaw) {
+      return { ok: false, output: 'Ошибка: укажите from и to для перемещения/переименования.' };
+    }
+    const fromAbs = this.permissions.resolveTargetPath(fromRaw);
+    const toAbs = this.permissions.resolveTargetPath(toRaw);
+    const fromDisplay = this.permissions.formatDisplayPath(fromAbs);
+    const toDisplay = this.permissions.formatDisplayPath(toAbs);
+
+    if (!fs.existsSync(fromAbs)) {
+      return { ok: false, output: `Источник не найден: ${fromDisplay} [${fromAbs}]` };
+    }
+
+    await fsp.mkdir(path.dirname(toAbs), { recursive: true });
+    try {
+      await fsp.rename(fromAbs, toAbs);
+    } catch (err) {
+      if (err.code === 'EXDEV') {
+        // Cross-drive move on Windows (e.g. C:\ -> D:\)
+        await fsp.cp(fromAbs, toAbs, { recursive: true });
+        await fsp.rm(fromAbs, { recursive: true, force: true });
+      } else {
+        throw err;
+      }
+    }
+
+    this.undo.record({
+      action: 'move',
+      filePath: toAbs,
+      fromPath: fromAbs,
+      existedBefore: false,
+      beforeContent: null,
+      afterContent: null,
+      diff: null,
+    });
+
+    return {
+      ok: true,
+      displayPath: `${fromDisplay} -> ${toDisplay}`,
+      fullPath: toAbs,
+      output: `Перемещено: ${fromDisplay} -> ${toDisplay} [${toAbs}]`,
+    };
+  }
+
+  async _copyFile(args) {
+    const fromRaw = args.from || args.source || args.path || '';
+    const toRaw = args.to || args.destination || args.dest || '';
+    if (!fromRaw || !toRaw) {
+      return { ok: false, output: 'Ошибка: укажите from и to для копирования.' };
+    }
+    const fromAbs = this.permissions.resolveTargetPath(fromRaw);
+    const toAbs = this.permissions.resolveTargetPath(toRaw);
+    const fromDisplay = this.permissions.formatDisplayPath(fromAbs);
+    const toDisplay = this.permissions.formatDisplayPath(toAbs);
+
+    if (!fs.existsSync(fromAbs)) {
+      return { ok: false, output: `Источник не найден: ${fromDisplay} [${fromAbs}]` };
+    }
+
+    await fsp.mkdir(path.dirname(toAbs), { recursive: true });
+    await fsp.cp(fromAbs, toAbs, { recursive: true });
+
+    this.undo.record({
+      action: 'copy',
+      filePath: toAbs,
+      existedBefore: false,
+      beforeContent: null,
+      afterContent: null,
+      diff: null,
+    });
+
+    return {
+      ok: true,
+      displayPath: `${fromDisplay} -> ${toDisplay}`,
+      fullPath: toAbs,
+      output: `Скопировано: ${fromDisplay} -> ${toDisplay} [${toAbs}]`,
     };
   }
 
@@ -641,7 +836,7 @@ export class ToolExecutor {
     }
 
     if (res.updated === beforeContent) {
-      return { ok: true, displayPath: display, output: `Файл ${display} уже содержит нужный текст (без изменений).` };
+      return { ok: true, displayPath: display, fullPath: absPath, output: `Файл ${display} уже содержит нужный текст (без изменений).` };
     }
 
     await fsp.writeFile(absPath, res.updated, 'utf8');
@@ -658,9 +853,10 @@ export class ToolExecutor {
     return {
       ok: true,
       displayPath: display,
+      fullPath: absPath,
       diff,
       strategy: res.strategy,
-      output: `Файл изменён: ${display} (+${diff.added}/-${diff.removed})`,
+      output: `Файл изменён: ${display} (+${diff.added}/-${diff.removed}) [${absPath}]`,
     };
   }
 
@@ -673,16 +869,16 @@ export class ToolExecutor {
     try {
       stat = await fsp.stat(absPath);
     } catch {
-      return { ok: false, output: `Файл не найден: ${display}` };
+      return { ok: false, output: `Файл или папка не найдены: ${display}` };
     }
 
     if (stat.isDirectory()) {
-      const entries = await fsp.readdir(absPath);
-      if (entries.length > 0) {
-        return { ok: false, output: `Папка ${display} не пуста (${entries.length} элементов).` };
+      // Never allow deleting filesystem root!
+      if (path.dirname(absPath) === absPath) {
+        return { ok: false, output: `Запрещено удалять корневой диск: ${absPath}` };
       }
-      await fsp.rmdir(absPath);
-      return { ok: true, displayPath: display, output: `Пустая папка удалена: ${display}` };
+      await fsp.rm(absPath, { recursive: true, force: true });
+      return { ok: true, displayPath: display, fullPath: absPath, output: `Папка удалена: ${display} [${absPath}]` };
     }
 
     const beforeBuf = await fsp.readFile(absPath);
@@ -701,7 +897,7 @@ export class ToolExecutor {
       });
     }
 
-    return { ok: true, displayPath: display, output: `Файл удалён: ${display}` };
+    return { ok: true, displayPath: display, fullPath: absPath, output: `Файл удалён: ${display} [${absPath}]` };
   }
 
   async _listFiles(args) {
@@ -829,6 +1025,12 @@ export class ToolExecutor {
       for (const entry of entries) {
         if (matches.length >= maxMatches || filesScanned >= maxFiles) return;
         const full = path.join(dir, entry.name);
+        const nameHit = regex ? regex.test(entry.name) : entry.name.toLowerCase().includes(lowerQuery);
+        if (nameHit) {
+          const rel = this.permissions.formatDisplayPath(full).replace(/\\/g, '/');
+          matches.push(`${rel}${entry.isDirectory() ? '/' : ''} [имя совпало]`);
+          if (matches.length >= maxMatches) return;
+        }
         if (entry.isDirectory()) {
           if (!IGNORED_DIRS.has(entry.name)) await walk(full);
         } else {
@@ -867,7 +1069,12 @@ export class ToolExecutor {
       let killedByTimeout = false;
       const maxBuf = 24000;
 
-      const child = spawn(command, {
+      const execCmd =
+        process.platform === 'win32' && !/^\s*chcp\b/i.test(command)
+          ? `chcp 65001>nul & ${command}`
+          : command;
+
+      const child = spawn(execCmd, {
         cwd: this.permissions.workspaceDir,
         env: process.env,
         shell: true,

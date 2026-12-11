@@ -278,19 +278,18 @@ export function renderPermissionDialog(workspaceDir) {
     `${paint.bold(paint.text('Программа запрашивает разрешение на подключение к компьютеру'))}`,
     `${paint.gray('Рабочая папка:')} ${paint.cyan(workspaceDir)}`,
     '',
-    `${paint.gray('Операции с файловой системой:')}`,
-    `  ${paint.green('●')} Чтение файлов и поиск по проекту`,
-    `  ${paint.green('●')} Создание новых файлов и папок`,
-    `  ${paint.green('●')} Редактирование и изменение файлов ${paint.gray('(авто-бэкап для /undo)')}`,
-    `  ${paint.yellow('●')} Удаление файлов и запуск команд в терминале`,
+    `${paint.gray('Полное управление компьютером:')}`,
+    `  ${paint.green('●')} Создание, чтение, копирование и перемещение любых файлов и папок`,
+    `  ${paint.green('●')} Редактирование и удаление файлов/папок ${paint.gray('(авто-бэкап /undo)')}`,
+    `  ${paint.yellow('●')} Запуск программ, PowerShell/cmd/bash и системных команд`,
     '',
     `${paint.bold(paint.text('Выберите уровень доступа:'))}`,
-    `  ${paint.cyan('[1]')} ${paint.bold('Разрешить в рабочей папке')} ${paint.badge('Рекомендуется', c.success)}`,
-    `      ${paint.gray('Авто-чтение, создание и правки внутри папки; удаление и команды — по запросу.')}`,
-    `  ${paint.cyan('[2]')} ${paint.bold('Подтверждать каждое изменение')} ${paint.badge('Безопасный', c.warning)}`,
+    `  ${paint.cyan('[1]')} ${paint.bold('Полный доступ к файлам и системе ПК')} ${paint.badge('Рекомендуется', c.success)}`,
+    `      ${paint.gray('Свободная работа со всеми папками (Рабочий стол, диски, проекты) и командами ПК.')}`,
+    `  ${paint.cyan('[2]')} ${paint.bold('Только рабочая папка')} ${paint.badge('Проект', c.primary)}`,
+    `      ${paint.gray('Авто-работа внутри рабочей папки; выход за пределы и команды — по запросу.')}`,
+    `  ${paint.cyan('[3]')} ${paint.bold('Подтверждать каждое изменение')} ${paint.badge('Безопасный', c.warning)}`,
     `      ${paint.gray('Чтение без вопросов; перед каждой правкой — цветной diff и запрос [y/n/a].')}`,
-    `  ${paint.cyan('[3]')} ${paint.bold('Полный доступ к компьютеру')} ${paint.badge('Авто', c.secondary)}`,
-    `      ${paint.gray('Создание, редактирование, удаление файлов и команды в любых папках ПК (с /undo).')}`,
     `  ${paint.cyan('[4]')} ${paint.bold('Только чтение / режим чата')}`,
     `      ${paint.gray('Запись и команды отключены (можно включить позже командой /perm).')}`,
     `  ${paint.gray('[d] Изменить рабочую папку перед стартом')}`,
@@ -386,18 +385,22 @@ export function renderAssistantHeader(modelName) {
 export function renderToolStatusLine({ call, preview, result }) {
   const icon = result.ok ? `${c.success}✓${c.reset}` : result.denied ? `${c.warning}⊘${c.reset}` : `${c.danger}✗${c.reset}`;
   const toolColors = {
+    create_folder: c.success,
+    write_file: c.success,
+    edit_file: c.success,
+    move_file: c.accent,
+    copy_file: c.accent,
     read_file: c.primary,
     list_files: c.primary,
     search_files: c.secondary,
-    write_file: c.success,
-    edit_file: c.success,
     delete_file: c.danger,
     run_command: c.warning,
   };
   const toolColor = toolColors[call.name] || c.primary;
   const firstLine = (result.output || '').split('\n')[0];
   const badge = paint.badge(call.name, toolColor);
-  const target = preview.displayPath ? ` ${paint.bold(paint.text(preview.displayPath))}` : '';
+  const shownPath = result.fullPath || preview.displayPath || '';
+  const target = shownPath ? ` ${paint.bold(paint.text(shownPath))}` : '';
   return `  ${icon} ${badge}${target} ${c.border}—${c.reset} ${paint.gray(firstLine)}`;
 }
 

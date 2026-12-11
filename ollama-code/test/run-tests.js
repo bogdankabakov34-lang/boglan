@@ -15,6 +15,8 @@ import {
 import {
   PERMISSION_MODES,
   PermissionManager,
+  expandPath,
+  getSystemPaths,
   isDangerousCommand,
 } from '../src/permissions.js';
 import {
@@ -28,6 +30,8 @@ import {
   StreamingToolParser,
   buildSystemPrompt,
   chooseProtocol,
+  detectActionIntent,
+  extractFallbackToolCalls,
 } from '../src/protocol.js';
 import { ContextManager, estimateTokens } from '../src/context.js';
 import { AgentEngine } from '../src/agent.js';
@@ -161,18 +165,37 @@ describe('PermissionManager & filesystem safety', () => {
       assert.equal(pm.evaluate('read', { targetPath: 'a.js' }).decision, 'allow');
       assert.equal(pm.evaluate('write', { targetPath: 'a.js' }).decision, 'ask');
 
-      // Full-computer: outside writes and normal commands allowed; catastrophic still asks
+      // Full-computer: outside writes, mkdir/move/copy and normal commands allowed; catastrophic still asks
       pm.setMode(PERMISSION_MODES.FULL_COMPUTER);
       assert.equal(pm.evaluate('write', { targetPath: outsidePath }).decision, 'allow');
+      assert.equal(pm.evaluate('mkdir', { targetPath: outsidePath }).decision, 'allow');
+      assert.equal(pm.evaluate('move', { targetPath: outsidePath, secondaryPath: path.join(tmp, 'moved.txt') }).decision, 'allow');
+      assert.equal(pm.evaluate('copy', { targetPath: outsidePath, secondaryPath: path.join(tmp, 'copied.txt') }).decision, 'allow');
       assert.equal(pm.evaluate('run', { command: 'node -v' }).decision, 'allow');
       assert.equal(pm.evaluate('run', { command: 'format C:' }).decision, 'ask');
 
-      // Read-only: denies all writes/edits/deletes/commands
+      // Read-only: denies all writes/edits/deletes/mkdir/move/copy/commands
       pm.setMode(PERMISSION_MODES.READ_ONLY);
       assert.equal(pm.evaluate('read', { targetPath: 'a.js' }).decision, 'allow');
       assert.equal(pm.evaluate('write', { targetPath: 'a.js' }).decision, 'deny');
+      assert.equal(pm.evaluate('mkdir', { targetPath: 'dir1' }).decision, 'deny');
       assert.equal(pm.evaluate('edit', { targetPath: 'a.js' }).decision, 'deny');
       assert.equal(pm.evaluate('run', { command: 'echo hi' }).decision, 'deny');
+
+      // Path expansion (~, %ENVVAR%, quotes) & system paths
+      process.env.OLLAMACODE_TEST_DIR = tmp;
+      assert.equal(expandPath('"%OLLAMACODE_TEST_DIR%/sub"'), `${tmp}/sub`);
+      assert.ok(expandPath('~/Desktop').startsWith(os.homedir()));
+      delete process.env.OLLAMACODE_TEST_DIR;
+
+      const sysPaths = getSystemPaths(tmp);
+      assert.equal(sysPaths.workspace, tmp);
+      assert.ok(sysPaths.desktop.includes('Desktop'));
+      assert.ok(sysPaths.documents.includes('Documents'));
+
+      // Smart Russian & English OS shortcut path resolution
+      assert.equal(pm.resolveTargetPath('Рабочий стол/тест'), path.resolve(sysPaths.desktop, 'тест'));
+      assert.equal(pm.resolveTargetPath('Desktop/note.txt'), path.resolve(sysPaths.desktop, 'note.txt'));
     } finally {
       await fsp.rm(tmp, { recursive: true, force: true });
     }
@@ -261,6 +284,58 @@ describe('Tools, smart 3B-10B edits, diffs, @file & UndoManager', () => {
     }
   });
 
+  it('supports create_folder, move_file, copy_file, edit append, filename search, recursive delete & undo', async () => {
+    const tmp = await makeTempDir();
+    try {
+      const pm = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.FULL_COMPUTER });
+      const undo = new UndoManager();
+      const tools = new ToolExecutor({ permissions: pm, undoManager: undo });
+
+      // 1. create_folder (nested)
+      const mkRes = await tools.execute('create_folder', { path: 'docs/notes' });
+      assert.equal(mkRes.ok, true);
+      assert.equal(fs.existsSync(path.join(tmp, 'docs/notes')), true);
+      assert.ok(mkRes.fullPath.endsWith(path.join('docs', 'notes')));
+
+      // 2. write_file + append via edit_file
+      const wRes = await tools.execute('write_file', { path: 'docs/notes/todo.txt', content: 'Строка 1' });
+      assert.equal(wRes.ok, true);
+      const aRes = await tools.execute('edit_file', { path: 'docs/notes/todo.txt', append: true, new_text: 'Строка 2' });
+      assert.equal(aRes.ok, true);
+      assert.equal(aRes.strategy, 'append');
+      assert.equal(await fsp.readFile(path.join(tmp, 'docs/notes/todo.txt'), 'utf8'), 'Строка 1\nСтрока 2');
+
+      // 3. copy_file & move_file + filename search
+      const cpRes = await tools.execute('copy_file', { from: 'docs/notes/todo.txt', to: 'docs/todo-copy.txt' });
+      assert.equal(cpRes.ok, true);
+      assert.equal(fs.existsSync(path.join(tmp, 'docs/todo-copy.txt')), true);
+
+      const mvRes = await tools.execute('move_file', { from: 'docs/todo-copy.txt', to: 'docs/todo-renamed.txt' });
+      assert.equal(mvRes.ok, true);
+      assert.equal(fs.existsSync(path.join(tmp, 'docs/todo-copy.txt')), false);
+      assert.equal(fs.existsSync(path.join(tmp, 'docs/todo-renamed.txt')), true);
+
+      const nameSearch = await tools.execute('search_files', { query: 'todo-renamed' });
+      assert.equal(nameSearch.ok, true);
+      assert.match(nameSearch.output, /todo-renamed\.txt \[имя совпало\]/);
+
+      // Undo move & copy
+      const uMove = await undo.undoLast();
+      assert.equal(uMove.ok, true);
+      assert.equal(fs.existsSync(path.join(tmp, 'docs/todo-copy.txt')), true);
+      const uCopy = await undo.undoLast();
+      assert.equal(uCopy.ok, true);
+      assert.equal(fs.existsSync(path.join(tmp, 'docs/todo-copy.txt')), false);
+
+      // 4. Recursive delete_file on non-empty directory
+      const delDir = await tools.execute('delete_file', { path: 'docs' });
+      assert.equal(delDir.ok, true);
+      assert.equal(fs.existsSync(path.join(tmp, 'docs')), false);
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
   it('preserves CRLF line endings on Windows-style files', () => {
     const winFile = 'line1\r\nline2\r\nline3\r\n';
     const res = applySmartEdit(winFile, { old_text: 'line2', new_text: 'LINE_TWO' });
@@ -291,7 +366,11 @@ describe('StreamingToolParser (zero-lag & 1-char chunk stress test)', () => {
       '<grep query="msg" path="." />\n' +
       '<run>node demo.js</run>\n' +
       '<delete path="tmp.txt" />\n' +
+      '<mkdir path="new_dir" />\n' +
+      '<move from="a.txt" to="b.txt" />\n' +
+      '<copy from="b.txt" to="c.txt" />\n' +
       '<tool name="read_file">{"path":"package.json"}</tool>\n' +
+      '<tool_call>{"name":"create_folder","arguments":{"path":"qwen_dir"}}</tool_call>\n' +
       'Готово!';
 
     // Feed 1 character at a time!
@@ -305,8 +384,9 @@ describe('StreamingToolParser (zero-lag & 1-char chunk stress test)', () => {
     assert.ok(joinedText.includes('Готово!'));
     assert.ok(!joinedText.includes('<write'));
     assert.ok(!joinedText.includes('</edit>'));
+    assert.ok(!joinedText.includes('<tool_call>'));
 
-    assert.equal(calls.length, 8);
+    assert.equal(calls.length, 12);
     assert.deepEqual(calls[0], { name: 'list_files', arguments: { path: 'src', depth: 2 } });
     assert.deepEqual(calls[1], { name: 'read_file', arguments: { path: 'app.js', start_line: 1, end_line: 50 } });
     assert.equal(calls[2].name, 'write_file');
@@ -318,18 +398,45 @@ describe('StreamingToolParser (zero-lag & 1-char chunk stress test)', () => {
     assert.deepEqual(calls[4], { name: 'search_files', arguments: { query: 'msg', path: '.' } });
     assert.deepEqual(calls[5], { name: 'run_command', arguments: { command: 'node demo.js' } });
     assert.deepEqual(calls[6], { name: 'delete_file', arguments: { path: 'tmp.txt' } });
-    assert.deepEqual(calls[7], { name: 'read_file', arguments: { path: 'package.json' } });
+    assert.deepEqual(calls[7], { name: 'create_folder', arguments: { path: 'new_dir' } });
+    assert.deepEqual(calls[8], { name: 'move_file', arguments: { from: 'a.txt', to: 'b.txt' } });
+    assert.deepEqual(calls[9], { name: 'copy_file', arguments: { from: 'b.txt', to: 'c.txt' } });
+    assert.deepEqual(calls[10], { name: 'read_file', arguments: { path: 'package.json' } });
+    assert.deepEqual(calls[11], { name: 'create_folder', arguments: { path: 'qwen_dir' } });
   });
 
-  it('keeps system prompt ultra-compact (<260 tokens for 3B-10B speed)', () => {
+  it('keeps system prompt compact, prefers native tools when supported, extracts JSON fallbacks & detects action intent', () => {
     const tagPrompt = buildSystemPrompt({ protocol: 'tag', mode: 'agent', workspaceDir: '/app' });
     const nativePrompt = buildSystemPrompt({ protocol: 'native', mode: 'agent', workspaceDir: '/app' });
     const chatPrompt = buildSystemPrompt({ protocol: 'none', mode: 'chat', workspaceDir: '/app' });
-    assert.ok(estimateTokens(tagPrompt) < 260, `Tag prompt too big: ${estimateTokens(tagPrompt)}`);
-    assert.ok(estimateTokens(nativePrompt) < 180);
+    assert.ok(estimateTokens(tagPrompt) < 340, `Tag prompt too big: ${estimateTokens(tagPrompt)}`);
+    assert.ok(estimateTokens(nativePrompt) < 260, `Native prompt too big: ${estimateTokens(nativePrompt)}`);
     assert.ok(estimateTokens(chatPrompt) < 60);
-    assert.equal(chooseProtocol({ requested: 'auto', mode: 'agent', model: { paramsB: 7.6, supportsTools: true } }), 'tag');
-    assert.equal(chooseProtocol({ requested: 'native', mode: 'agent', model: { paramsB: 7.6, supportsTools: true } }), 'native');
+
+    // Native tools default for tool-capable models in agent mode; tag for non-tool models or fast mode
+    assert.equal(chooseProtocol({ requested: 'auto', mode: 'agent', model: { paramsB: 7.6, supportsTools: true } }), 'native');
+    assert.equal(chooseProtocol({ requested: 'auto', mode: 'agent', model: { paramsB: 7.6, supportsTools: false } }), 'tag');
+    assert.equal(chooseProtocol({ requested: 'auto', mode: 'fast', model: { paramsB: 7.6, supportsTools: true } }), 'tag');
+    assert.equal(chooseProtocol({ requested: 'tag', mode: 'agent', model: { paramsB: 7.6, supportsTools: true } }), 'tag');
+
+    // Fallback JSON tool-call extraction (fenced, bare, flat JSON & alias args)
+    const fromFence = extractFallbackToolCalls('Хорошо:\n```json\n{"name":"write_file","arguments":{"file_path":"note.txt","text":"Привет"}}\n```');
+    assert.equal(fromFence[0].name, 'write_file');
+    assert.equal(fromFence[0].arguments.path, 'note.txt');
+    assert.equal(fromFence[0].arguments.content, 'Привет');
+    const fromBare = extractFallbackToolCalls('{"name":"mkdir","arguments":{"path":"demo"}}');
+    assert.deepEqual(fromBare, [{ name: 'create_folder', arguments: { path: 'demo' } }]);
+    const fromFlat = extractFallbackToolCalls('{"tool":"create_folder","folder":"flat_dir"}');
+    assert.equal(fromFlat[0].name, 'create_folder');
+    assert.equal(fromFlat[0].arguments.path, 'flat_dir');
+
+    // Action intent detection
+    assert.equal(detectActionIntent('создай папку тест'), true);
+    assert.equal(detectActionIntent('создай текстовый файл привет.txt на рабочем столе'), true);
+    assert.equal(detectActionIntent('удали папку old'), true);
+    assert.equal(detectActionIntent('запусти node -v'), true);
+    assert.equal(detectActionIntent('что такое замыкания в JavaScript?'), false);
+    assert.equal(detectActionIntent('привет, как дела?'), false);
   });
 });
 
@@ -545,6 +652,56 @@ describe('AgentEngine end-to-end workflows (Tag, Native fallback, Permissions, A
       assert.equal(res.toolExecutions, 1); // Executed once, blocked on repeat!
       assert.ok(notices.some((n) => n.includes('Защита от зацикливания')));
       assert.ok(text.includes('папка пуста'));
+    } finally {
+      client.destroy();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('catches idle text-only "Готово!" replies via Anti-Idle Guard and forces real disk creation', async () => {
+    const tmp = await makeTempDir();
+    let step = 0;
+    const mock = createMockOllamaServer({
+      customChatHandler: (body) => {
+        step++;
+        const last = body.messages[body.messages.length - 1];
+        if (step === 1) {
+          // Model lies / idles without calling any tool!
+          return { content: 'Готово! Я создал папку test-folder и файл note.txt.' };
+        }
+        if (step === 2 && last.content.includes('НИЧЕГО не создано')) {
+          // After Anti-Idle Guard nudge, model executes real tools!
+          return {
+            tool_calls: [
+              { id: 'tc_dir', function: { name: 'create_folder', arguments: { path: 'test-folder' } } },
+              { id: 'tc_file', function: { name: 'write_file', arguments: { path: 'test-folder/note.txt', content: 'Реальный файл!' } } },
+            ],
+          };
+        }
+        return { content: 'Теперь папка test-folder и файл test-folder/note.txt реально созданы на диске.' };
+      },
+    });
+    const baseUrl = await mock.start();
+    const client = new OllamaClient(baseUrl);
+
+    try {
+      const models = await client.listModels();
+      const model = models.find((m) => m.name === 'qwen2.5-coder:7b');
+      const pm = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.FULL_COMPUTER });
+      const tools = new ToolExecutor({ permissions: pm });
+      const context = new ContextManager({ numCtx: 4096 });
+      const agent = new AgentEngine({ client, permissions: pm, tools, context, model, numCtx: 4096 });
+
+      const notices = [];
+      const res = await agent.runTurn('создай папку test-folder и текстовый файл note.txt', {
+        onNotice: (n) => notices.push(n),
+      });
+
+      assert.equal(res.toolExecutions, 2);
+      assert.ok(notices.some((n) => n.includes('без реального действия')));
+      assert.equal(fs.existsSync(path.join(tmp, 'test-folder')), true);
+      assert.equal(await fsp.readFile(path.join(tmp, 'test-folder', 'note.txt'), 'utf8'), 'Реальный файл!');
     } finally {
       client.destroy();
       await mock.stop();

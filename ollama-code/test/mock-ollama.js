@@ -253,10 +253,45 @@ export function createMockOllamaServer(options = {}) {
 
   function defaultMockChatBehavior(body) {
     const msgs = body.messages || [];
-    const lastMsg = msgs[msgs.length - 1]?.content || '';
+    const lastEntry = msgs[msgs.length - 1] || {};
+    const lastMsg = lastEntry.content || '';
+    const isNative = Array.isArray(body.tools) && body.tools.length > 0;
+
+    if (lastEntry.role === 'tool') {
+      if (lastEntry.tool_name === 'write_file') {
+        return { content: 'Файл успешно создан! Могу что-нибудь ещё поправить?' };
+      }
+      if (lastEntry.tool_name === 'create_folder') {
+        return { content: 'Папка успешно создана!' };
+      }
+      if (lastEntry.tool_name === 'edit_file') {
+        return { content: 'Готово! Изменение внесено в файл.' };
+      }
+      if (lastEntry.tool_name === 'read_file') {
+        return {
+          content: 'Вижу содержимое файла, обновляю приветствие.',
+          tool_calls: [
+            {
+              id: 'tc_edit',
+              function: {
+                name: 'edit_file',
+                arguments: {
+                  path: 'hello.js',
+                  old_text: 'console.log("Hello");',
+                  new_text: 'console.log("Привет, мир!");',
+                },
+              },
+            },
+          ],
+        };
+      }
+    }
 
     if (lastMsg.startsWith('[Результат write_file]')) {
       return { content: 'Файл успешно создан! Могу что-нибудь ещё поправить?' };
+    }
+    if (lastMsg.startsWith('[Результат create_folder]')) {
+      return { content: 'Папка успешно создана!' };
     }
     if (lastMsg.startsWith('[Результат edit_file]')) {
       return { content: 'Готово! Изменение внесено в файл.' };
@@ -269,7 +304,33 @@ export function createMockOllamaServer(options = {}) {
       };
     }
 
+    if (/создай.*папк/i.test(lastMsg)) {
+      if (isNative) {
+        return {
+          content: 'Создаю папку.',
+          tool_calls: [
+            { id: 'tc_mkdir', function: { name: 'create_folder', arguments: { path: 'test-folder' } } },
+          ],
+        };
+      }
+      return { content: 'Создаю папку.\n<mkdir path="test-folder" />' };
+    }
+
     if (/создай.*hello\.js/i.test(lastMsg)) {
+      if (isNative) {
+        return {
+          content: 'Создаю файл hello.js.',
+          tool_calls: [
+            {
+              id: 'tc_write',
+              function: {
+                name: 'write_file',
+                arguments: { path: 'hello.js', content: 'console.log("Hello");' },
+              },
+            },
+          ],
+        };
+      }
       return {
         content:
           'Создаю файл hello.js.\n' +
@@ -278,6 +339,14 @@ export function createMockOllamaServer(options = {}) {
     }
 
     if (/измени.*hello\.js/i.test(lastMsg)) {
+      if (isNative) {
+        return {
+          content: 'Читаю hello.js.',
+          tool_calls: [
+            { id: 'tc_read', function: { name: 'read_file', arguments: { path: 'hello.js' } } },
+          ],
+        };
+      }
       return {
         content: 'Читаю hello.js.\n<read path="hello.js" />',
       };

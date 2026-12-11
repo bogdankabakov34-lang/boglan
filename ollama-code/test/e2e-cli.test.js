@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,8 +20,9 @@ describe('E2E spawned CLI interactive flow', () => {
 
     try {
       const scriptedInput = [
-        '1', // Grant permission: [1] Разрешить в рабочей папке
+        '1', // Grant permission: [1] Полный доступ к файлам и системе ПК
         '', // Confirm #1 auto-recommended model (qwen2.5-coder:7b)
+        'создай папку test-folder',
         'создай файл hello.js',
         'измени hello.js',
         '/diff',
@@ -61,7 +63,9 @@ describe('E2E spawned CLI interactive flow', () => {
       assert.ok(result.stdout.includes('qwen2.5-coder:7b'));
       assert.ok(result.stdout.includes('Готов к работе: qwen2.5-coder:7b'));
 
-      // 3. Created and edited hello.js, then /undo reverted edit back to original!
+      // 3. Created folder, created and edited hello.js, then /undo reverted edit back to original!
+      assert.ok(result.stdout.includes('Папка создана: test-folder'));
+      assert.equal(fs.existsSync(path.join(tmp, 'test-folder')), true);
       assert.ok(result.stdout.includes('Файл создан: hello.js'));
       assert.ok(result.stdout.includes('Файл изменён: hello.js'));
       assert.ok(result.stdout.includes('БЕНЧМАРК СКОРОСТИ: КОНСОЛЬ vs OLLAMACODE'));

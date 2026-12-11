@@ -3,33 +3,33 @@ import path from 'node:path';
 import os from 'node:os';
 
 export const PERMISSION_MODES = {
+  FULL_COMPUTER: 'full-computer',
   WORKSPACE_AUTO: 'workspace-auto',
   ASK_EACH: 'ask-each',
-  FULL_COMPUTER: 'full-computer',
   READ_ONLY: 'read-only',
 };
 
 export const PERMISSION_MODE_META = {
+  [PERMISSION_MODES.FULL_COMPUTER]: {
+    id: PERMISSION_MODES.FULL_COMPUTER,
+    badge: 'полный доступ',
+    shortLabel: 'Полный доступ к файлам и системе ПК',
+    description:
+      'Свободное создание, редактирование, перемещение, копирование, удаление файлов/папок и выполнение команд в любой папке ПК (с авто-бэкапом /undo; опасные команды переспрашиваются).',
+  },
   [PERMISSION_MODES.WORKSPACE_AUTO]: {
     id: PERMISSION_MODES.WORKSPACE_AUTO,
     badge: 'папка: авто',
     shortLabel: 'Рабочая папка (авто)',
     description:
-      'Автоматическое чтение, создание и редактирование файлов в рабочей папке (с бэкапом для /undo). Удаление, команды и выход за пределы папки требуют подтверждения.',
+      'Автоматическое чтение, создание и редактирование файлов и папок внутри рабочей папки (с /undo). Удаление, команды и выход за пределы папки требуют подтверждения.',
   },
   [PERMISSION_MODES.ASK_EACH]: {
     id: PERMISSION_MODES.ASK_EACH,
     badge: 'по запросу',
-    shortLabel: 'Подтверждать каждую правку',
+    shortLabel: 'Подтверждать каждое изменение',
     description:
-      'Чтение разрешено. Перед каждым созданием, изменением, удалением файла или запуском команды показывается diff и запрос [y/n/a].',
-  },
-  [PERMISSION_MODES.FULL_COMPUTER]: {
-    id: PERMISSION_MODES.FULL_COMPUTER,
-    badge: 'полный доступ',
-    shortLabel: 'Полный доступ к компьютеру',
-    description:
-      'Свободное создание, редактирование, изменение и удаление файлов и запуск команд в любых папках ПК (с авто-бэкапом; катастрофические команды всё равно переспрашиваются).',
+      'Чтение разрешено. Перед каждым созданием, изменением, удалением файла/папки или запуском команды показывается diff и запрос [y/n/a].',
   },
   [PERMISSION_MODES.READ_ONLY]: {
     id: PERMISSION_MODES.READ_ONLY,
@@ -83,12 +83,92 @@ export function isDangerousCommand(command) {
   return DANGEROUS_COMMAND_PATTERNS.some((re) => re.test(command));
 }
 
+/**
+ * Detect key OS paths (Desktop, Documents, Downloads, Home) once for system prompt context.
+ */
+export function getSystemPaths(workspaceDir = process.cwd()) {
+  const home = os.homedir();
+  const findExisting = (...candidates) => {
+    for (const c of candidates) {
+      if (c && fs.existsSync(c)) return c;
+    }
+    return candidates[0] || home;
+  };
+
+  const desktop = findExisting(
+    path.join(home, 'Desktop'),
+    path.join(home, 'OneDrive', 'Desktop'),
+    path.join(home, 'Рабочий стол')
+  );
+  const documents = findExisting(
+    path.join(home, 'Documents'),
+    path.join(home, 'OneDrive', 'Documents'),
+    path.join(home, 'Документы')
+  );
+  const downloads = findExisting(
+    path.join(home, 'Downloads'),
+    path.join(home, 'Загрузки')
+  );
+
+  const osLabel =
+    process.platform === 'win32'
+      ? 'Windows'
+      : process.platform === 'darwin'
+        ? 'macOS'
+        : 'Linux';
+
+  return {
+    osLabel,
+    platform: process.platform,
+    home,
+    desktop,
+    documents,
+    downloads,
+    workspace: path.resolve(workspaceDir),
+  };
+}
+
+/**
+ * Expand ~, $HOME, and Windows %ENVVAR% (e.g. %USERPROFILE%\Desktop) cleanly.
+ */
+export function expandPath(inputPath, fallback = '') {
+  if (!inputPath || typeof inputPath !== 'string') return fallback;
+  let p = inputPath.trim();
+
+  // Strip wrapping quotes if a small model included them
+  if ((p.startsWith('"') && p.endsWith('"')) || (p.startsWith("'") && p.endsWith("'"))) {
+    p = p.slice(1, -1).trim();
+  }
+
+  // Expand Windows %VAR% references
+  p = p.replace(/%([A-Za-z0-9_]+)%/g, (full, name) => {
+    if (process.env[name] !== undefined) return process.env[name];
+    const upper = name.toUpperCase();
+    if (upper === 'USERPROFILE' || upper === 'HOME') return os.homedir();
+    if (upper === 'TEMP' || upper === 'TMP') return os.tmpdir();
+    for (const [k, v] of Object.entries(process.env)) {
+      if (k.toUpperCase() === upper && v !== undefined) return v;
+    }
+    return full;
+  });
+
+  // Expand $HOME and ${HOME}
+  p = p.replace(/\$\{HOME\}|\$HOME\b/g, os.homedir());
+
+  // Expand leading ~
+  if (p === '~' || p.startsWith('~/') || p.startsWith('~\\')) {
+    p = path.join(os.homedir(), p.slice(1));
+  }
+
+  return p;
+}
+
 export class PermissionManager {
   constructor({ workspaceDir = process.cwd(), mode = PERMISSION_MODES.ASK_EACH } = {}) {
     this.workspaceDir = path.resolve(workspaceDir);
     this.workspaceReal = resolveRealAware(this.workspaceDir);
     this.mode = mode;
-    this.alwaysAllowedOps = new Set(); // e.g. 'write_file', 'edit_file', 'delete_file', 'run_command', 'outside_read'
+    this.alwaysAllowedOps = new Set();
     this.auditLog = [];
     this.grantedAt = null;
   }
@@ -114,13 +194,12 @@ export class PermissionManager {
     return PERMISSION_MODE_META[this.mode] || PERMISSION_MODE_META[PERMISSION_MODES.ASK_EACH];
   }
 
+  getSystemPaths() {
+    return getSystemPaths(this.workspaceDir);
+  }
+
   expandPath(inputPath) {
-    if (!inputPath || typeof inputPath !== 'string') return this.workspaceDir;
-    let p = inputPath.trim();
-    if (p === '~' || p.startsWith('~/') || p.startsWith('~\\')) {
-      p = path.join(os.homedir(), p.slice(1));
-    }
-    return p;
+    return expandPath(inputPath, this.workspaceDir);
   }
 
   resolveTargetPath(inputPath) {
@@ -128,6 +207,31 @@ export class PermissionManager {
     if (path.isAbsolute(expanded)) {
       return path.resolve(expanded);
     }
+
+    // Smart OS shortcut folder resolution when user/model writes "Рабочий стол/файл.txt" or "Desktop/папка"
+    const normalized = expanded.replace(/\\/g, '/');
+    const sys = this.getSystemPaths();
+    const shortcuts = [
+      { prefixes: ['рабочий стол', 'desktop'], base: sys.desktop, checkLocal: 'Desktop' },
+      { prefixes: ['документы', 'documents'], base: sys.documents, checkLocal: 'Documents' },
+      { prefixes: ['загрузки', 'downloads'], base: sys.downloads, checkLocal: 'Downloads' },
+    ];
+
+    const lowerNorm = normalized.toLowerCase();
+    for (const sc of shortcuts) {
+      for (const prefix of sc.prefixes) {
+        if (lowerNorm === prefix || lowerNorm.startsWith(`${prefix}/`)) {
+          // If workspace itself doesn't explicitly contain a local subfolder with that English name, map to real OS folder
+          const localCandidate = path.join(this.workspaceDir, sc.checkLocal);
+          const isRussian = /[^\x00-\x7f]/.test(prefix);
+          if (isRussian || !fs.existsSync(localCandidate)) {
+            const rest = normalized.slice(prefix.length).replace(/^\/+/, '');
+            return rest ? path.resolve(sc.base, rest) : path.resolve(sc.base);
+          }
+        }
+      }
+    }
+
     return path.resolve(this.workspaceDir, expanded);
   }
 
@@ -156,17 +260,21 @@ export class PermissionManager {
   /**
    * Evaluate whether an operation is 'allow', 'ask', or 'deny'.
    *
-   * @param {'read'|'list'|'search'|'write'|'edit'|'delete'|'run'} action
-   * @param {{ targetPath?: string, command?: string }} context
+   * @param {'read'|'list'|'search'|'write'|'edit'|'mkdir'|'move'|'copy'|'delete'|'run'} action
+   * @param {{ targetPath?: string, secondaryPath?: string, command?: string }} context
    */
   evaluate(action, context = {}) {
     const isReadOp = action === 'read' || action === 'list' || action === 'search';
-    const isMutatingFileOp = action === 'write' || action === 'edit';
+    const isMutatingFileOp =
+      action === 'write' || action === 'edit' || action === 'mkdir' || action === 'move' || action === 'copy';
     const isDeleteOp = action === 'delete';
     const isRunOp = action === 'run';
 
     const targetPath = context.targetPath ? this.resolveTargetPath(context.targetPath) : this.workspaceDir;
-    const insideWorkspace = this.isInsideWorkspace(targetPath);
+    const secondaryInside = context.secondaryPath
+      ? this.isInsideWorkspace(this.resolveTargetPath(context.secondaryPath))
+      : true;
+    const insideWorkspace = this.isInsideWorkspace(targetPath) && secondaryInside;
     const dangerous = isRunOp && isDangerousCommand(context.command || '');
 
     // Catastrophic commands ALWAYS require explicit confirmation (or deny in read-only)
@@ -189,7 +297,7 @@ export class PermissionManager {
       };
     }
 
-    // Mode 4: READ_ONLY
+    // Mode: READ_ONLY
     if (this.mode === PERMISSION_MODES.READ_ONLY) {
       if (isReadOp && insideWorkspace) {
         return { decision: 'allow', reason: 'Чтение в рабочей папке', insideWorkspace, resolvedPath: targetPath };
@@ -197,7 +305,7 @@ export class PermissionManager {
       if (isReadOp && !insideWorkspace) {
         return {
           decision: 'ask',
-          reason: 'Чтение файла за пределами рабочей папки',
+          reason: 'Чтение за пределами рабочей папки',
           insideWorkspace,
           resolvedPath: targetPath,
         };
@@ -210,17 +318,17 @@ export class PermissionManager {
       };
     }
 
-    // Mode 3: FULL_COMPUTER
+    // Mode: FULL_COMPUTER
     if (this.mode === PERMISSION_MODES.FULL_COMPUTER) {
       return {
         decision: 'allow',
-        reason: 'Полный доступ к компьютеру разрешён пользователем',
+        reason: 'Полный доступ к файлам и системе ПК разрешён пользователем',
         insideWorkspace,
         resolvedPath: targetPath,
       };
     }
 
-    // Mode 1: WORKSPACE_AUTO
+    // Mode: WORKSPACE_AUTO
     if (this.mode === PERMISSION_MODES.WORKSPACE_AUTO) {
       if (insideWorkspace) {
         if (isReadOp || isMutatingFileOp) {
@@ -231,12 +339,11 @@ export class PermissionManager {
         }
         return {
           decision: 'ask',
-          reason: isDeleteOp ? 'Удаление файла' : 'Выполнение команды в терминале',
+          reason: isDeleteOp ? 'Удаление файла или папки' : 'Выполнение команды в терминале',
           insideWorkspace,
           resolvedPath: targetPath,
         };
       }
-      // Outside workspace
       const key = `outside:${action}`;
       if (this.alwaysAllowedOps.has(key)) {
         return { decision: 'allow', reason: 'Разрешено на сессию', insideWorkspace, resolvedPath: targetPath };
@@ -249,7 +356,7 @@ export class PermissionManager {
       };
     }
 
-    // Mode 2: ASK_EACH
+    // Mode: ASK_EACH
     if (isReadOp && insideWorkspace) {
       return { decision: 'allow', reason: 'Чтение в рабочей папке', insideWorkspace, resolvedPath: targetPath };
     }
@@ -259,7 +366,7 @@ export class PermissionManager {
     }
     return {
       decision: 'ask',
-      reason: insideWorkspace ? 'Требуется подтверждение изменения' : 'Путь за пределами рабочей папки',
+      reason: insideWorkspace ? 'Требуется подтверждение операции' : 'Путь за пределами рабочей папки',
       insideWorkspace,
       resolvedPath: targetPath,
     };

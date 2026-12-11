@@ -3,6 +3,8 @@ import {
   StreamingToolParser,
   buildSystemPrompt,
   chooseProtocol,
+  detectActionIntent,
+  extractFallbackToolCalls,
   normalizeNativeToolCalls,
 } from './protocol.js';
 import { expandAtFileMentions } from './tools.js';
@@ -44,6 +46,7 @@ export class AgentEngine {
       protocol: this.activeProtocol,
       mode: this.mode,
       workspaceDir: this.permissions.workspaceDir,
+      systemPaths: this.permissions.getSystemPaths(),
     });
     this.context.setSystemPrompt(prompt);
     this.context.setNumCtx(this.numCtx);
@@ -85,7 +88,7 @@ export class AgentEngine {
   }
 
   /**
-   * Execute one full user turn (including multi-step tool execution if needed).
+   * Execute one full user turn (including multi-step tool execution & anti-idle verification).
    */
   async runTurn(userInput, callbacks = {}) {
     const {
@@ -104,6 +107,8 @@ export class AgentEngine {
     if (!this.model?.name) {
       throw new Error('Модель Ollama не выбрана. Используйте /model.');
     }
+
+    const expectsAction = this.mode !== 'chat' && detectActionIntent(userInput);
 
     // Expand @file references right into the message (saves an entire roundtrip!)
     const expanded = expandAtFileMentions(userInput, this.permissions);
@@ -126,6 +131,7 @@ export class AgentEngine {
     let lastMetrics = null;
     let stepsRun = 0;
     let toolExecutions = 0;
+    let retriedForIdle = false;
 
     for (let step = 1; step <= this.maxSteps; step++) {
       if (signal?.aborted) {
@@ -170,7 +176,7 @@ export class AgentEngine {
           tools: toolsParam,
           options: {
             num_ctx: this.numCtx,
-            temperature: this.mode === 'chat' ? 0.6 : 0.25,
+            temperature: this.mode === 'chat' ? 0.6 : 0.2,
             top_p: 0.9,
             repeat_penalty: 1.05,
           },
@@ -198,7 +204,7 @@ export class AgentEngine {
           onNotice(
             `Модель ${this.model.name} не поддерживает native tools — автоматически переключено на быстрый Tag-протокол.`
           );
-          step--; // retry this step immediately with tag protocol
+          step--;
           continue;
         }
         throw err;
@@ -210,9 +216,15 @@ export class AgentEngine {
       totalEvalCount += res.metrics.evalCount || 0;
       totalEvalMs += res.metrics.evalMs || 0;
 
-      // Combine native tool calls and parsed inline tag tool calls
+      // Combine native tool calls, parsed XML/tool_call tags, and fallback JSON tool calls
       const nativeCalls = normalizeNativeToolCalls(res.toolCalls);
-      const allCalls = [...nativeCalls, ...parser.toolCalls];
+      let allCalls = [...nativeCalls, ...parser.toolCalls];
+      if (allCalls.length === 0 && this.mode !== 'chat') {
+        const fallbackCalls = extractFallbackToolCalls(res.content);
+        if (fallbackCalls.length > 0) {
+          allCalls = fallbackCalls;
+        }
+      }
 
       this.context.appendAssistant(
         res.content,
@@ -233,6 +245,25 @@ export class AgentEngine {
         if (parser.truncatedTag) {
           onNotice(
             `Внимание: тег <${parser.truncatedTag.tag}> не был завершён (возможно, модель остановилась раньше конца). Попросите продолжить.`
+          );
+          break;
+        }
+
+        // ANTI-IDLE GUARD: Catch small models pretending "Готово, создал!" without calling any tool!
+        if (expectsAction && toolExecutions === 0 && !retriedForIdle && step < this.maxSteps) {
+          retriedForIdle = true;
+          onNotice('Модель ответила текстом без реального действия — требую вызов инструмента на диске...');
+          const nudge =
+            this.activeProtocol === 'native'
+              ? 'ОШИБКА: Ты не вызвал ни одного инструмента — на диске НИЧЕГО не создано и не изменено! Не описывай словами, а прямо сейчас вызови реальный инструмент (create_folder, write_file, edit_file, delete_file, move_file, copy_file, list_files, run_command) для выполнения запроса пользователя.'
+              : 'ОШИБКА: Ты не вывел ни одного тега — на диске НИЧЕГО не создано и не изменено! Прямо сейчас выведи только рабочий тег без ``` (например: <mkdir path="папка" /> или <write path="файл.txt">\nтекст\n</write> или <run>команда</run>).';
+          this.context.appendUser(nudge);
+          continue;
+        }
+
+        if (expectsAction && toolExecutions === 0 && retriedForIdle) {
+          onNotice(
+            'Внимание: модель не вызвала ни одного инструмента — файлы и папки на диске НЕ изменены. Попробуйте /protocol tag или другую модель через /model.'
           );
         }
         break;
@@ -259,6 +290,7 @@ export class AgentEngine {
         const preview = await this.tools.preview(call.name, call.arguments);
         const permEval = this.permissions.evaluate(preview.action, {
           targetPath: preview.targetPath,
+          secondaryPath: preview.secondaryPath,
           command: preview.command,
         });
 
@@ -292,7 +324,6 @@ export class AgentEngine {
           });
           continue;
         } else {
-          // permEval.decision === 'ask'
           const decision = await onPermissionRequest({ call, preview, permEval });
           if (decision === 'always') {
             permitted = true;

@@ -1,10 +1,56 @@
-import path from 'node:path';
+import { getSystemPaths } from './permissions.js';
 
 /**
- * Ultra-compact native Ollama tool definitions (~260 tokens total vs 3,000+ in standard agents).
- * Used when protocol === 'native'.
+ * Ultra-compact native Ollama tool definitions (~370 tokens total vs 3,500+ in standard agents).
+ * Covers full file, folder, and OS command management.
  */
 export const NATIVE_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'create_folder',
+      description: 'Create directory (including parent folders)',
+      parameters: {
+        type: 'object',
+        properties: { path: { type: 'string' } },
+        required: ['path'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'write_file',
+      description: 'Create or overwrite any text file (auto-creates parent dirs)',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string' },
+          content: { type: 'string' },
+        },
+        required: ['path', 'content'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'edit_file',
+      description: 'Edit file: replace old_text with new_text, or start_line..end_line, or append=true',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string' },
+          old_text: { type: 'string' },
+          new_text: { type: 'string' },
+          start_line: { type: 'integer' },
+          end_line: { type: 'integer' },
+          append: { type: 'boolean' },
+        },
+        required: ['path', 'new_text'],
+      },
+    },
+  },
   {
     type: 'function',
     function: {
@@ -24,41 +70,8 @@ export const NATIVE_TOOLS = [
   {
     type: 'function',
     function: {
-      name: 'write_file',
-      description: 'Create or overwrite file',
-      parameters: {
-        type: 'object',
-        properties: {
-          path: { type: 'string' },
-          content: { type: 'string' },
-        },
-        required: ['path', 'content'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'edit_file',
-      description: 'Replace old_text with new_text (or start_line..end_line)',
-      parameters: {
-        type: 'object',
-        properties: {
-          path: { type: 'string' },
-          old_text: { type: 'string' },
-          new_text: { type: 'string' },
-          start_line: { type: 'integer' },
-          end_line: { type: 'integer' },
-        },
-        required: ['path', 'new_text'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
       name: 'delete_file',
-      description: 'Delete file',
+      description: 'Delete a file or folder (including non-empty folders)',
       parameters: {
         type: 'object',
         properties: { path: { type: 'string' } },
@@ -69,8 +82,38 @@ export const NATIVE_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'move_file',
+      description: 'Move or rename a file or folder',
+      parameters: {
+        type: 'object',
+        properties: {
+          from: { type: 'string' },
+          to: { type: 'string' },
+        },
+        required: ['from', 'to'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'copy_file',
+      description: 'Copy a file or folder recursively',
+      parameters: {
+        type: 'object',
+        properties: {
+          from: { type: 'string' },
+          to: { type: 'string' },
+        },
+        required: ['from', 'to'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'list_files',
-      description: 'List files in folder',
+      description: 'List files and folders in any directory',
       parameters: {
         type: 'object',
         properties: {
@@ -84,7 +127,7 @@ export const NATIVE_TOOLS = [
     type: 'function',
     function: {
       name: 'search_files',
-      description: 'Search text/regex in files',
+      description: 'Search text or filenames in directory',
       parameters: {
         type: 'object',
         properties: {
@@ -99,7 +142,7 @@ export const NATIVE_TOOLS = [
     type: 'function',
     function: {
       name: 'run_command',
-      description: 'Run shell command',
+      description: 'Run any OS shell command (PowerShell/cmd/bash, launch apps, system tasks)',
       parameters: {
         type: 'object',
         properties: { command: { type: 'string' } },
@@ -109,77 +152,102 @@ export const NATIVE_TOOLS = [
   },
 ];
 
+const KNOWN_TOOL_NAMES = new Set(NATIVE_TOOLS.map((t) => t.function.name));
+
 /**
- * Build a 100% STATIC, ultra-compact system prompt so Ollama's KV cache
+ * Build a 100% STATIC, compact system prompt so Ollama's KV cache
  * reuses the prefix across every turn without re-evaluating prompt tokens.
- *
- * Token budgets:
- * - chat mode:   ~35 tokens (identical to `ollama run`)
- * - native mode: ~125 tokens + ~260 tool tokens
- * - tag mode:    ~180 tokens total (zero Modelfile .Tools boilerplate!)
  */
-export function buildSystemPrompt({ protocol = 'tag', mode = 'agent', workspaceDir = '' } = {}) {
-  const folderName = path.basename(workspaceDir || process.cwd()) || '.';
+export function buildSystemPrompt({ protocol = 'native', mode = 'agent', workspaceDir = '', systemPaths = null } = {}) {
+  const sys = systemPaths || getSystemPaths(workspaceDir || process.cwd());
 
   if (mode === 'chat') {
     return 'Ты — быстрый и точный AI-помощник программиста. Отвечай кратко, по делу и на языке пользователя.';
   }
 
+  const envLine = `Система: ${sys.osLabel} | Папка: ${sys.workspace} | Рабочий стол: ${sys.desktop} | Документы: ${sys.documents} | Загрузки: ${sys.downloads}`;
+
   if (protocol === 'native') {
     return [
-      `Ты — быстрый AI-кодер в проекте "${folderName}". Отвечай кратко на языке пользователя.`,
-      'Используй инструменты только когда нужно читать, создавать, редактировать, удалять файлы или запускать команды.',
-      'На обычные вопросы отвечай сразу текстом без инструментов.',
-      'Перед edit_file сначала прочитай файл (read_file), если не знаешь его содержимое. Не выдумывай результаты инструментов.',
+      'Ты — локальный AI-агент с полным доступом к файлам, папкам и системе ПК. Отвечай кратко на языке пользователя.',
+      envLine,
+      'ПРАВИЛА:',
+      '- Для любых действий с файлами, папками и командами ОС ОБЯЗАТЕЛЬНО вызывай инструменты (tools).',
+      '- НИКОГДА не пиши «готово / создал / сделал», если не вызвал инструмент и не получил результат!',
+      '- На обычные вопросы отвечай текстом. Перед edit_file сначала вызывай read_file.',
     ].join('\n');
   }
 
-  // Ultra-fast Tag Protocol (~180 tokens, zero JSON escaping bugs for 3B-10B models!)
+  // Fast Tag Protocol with 2 concrete examples so even 3B non-tool models ALWAYS emit real tags!
   return [
-    `Ты — быстрый AI-кодер в проекте "${folderName}". Отвечай кратко на языке пользователя.`,
-    'Для работы с файлами и командами выводи теги напрямую (без ```):',
-    '<ls path="." />',
+    'Ты — локальный AI-агент с полным доступом к файлам, папкам и системе компьютера. Отвечай кратко на языке пользователя.',
+    envLine,
+    'Для ЛЮБЫХ действий на ПК выводи теги напрямую (без ```):',
+    '<mkdir path="путь" />',
+    '<write path="файл">\nтекст файла\n</write>',
+    '<edit path="файл">\n<old>\nстарый текст\n</old>\n<new>\nновый текст\n</new>\n</edit>',
     '<read path="файл" start="1" end="150" />',
+    '<move from="откуда" to="куда" />',
+    '<copy from="откуда" to="куда" />',
+    '<delete path="путь" />',
+    '<ls path="." />',
     '<grep query="текст" path="." />',
-    '<write path="файл">',
-    'содержимое файла',
-    '</write>',
-    '<edit path="файл">',
-    '<old>',
-    'старый фрагмент',
-    '</old>',
-    '<new>',
-    'новый фрагмент',
-    '</new>',
-    '</edit>',
-    '<delete path="файл" />',
     '<run>команда</run>',
-    'Правила: на обычные вопросы отвечай сразу текстом без тегов; перед <edit> читай файл через <read>; после тега остановись и жди результат.',
+    'Примеры:',
+    'Запрос: создай папку test -> <mkdir path="test" />',
+    'Запрос: создай файл note.txt с текстом Привет -> <write path="note.txt">\nПривет\n</write>',
+    'ПРАВИЛО: НИКОГДА не говори «готово / создал», пока не вывел тег и не получил [Результат ...]. На обычные вопросы отвечай просто текстом.',
   ].join('\n');
 }
 
 /**
  * Decide the optimal tool protocol for a model & mode.
- * For 3B-10B models, Tag Protocol avoids Ollama's heavy Modelfile .Tools boilerplate
- * and JSON escaping errors, giving console-level TTFT & higher accuracy on small models.
+ *
+ * - Models with native `tools` capability (qwen2.5-coder, qwen3, llama3.2, mistral, etc.)
+ *   use `native` in `agent` mode because they were specifically fine-tuned on native tool calls
+ *   and execute filesystem actions reliably instead of hallucinating "Готово!".
+ * - Non-tool models & `fast` mode use our ultra-light Tag Protocol with concrete examples.
  */
 export function chooseProtocol({ requested = 'auto', mode = 'agent', model = null } = {}) {
   if (mode === 'chat') return 'none';
   if (requested === 'tag' || requested === 'native') return requested;
   if (mode === 'fast') return 'tag';
-
-  // In 'auto' + 'agent': use 'tag' for <=5B or non-tool models; 'tag' is also default
-  // fast path for 3B-10B unless model explicitly has strong native tools & >=7B.
-  // Actually, tag protocol works universally and matches console speed best on 3B-10B;
-  // use native ONLY when model supports tools AND paramsB >= 10.5 (or user picked /protocol native).
-  if (model && model.supportsTools && model.paramsB > 10.5) {
-    return 'native';
-  }
+  if (model && model.supportsTools) return 'native';
   return 'tag';
 }
 
-const EMPTY_TAGS = new Set(['read', 'ls', 'grep', 'delete']);
-const BLOCK_TAGS = new Set(['write', 'edit', 'run', 'tool']);
+/**
+ * Detect whether a user message clearly asks for a concrete filesystem or OS action
+ * (as opposed to a pure Q&A / conceptual question).
+ * Used by the Anti-Idle Verification Guard to catch 3B-10B models pretending "Готово!" without calling tools.
+ */
+export function detectActionIntent(userInput) {
+  if (!userInput || typeof userInput !== 'string') return false;
+  const text = userInput.trim().toLowerCase();
+  if (!text || text.length > 600) return false;
+
+  // Exclude pure conceptual questions unless they also explicitly mention an action verb
+  const explicitActionVerbs = [
+    /(?:^|[\s,.;:!?])(создай|создать|сделай|сделать|запиши|записать|сохрани|сохранить|добавь|добавить|допиши|дописать|удали|удалить|убери|сотри|переименуй|переименовать|перемести|переместить|перенеси|скопируй|скопировать|измени|изменить|отредактируй|редактируй|поправь|исправь|перезапиши|прочитай|прочти|открой|открыть|запусти|запустить|выполни|выполнить|установи|скачай|очисти|покажи\s+(?:файлы|папк|содержимое|диск|процесс)|найди\s+(?:файл|папк))/i,
+    /\b(create|make\s+(?:a\s+)?(?:file|folder|dir|directory)|mkdir|write\s+(?:a\s+)?file|save\s+(?:a\s+)?file|delete|remove|rm|rename|move|copy|edit|modify|update\s+file|read\s+file|list\s+files|run\s+|execute|open\s+|launch)\b/i,
+  ];
+
+  const fileOrSystemNoun =
+    /(файл|папк|каталог|директор|текстов|документ|блокнот|рабоч\w*\s+стол|загрузк|диск|скрипт|код|програм|приложен|команд|терминал|консол|систем|процесс|проект|\.[a-z0-9]{1,5}\b|file|folder|dir|directory|desktop|txt|js|py|html|css|json|md|bat|sh)/i;
+
+  const hasVerb = explicitActionVerbs.some((re) => re.test(text));
+  if (!hasVerb) return false;
+
+  // Verbs like "создай папку", "удали", "переименуй", "перемести", "скопируй", "запусти", "выполни", "mkdir" are unambiguously actions
+  if (/(создай|сделай|удали|переименуй|перемести|скопируй|запусти|выполни|открой|покажи\s+файл|прочитай\s+файл|mkdir|delete|rename|move|copy|run\s+)/i.test(text)) {
+    return true;
+  }
+
+  return fileOrSystemNoun.test(text);
+}
+
+const EMPTY_TAGS = new Set(['read', 'ls', 'grep', 'delete', 'mkdir', 'move', 'copy']);
+const BLOCK_TAGS = new Set(['write', 'edit', 'run', 'tool', 'tool_call']);
 const ALL_TAGS = [...EMPTY_TAGS, ...BLOCK_TAGS];
 
 /**
@@ -211,6 +279,29 @@ function stripOuterSingleNewlines(text) {
  */
 function buildToolCallFromTag(tagName, attrs, body = '') {
   switch (tagName) {
+    case 'mkdir':
+      return {
+        name: 'create_folder',
+        arguments: {
+          path: attrs.path || attrs.dir || attrs.name || body.trim(),
+        },
+      };
+    case 'move':
+      return {
+        name: 'move_file',
+        arguments: {
+          from: attrs.from || attrs.source || attrs.src || attrs.path || '',
+          to: attrs.to || attrs.dest || attrs.destination || '',
+        },
+      };
+    case 'copy':
+      return {
+        name: 'copy_file',
+        arguments: {
+          from: attrs.from || attrs.source || attrs.src || attrs.path || '',
+          to: attrs.to || attrs.dest || attrs.destination || '',
+        },
+      };
     case 'ls':
       return {
         name: 'list_files',
@@ -240,7 +331,7 @@ function buildToolCallFromTag(tagName, attrs, body = '') {
       return {
         name: 'delete_file',
         arguments: {
-          path: attrs.path || attrs.file || body.trim(),
+          path: attrs.path || attrs.file || attrs.dir || body.trim(),
         },
       };
     case 'write':
@@ -264,7 +355,10 @@ function buildToolCallFromTag(tagName, attrs, body = '') {
       const args = {
         path: attrs.path || attrs.file || '',
       };
-      if (oldMatch) {
+      if (attrs.append === 'true') {
+        args.append = true;
+        args.new_text = newMatch ? stripOuterSingleNewlines(newMatch[1]) : stripOuterSingleNewlines(body);
+      } else if (oldMatch) {
         args.old_text = stripOuterSingleNewlines(oldMatch[1]);
         args.new_text = newMatch ? stripOuterSingleNewlines(newMatch[1]) : '';
       } else if (attrs.start || attrs.start_line) {
@@ -279,7 +373,8 @@ function buildToolCallFromTag(tagName, attrs, body = '') {
       if (attrs.replace_all === 'true') args.replace_all = true;
       return { name: 'edit_file', arguments: args };
     }
-    case 'tool': {
+    case 'tool':
+    case 'tool_call': {
       const targetName = attrs.name || '';
       let parsedArgs = {};
       const trimmed = body.trim();
@@ -287,20 +382,25 @@ function buildToolCallFromTag(tagName, attrs, body = '') {
         try {
           parsedArgs = JSON.parse(trimmed);
         } catch {
-          // Try extracting JSON object if wrapped slightly
           const objMatch = trimmed.match(/\{[\s\S]*\}/);
           if (objMatch) {
             try {
               parsedArgs = JSON.parse(objMatch[0]);
             } catch {
-              parsedArgs = { raw: trimmed };
+              parsedArgs = {};
             }
           }
         }
       }
+      const resolvedName = normalizeToolAlias(targetName || parsedArgs.name || parsedArgs.function?.name || '');
+      if (!resolvedName || !KNOWN_TOOL_NAMES.has(resolvedName)) return null;
+      let finalArgs = parsedArgs.arguments || parsedArgs.parameters || parsedArgs.function?.arguments || parsedArgs;
+      if (typeof finalArgs === 'string') {
+        try { finalArgs = JSON.parse(finalArgs); } catch { finalArgs = {}; }
+      }
       return {
-        name: normalizeToolAlias(targetName || parsedArgs.name || ''),
-        arguments: parsedArgs.arguments || parsedArgs,
+        name: resolvedName,
+        arguments: finalArgs && typeof finalArgs === 'object' ? finalArgs : {},
       };
     }
     default:
@@ -311,30 +411,123 @@ function buildToolCallFromTag(tagName, attrs, body = '') {
 export function normalizeToolAlias(name) {
   const n = String(name || '').trim().toLowerCase();
   const aliases = {
+    mkdir: 'create_folder',
+    md: 'create_folder',
+    make_dir: 'create_folder',
+    create_dir: 'create_folder',
+    create_directory: 'create_folder',
+    create_folder: 'create_folder',
     read: 'read_file',
     read_file: 'read_file',
+    cat: 'read_file',
     write: 'write_file',
     write_file: 'write_file',
     create_file: 'write_file',
+    save_file: 'write_file',
     edit: 'edit_file',
     edit_file: 'edit_file',
     replace_file: 'edit_file',
     delete: 'delete_file',
     delete_file: 'delete_file',
+    delete_folder: 'delete_file',
     remove_file: 'delete_file',
+    rm: 'delete_file',
+    move: 'move_file',
+    mv: 'move_file',
+    rename: 'move_file',
+    rename_file: 'move_file',
+    move_file: 'move_file',
+    copy: 'copy_file',
+    cp: 'copy_file',
+    copy_file: 'copy_file',
     ls: 'list_files',
+    dir: 'list_files',
     list: 'list_files',
+    list_dir: 'list_files',
     list_files: 'list_files',
     grep: 'search_files',
+    find: 'search_files',
     search: 'search_files',
     search_files: 'search_files',
     run: 'run_command',
     bash: 'run_command',
     shell: 'run_command',
+    powershell: 'run_command',
+    cmd: 'run_command',
     exec: 'run_command',
+    execute: 'run_command',
     run_command: 'run_command',
   };
   return aliases[n] || n;
+}
+
+/**
+ * Normalize messy argument names that 3B-10B models often invent
+ * (e.g. file_path/directory/folder/text/cmd/src/dst -> path/content/command/from/to).
+ */
+export function normalizeToolArguments(toolName, rawArgs = {}) {
+  const src = rawArgs && typeof rawArgs === 'object' ? { ...rawArgs } : {};
+  const firstDefined = (...vals) => {
+    for (const v of vals) {
+      if (v !== undefined && v !== null && v !== '') return v;
+    }
+    return undefined;
+  };
+
+  if (toolName === 'create_folder' || toolName === 'read_file' || toolName === 'delete_file' || toolName === 'list_files') {
+    const p = firstDefined(
+      src.path,
+      src.file_path,
+      src.filepath,
+      src.file,
+      src.filename,
+      src.dir_path,
+      src.directory,
+      src.folder,
+      src.folder_path,
+      src.dir,
+      src.target,
+      src.name
+    );
+    if (p !== undefined) src.path = String(p);
+  }
+
+  if (toolName === 'write_file') {
+    const p = firstDefined(src.path, src.file_path, src.filepath, src.file, src.filename, src.target, src.name);
+    if (p !== undefined) src.path = String(p);
+    const c = firstDefined(src.content, src.text, src.data, src.body, src.value);
+    src.content = c !== undefined ? String(c) : '';
+  }
+
+  if (toolName === 'edit_file') {
+    const p = firstDefined(src.path, src.file_path, src.filepath, src.file, src.filename, src.target);
+    if (p !== undefined) src.path = String(p);
+    const oldT = firstDefined(src.old_text, src.old, src.search, src.find, src.before);
+    if (oldT !== undefined) src.old_text = String(oldT);
+    const newT = firstDefined(src.new_text, src.new, src.replace, src.replacement, src.after, src.text, src.content);
+    if (newT !== undefined) src.new_text = String(newT);
+  }
+
+  if (toolName === 'move_file' || toolName === 'copy_file') {
+    const fromVal = firstDefined(src.from, src.source, src.src, src.old_path, src.origin, src.path);
+    const toVal = firstDefined(src.to, src.destination, src.dest, src.dst, src.new_path, src.target);
+    if (fromVal !== undefined) src.from = String(fromVal);
+    if (toVal !== undefined) src.to = String(toVal);
+  }
+
+  if (toolName === 'search_files') {
+    const q = firstDefined(src.query, src.pattern, src.search, src.text, src.name);
+    if (q !== undefined) src.query = String(q);
+    const p = firstDefined(src.path, src.dir, src.directory, src.folder);
+    if (p !== undefined) src.path = String(p);
+  }
+
+  if (toolName === 'run_command') {
+    const cmd = firstDefined(src.command, src.cmd, src.script, src.shell, src.exec);
+    if (cmd !== undefined) src.command = String(cmd);
+  }
+
+  return src;
 }
 
 /**
@@ -353,21 +546,83 @@ export function normalizeNativeToolCalls(nativeCalls = []) {
         args = {};
       }
     }
+    const toolName = normalizeToolAlias(fn.name);
     normalized.push({
       id: tc.id || undefined,
-      name: normalizeToolAlias(fn.name),
-      arguments: args && typeof args === 'object' ? args : {},
+      name: toolName,
+      arguments: normalizeToolArguments(toolName, args),
     });
   }
   return normalized;
 }
 
 /**
- * Zero-lag incremental streaming parser for inline tool tags.
- *
- * Normal prose tokens pass straight through to `onText()` on every chunk with
- * zero artificial buffering. Only a `<` that matches a known tool tag prefix
- * holds up to ~8 characters of lookahead.
+ * Fallback extractor for 3B-10B models that output JSON tool calls inside prose or ```json``` blocks
+ * instead of Ollama's native tool_calls field or XML tags.
+ */
+export function extractFallbackToolCalls(rawText) {
+  if (!rawText || typeof rawText !== 'string') return [];
+  const results = [];
+
+  const tryParseToolObj = (obj) => {
+    if (!obj || typeof obj !== 'object') return;
+    if (Array.isArray(obj)) {
+      for (const item of obj) tryParseToolObj(item);
+      return;
+    }
+    const rawName = obj.name || obj.tool || obj.function?.name;
+    if (!rawName) return;
+    const normName = normalizeToolAlias(rawName);
+    if (!KNOWN_TOOL_NAMES.has(normName)) return;
+
+    let rawArgs = obj.arguments ?? obj.parameters ?? obj.args ?? obj.function?.arguments;
+    if (rawArgs === undefined) {
+      // Support flat JSON format: {"tool": "create_folder", "path": "test"}
+      const rest = { ...obj };
+      delete rest.name;
+      delete rest.tool;
+      delete rest.function;
+      if (Object.keys(rest).length === 0) return;
+      rawArgs = rest;
+    }
+    let parsedArgs = rawArgs;
+    if (typeof parsedArgs === 'string') {
+      try { parsedArgs = JSON.parse(parsedArgs); } catch { parsedArgs = {}; }
+    }
+    if (parsedArgs && typeof parsedArgs === 'object') {
+      results.push({ name: normName, arguments: normalizeToolArguments(normName, parsedArgs) });
+    }
+  };
+
+  // 1. Check fenced ```json ... ``` blocks
+  const fenceRe = /```(?:json|tool_call)?\s*\n([\s\S]*?)```/gi;
+  let m;
+  while ((m = fenceRe.exec(rawText)) !== null) {
+    try {
+      const parsed = JSON.parse(m[1].trim());
+      tryParseToolObj(parsed);
+    } catch {
+      // ignore non-JSON fences
+    }
+  }
+  if (results.length > 0) return results;
+
+  // 2. Check standalone JSON tool call object in raw response text
+  const trimmed = rawText.trim();
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      tryParseToolObj(JSON.parse(trimmed));
+    } catch {
+      // ignore
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Zero-lag incremental streaming parser for inline tool tags (<mkdir>, <write>, <edit>, <tool_call>, etc.).
+ * Normal prose tokens pass straight through to `onText()` on every chunk with zero buffering.
  */
 export class StreamingToolParser {
   constructor({ enabled = true, onText = () => {}, onToolStart = () => {}, onToolCall = () => {} } = {}) {
@@ -379,7 +634,6 @@ export class StreamingToolParser {
     this.state = 'TEXT'; // 'TEXT' | 'OPEN_TAG' | 'BODY' | 'MAYBE_CLOSE_EMPTY'
     this.buf = '';
     this.currentTag = null;
-    this.currentAttrsRaw = '';
     this.currentAttrs = null;
     this.currentBody = '';
     this.toolCalls = [];
@@ -414,7 +668,6 @@ export class StreamingToolParser {
       this.state = 'TEXT';
       if (rest) this.onText(rest);
     } else if (this.state === 'BODY') {
-      // Unclosed block tag at end of stream (likely hit token limit)
       this.truncatedTag = {
         tag: this.currentTag,
         attrs: this.currentAttrs,
@@ -428,6 +681,7 @@ export class StreamingToolParser {
   _emitTagCall(tagName, attrs, body) {
     const call = buildToolCallFromTag(tagName, attrs, body);
     if (call && call.name) {
+      call.arguments = normalizeToolArguments(call.name, call.arguments);
       this.toolCalls.push(call);
       this.onToolCall(call);
     }
@@ -452,13 +706,13 @@ export class StreamingToolParser {
           continue;
         }
 
-        // buf starts with '<'
         const afterLt = this.buf.slice(1).toLowerCase();
-        // Find if any known tag fully matches with a valid delimiter
         let matchedTag = null;
         let couldStillMatch = false;
 
-        for (const tag of ALL_TAGS) {
+        // Sort longer tags first so `tool_call` matches before `tool`!
+        const sortedTags = [...ALL_TAGS].sort((a, b) => b.length - a.length);
+        for (const tag of sortedTags) {
           if (afterLt.startsWith(tag)) {
             if (afterLt.length === tag.length) {
               couldStillMatch = true;
@@ -477,18 +731,15 @@ export class StreamingToolParser {
         if (matchedTag) {
           this.currentTag = matchedTag;
           this.buf = this.buf.slice(1 + matchedTag.length);
-          this.currentAttrsRaw = '';
           this.state = 'OPEN_TAG';
           progress = true;
           continue;
         }
 
         if (couldStillMatch && !eof) {
-          // Wait for more characters (at most ~7 bytes lookahead)
           break;
         }
 
-        // Not a known tool tag (e.g. <div>, a < b, Array<string>) — emit '<' immediately!
         this.onText('<');
         this.buf = this.buf.slice(1);
         progress = true;
@@ -496,7 +747,6 @@ export class StreamingToolParser {
       }
 
       if (this.state === 'OPEN_TAG') {
-        // Scan for unquoted '>'
         let inQuote = null;
         let closeIdx = -1;
         for (let i = 0; i < this.buf.length; i++) {
@@ -514,7 +764,6 @@ export class StreamingToolParser {
 
         if (closeIdx === -1) {
           if (this.buf.length > 1024) {
-            // Bogus runaway '<tag ...' without closing '>'
             this.onText(`<${this.currentTag}${this.buf}`);
             this.buf = '';
             this.state = 'TEXT';
@@ -547,7 +796,6 @@ export class StreamingToolParser {
           continue;
         }
 
-        // Block tag: write, edit, run, tool
         this.onToolStart({ tag: this.currentTag, attrs });
         this.currentAttrs = attrs;
         this.currentBody = '';
@@ -557,7 +805,6 @@ export class StreamingToolParser {
       }
 
       if (this.state === 'MAYBE_CLOSE_EMPTY') {
-        // Some 3B models write <read path="a.js"></read> instead of <read path="a.js" />
         const closeToken = `</${this.currentTag}>`;
         const trimmedStart = this.buf.trimStart();
         const leadingWsLen = this.buf.length - trimmedStart.length;
@@ -571,11 +818,9 @@ export class StreamingToolParser {
         }
 
         if (!eof && (trimmedStart.length === 0 || closeToken.startsWith(trimmedStart.toLowerCase()))) {
-          // Wait briefly in case closing tag is split across chunks
           if (leadingWsLen < 16) break;
         }
 
-        // Not followed by </tag>; finalize the empty tag now and keep remaining buf as TEXT!
         this._emitTagCall(this.currentTag, this.currentAttrs, '');
         this.state = 'TEXT';
         progress = true;
