@@ -144,14 +144,15 @@ async function main() {
   const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ollamacode-build-exe-'));
   console.log(`[1/6] Временная директория сборки: ${tmpDir}`);
 
+  let esbuildMod = null;
   try {
     // Install build-only tools (esbuild + postject) inside tmpDir so repo stays zero-dependency
     console.log('[2/6] Подготовка esbuild и postject...');
     await fsp.writeFile(path.join(tmpDir, 'package.json'), JSON.stringify({ name: 'tmp-builder', private: true }));
     runNpm(['install', '--no-audit', '--no-fund', '--silent', 'esbuild', 'postject'], { cwd: tmpDir });
 
-    const esbuildMod = await import(pathToFileURL(path.join(tmpDir, 'node_modules', 'esbuild', 'lib', 'main.js')).href);
-    const postjectCli = path.join(tmpDir, 'node_modules', 'postject', 'dist', 'cli.js');
+    esbuildMod = await import(pathToFileURL(path.join(tmpDir, 'node_modules', 'esbuild', 'lib', 'main.js')).href);
+    const postjectMod = await import(pathToFileURL(path.join(tmpDir, 'node_modules', 'postject', 'dist', 'api.js')).href);
 
     // Bundle ESM sources into a single CJS file
     const bundlePath = path.join(tmpDir, 'ollamacode.cjs');
@@ -164,6 +165,9 @@ async function main() {
       format: 'cjs',
       outfile: bundlePath,
     });
+    if (typeof esbuildMod.stop === 'function') {
+      await esbuildMod.stop();
+    }
 
     // Generate Node.js Single Executable Application (SEA) preparation blob
     const blobPath = path.join(tmpDir, 'sea-prep.blob');
@@ -204,21 +208,18 @@ async function main() {
     }
 
     await fsp.mkdir(OUTPUT_DIR, { recursive: true });
+    await fsp.rm(OUTPUT_EXE, { force: true });
     const rawWinNode = await fsp.readFile(winNodePath);
     const cleanWinNode = stripPeAuthenticode(rawWinNode);
     await fsp.writeFile(OUTPUT_EXE, cleanWinNode);
 
-    console.log('[6/6] Инъекция NODE_SEA_BLOB в ollamacode.exe (postject)...');
-    run(process.execPath, [
-      postjectCli,
-      OUTPUT_EXE,
-      'NODE_SEA_BLOB',
-      blobPath,
-      '--sentinel-fuse',
-      FUSE_BASE,
-    ]);
-
     const expectedBlob = await fsp.readFile(blobPath);
+    console.log('[6/6] Инъекция NODE_SEA_BLOB в ollamacode.exe (postject)...');
+    await postjectMod.inject(OUTPUT_EXE, 'NODE_SEA_BLOB', expectedBlob, {
+      sentinelFuse: FUSE_BASE,
+      overwrite: true,
+    });
+
     const verified = verifyWindowsSeaPe(OUTPUT_EXE, expectedBlob);
     console.log('');
     console.log(`✓ Готово: ${OUTPUT_EXE}`);
@@ -226,11 +227,18 @@ async function main() {
     console.log(`  Размер:      ${(verified.bytes / (1024 * 1024)).toFixed(2)} МБ (${verified.bytes} байт)`);
     console.log(`  SHA-256:     ${verified.sha256}`);
   } finally {
-    await fsp.rm(tmpDir, { recursive: true, force: true });
+    if (esbuildMod && typeof esbuildMod.stop === 'function') {
+      try { await esbuildMod.stop(); } catch { /* ignore */ }
+    }
+    try {
+      await fsp.rm(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
+    } catch {
+      // Ignore Windows transient EBUSY on temp dir cleanup
+    }
   }
 }
 
 main().catch((err) => {
-  console.error(`Ошибка сборки .exe: ${err?.message || err}`);
+  console.error(`Ошибка сборки .exe: ${err?.stack || err?.message || err}`);
   process.exit(1);
 });
