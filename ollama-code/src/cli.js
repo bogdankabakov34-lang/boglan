@@ -16,6 +16,7 @@ import { ContextManager } from './context.js';
 import { AgentEngine } from './agent.js';
 import { processDiskFile } from './attachments.js';
 import { MODEL_LIBRARY, shouldShowContextMemoryWarning } from './models-catalog.js';
+import { VoiceManager } from './voice.js';
 import { openInBrowser, startWebServer } from './web-server.js';
 import {
   LinePrompt,
@@ -45,7 +46,10 @@ const VERSION = '1.0.0';
 const SLASH_COMMANDS = [
   '/help',
   '/web',
+  '/jarvis',
+  '/voice',
   '/browser',
+  '/github',
   '/attach',
   '/file',
   '/img',
@@ -196,7 +200,9 @@ OllamaCode v${VERSION} — быстрый локальный AI-агент по 
 function printSlashHelp() {
   const lines = [
     `${paint.cyan('/web')}                     Открыть десктопный визуальный интерфейс`,
+    `${paint.cyan('/jarvis')} / ${paint.cyan('/voice')} ${paint.gray('[on|off|say <текст>|status]')} Голосовой режим Джарвис`,
     `${paint.cyan('/browser')} ${paint.gray('[url|close|headless|visible]')} Управление встроенным браузером`,
+    `${paint.cyan('/github')} ${paint.gray('[login|repos|connect|commit|push|pull|prs|issues]')} Подключение GitHub и контроль проектов`,
     `${paint.cyan('/attach')} ${paint.gray('<путь|clear>')}     Прикрепить фото, PDF, Word, Excel, ZIP или любой файл (также /img, /file)`,
     `${paint.cyan('/model')} ${paint.gray('[имя]')}             Выбрать модель Ollama (стрелки ↑/↓ + автопрогрев)`,
     `${paint.cyan('/pull')} ${paint.gray('<модель>')}           Скачать модель из Ollama (напр.: /pull qwen2.5-coder:7b)`,
@@ -825,6 +831,8 @@ export async function runCli(argv = process.argv.slice(2)) {
   // 5. Main OpenCode-style interactive REPL loop
   let pendingAttachments = [];
   let webHandle = null;
+  const voiceMgr = new VoiceManager();
+  let cliVoiceEnabled = false;
   try {
     while (true) {
       const ctxStats = context.getUsageStats();
@@ -892,6 +900,45 @@ export async function runCli(argv = process.argv.slice(2)) {
           continue;
         }
 
+        if (cmd === '/jarvis' || cmd === '/voice') {
+          const sub = argStr.trim();
+          const low = sub.toLowerCase();
+          if (!sub || low === 'on' || low === 'start') {
+            cliVoiceEnabled = true;
+            const st = await voiceMgr.getStatus();
+            console.log(
+              `${paint.green('✓')} Голосовой режим ${paint.bold('Джарвис')} включён! ` +
+                `${paint.gray(`(TTS: ${st.systemTts.label}; для полного голографического HUD с микрофоном — /web и Alt+V)`)}`
+            );
+            if (st.systemTts.available) {
+              await voiceMgr.speakDirect(`Все системы ${voiceMgr.config.assistantName || 'Джарвис'} в норме и готовы к работе${voiceMgr.config.addressUser ? `, ${voiceMgr.config.addressUser}` : ''}.`);
+            }
+            continue;
+          }
+          if (low === 'off' || low === 'stop') {
+            cliVoiceEnabled = false;
+            console.log(`${paint.green('✓')} Голосовая озвучка в консоли выключена.`);
+            continue;
+          }
+          if (low === 'status') {
+            const st = await voiceMgr.getStatus();
+            console.log(
+              `${paint.cyan('🎙 Джарвис:')} ${cliVoiceEnabled ? paint.green('ВКЛ') : paint.gray('выкл')} | ` +
+                `TTS: ${st.systemTts.label} | ` +
+                `Whisper: ${st.whisper.installed ? paint.green('установлен') : paint.gray('не установлен')}`
+            );
+            continue;
+          }
+          if (low.startsWith('say ')) {
+            const phrase = sub.slice(4).trim();
+            const r = await voiceMgr.speakDirect(phrase);
+            if (!r.ok) console.log(`${paint.red('✗')} ${r.error || 'Не удалось озвучить.'}`);
+            continue;
+          }
+          console.log(`${paint.gray('Использование:')} ${paint.cyan('/voice on | off | status | say <текст>')}`);
+          continue;
+        }
+
         if (cmd === '/browser') {
           const br = tools.getBrowser();
           const sub = argStr.trim();
@@ -925,6 +972,37 @@ export async function runCli(argv = process.argv.slice(2)) {
               ? `${paint.green('✓')} ${res.summary} (${res.title || ''})`
               : `${paint.red('✗')} ${res.error || 'Не удалось открыть страницу'}`
           );
+          continue;
+        }
+
+        if (cmd === '/github') {
+          const gh = tools.getGitHub();
+          const parts = argStr.trim().split(/\s+/).filter(Boolean);
+          const sub = (parts[0] || 'status').toLowerCase();
+          const rest = argStr.trim().slice(parts[0]?.length || 0).trim();
+          try {
+            if (sub === 'login') {
+              const res = !rest || rest === 'gh'
+                ? await gh.connectFromGhCli()
+                : await gh.connectWithToken(rest);
+              console.log(`${paint.green('✓')} GitHub подключён: ${paint.bold('@' + res.user.login)}`);
+            } else if (sub === 'logout') {
+              await gh.disconnectAccount();
+              console.log(`${paint.green('✓')} Аккаунт GitHub отключён.`);
+            } else if (sub === 'connect' || sub === 'clone') {
+              const out = await tools.execute('github', { action: 'connect', repo: rest });
+              if (out.workspaceChanged) agent.refreshWorkspacePrompt();
+              console.log(out.ok ? `${paint.green('✓')} ${out.output}` : `${paint.red('✗')} ${out.output}`);
+            } else if (sub === 'commit') {
+              const out = await tools.execute('github', { action: 'commit', message: rest });
+              console.log(out.ok ? `${paint.green('✓')} ${out.output}` : `${paint.red('✗')} ${out.output}`);
+            } else {
+              const out = await tools.execute('github', { action: sub, repo: rest || undefined, branch: rest || undefined, query: rest || undefined });
+              console.log(out.ok ? out.output : `${paint.red('✗')} ${out.output}`);
+            }
+          } catch (err) {
+            console.log(`${paint.red('✗')} ${err.message}`);
+          }
           continue;
         }
 
@@ -1342,8 +1420,11 @@ export async function runCli(argv = process.argv.slice(2)) {
 
       spinner.start();
       try {
+        let cliSpokenText = '';
         const turnResult = await agent.runTurn(trimmed, {
           attachments: turnAttachments,
+          voiceMode: cliVoiceEnabled,
+          voiceConfig: voiceMgr.config,
           signal: activeAbortController.signal,
           onStepStart: (step) => {
             if (step > 1) {
@@ -1374,6 +1455,7 @@ export async function runCli(argv = process.argv.slice(2)) {
               inThinkingBlock = false;
               if (!md.endedWithNewline) process.stdout.write('\n');
             }
+            cliSpokenText += chunk;
             md.push(chunk);
             wroteAnyText = true;
           },
@@ -1448,6 +1530,9 @@ export async function runCli(argv = process.argv.slice(2)) {
         ensureCleanLine();
         if (wroteAnyText || turnResult.toolExecutions > 0) {
           console.log(renderTelemetry(turnResult.metrics, turnResult.contextUsage, agent.activeProtocol));
+        }
+        if (cliVoiceEnabled && cliSpokenText.trim()) {
+          await voiceMgr.speakDirect(cliSpokenText).catch(() => {});
         }
         console.log(hr());
       } catch (err) {

@@ -267,6 +267,8 @@ export class PermissionManager {
     const isReadOp = action === 'read' || action === 'list' || action === 'search';
     const isBrowserRead = action === 'browser_read';
     const isBrowserAct = action === 'browser_act';
+    const isGithubRead = action === 'github_read';
+    const isGithubAct = action === 'github_act';
     const isMutatingFileOp =
       action === 'write' || action === 'edit' || action === 'mkdir' || action === 'move' || action === 'copy';
     const isDeleteOp = action === 'delete';
@@ -346,6 +348,48 @@ export class PermissionManager {
         reason: 'Действие в браузере (клик, ввод текста, скрипт или загрузка)',
         insideWorkspace: true,
         resolvedPath: context.url || targetPath,
+      };
+    }
+
+    // GitHub / Git repository operations across permission modes
+    if (isGithubRead || isGithubAct) {
+      if (isGithubRead) {
+        return {
+          decision: 'allow',
+          reason: 'Чтение статуса, веток, diff, Issues, PR и CI в GitHub',
+          insideWorkspace: true,
+          resolvedPath: targetPath,
+        };
+      }
+      if (this.mode === PERMISSION_MODES.READ_ONLY) {
+        return {
+          decision: 'deny',
+          reason: 'Режим «Только чтение»: изменения Git/GitHub (commit, push, PR, clone) отключены. Включите через /perm.',
+          insideWorkspace: true,
+          resolvedPath: targetPath,
+        };
+      }
+      if (this.mode === PERMISSION_MODES.FULL_COMPUTER || this.mode === PERMISSION_MODES.WORKSPACE_AUTO) {
+        return {
+          decision: 'allow',
+          reason: 'Управление подключённым GitHub-проектом разрешено',
+          insideWorkspace: true,
+          resolvedPath: targetPath,
+        };
+      }
+      if (this.alwaysAllowedOps.has('github_act')) {
+        return {
+          decision: 'allow',
+          reason: 'Операции Git/GitHub разрешены на сессию',
+          insideWorkspace: true,
+          resolvedPath: targetPath,
+        };
+      }
+      return {
+        decision: 'ask',
+        reason: 'Операция Git/GitHub (клонирование, коммит, push, PR, Issue)',
+        insideWorkspace: true,
+        resolvedPath: targetPath,
       };
     }
 

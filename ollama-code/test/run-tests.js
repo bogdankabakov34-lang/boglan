@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import http from 'node:http';
@@ -53,6 +54,20 @@ import {
   MODEL_LIBRARY,
   shouldShowContextMemoryWarning,
 } from '../src/models-catalog.js';
+import {
+  GitHubManager,
+  parseGitHubRepoRef,
+  parseGitStatusPorcelain,
+} from '../src/github.js';
+import {
+  WHISPER_MODELS,
+  VoiceManager,
+  buildJarvisVoicePromptHint,
+  extractSpokenSentences,
+  matchWakeWord,
+  prepareSpeechText,
+  selectWhisperReleaseAsset,
+} from '../src/voice.js';
 import {
   ImageGenManager,
   extractZipBufferToDir,
@@ -1794,6 +1809,566 @@ describe('Model Library (Abliterated), Local Image Gen, Context Warning & Emeral
     }
   });
 });
+
+// ============================================================================
+// SUITE 13: GitHub Repository Connection & Full Project Control
+// ============================================================================
+function runGitRaw(args, cwd) {
+  return new Promise((resolve, reject) => {
+    execFile('git', args, { cwd, windowsHide: true }, (err, stdout, stderr) => {
+      if (err) reject(new Error(`${err.message}: ${stderr}`));
+      else resolve(stdout);
+    });
+  });
+}
+
+function createMockGitHubApiServer(bareCloneUrl) {
+  const state = {
+    repos: [
+      {
+        full_name: 'demo/app',
+        name: 'app',
+        owner: { login: 'demo' },
+        private: true,
+        description: 'Demo project',
+        default_branch: 'main',
+        clone_url: bareCloneUrl,
+        html_url: 'https://github.com/demo/app',
+        language: 'JavaScript',
+        stargazers_count: 12,
+        open_issues_count: 1,
+        updated_at: '2026-12-01T00:00:00Z',
+      },
+    ],
+    issues: [
+      {
+        number: 1,
+        title: 'Initial setup task',
+        state: 'open',
+        user: { login: 'demo' },
+        labels: [{ name: 'enhancement' }],
+        comments: 0,
+        html_url: 'https://github.com/demo/app/issues/1',
+        created_at: '2026-12-01T00:00:00Z',
+      },
+    ],
+    prs: [
+      {
+        number: 10,
+        title: 'Add feature X',
+        state: 'open',
+        draft: false,
+        user: { login: 'demo' },
+        head: { ref: 'feat/x' },
+        base: { ref: 'main' },
+        html_url: 'https://github.com/demo/app/pull/10',
+        created_at: '2026-12-02T00:00:00Z',
+      },
+    ],
+    runs: [
+      {
+        id: 5001,
+        name: 'Build & Test',
+        display_title: 'feat: verify CI',
+        head_branch: 'main',
+        status: 'completed',
+        conclusion: 'success',
+        html_url: 'https://github.com/demo/app/actions/runs/5001',
+        created_at: '2026-12-03T00:00:00Z',
+      },
+    ],
+  };
+
+  const server = http.createServer(async (req, res) => {
+    const auth = req.headers.authorization || '';
+    const send = (code, data) => {
+      res.writeHead(code, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(data));
+    };
+    const readBody = () => new Promise((resolve) => {
+      let s = '';
+      req.on('data', (c) => (s += c));
+      req.on('end', () => {
+        try { resolve(s ? JSON.parse(s) : {}); } catch { resolve({}); }
+      });
+    });
+
+    if (auth && !auth.includes('ghp_test_secret_token_123')) {
+      return send(401, { message: 'Bad credentials' });
+    }
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const p = url.pathname;
+
+    if (req.method === 'GET' && p === '/user') {
+      if (!auth) return send(401, { message: 'Requires authentication' });
+      return send(200, { login: 'demo', name: 'Demo Dev', html_url: 'https://github.com/demo', avatar_url: '' });
+    }
+    if (req.method === 'GET' && p === '/user/repos') {
+      return send(200, state.repos);
+    }
+    if (req.method === 'POST' && p === '/user/repos') {
+      const b = await readBody();
+      const created = {
+        full_name: `demo/${b.name}`,
+        name: b.name,
+        owner: { login: 'demo' },
+        private: Boolean(b.private),
+        description: b.description || '',
+        default_branch: 'main',
+        clone_url: bareCloneUrl,
+        html_url: `https://github.com/demo/${b.name}`,
+        language: 'JavaScript',
+        stargazers_count: 0,
+        open_issues_count: 0,
+        updated_at: '2026-12-10T00:00:00Z',
+      };
+      state.repos.unshift(created);
+      return send(201, created);
+    }
+    if (req.method === 'GET' && p === '/repos/demo/app/issues') {
+      return send(200, state.issues.filter((i) => i.state === 'open'));
+    }
+    if (req.method === 'POST' && p === '/repos/demo/app/issues') {
+      const b = await readBody();
+      const created = {
+        number: state.issues.length + 1,
+        title: b.title,
+        state: 'open',
+        user: { login: 'demo' },
+        labels: [],
+        comments: 0,
+        html_url: `https://github.com/demo/app/issues/${state.issues.length + 1}`,
+        created_at: '2026-12-10T00:00:00Z',
+      };
+      state.issues.push(created);
+      return send(201, created);
+    }
+    if (req.method === 'PATCH' && p.startsWith('/repos/demo/app/issues/')) {
+      const num = Number(p.split('/').pop());
+      const b = await readBody();
+      const found = state.issues.find((i) => i.number === num);
+      if (!found) return send(404, { message: 'Not Found' });
+      found.state = b.state || 'closed';
+      return send(200, found);
+    }
+    if (req.method === 'GET' && p === '/repos/demo/app/pulls') {
+      return send(200, state.prs.filter((pr) => pr.state === 'open'));
+    }
+    if (req.method === 'POST' && p === '/repos/demo/app/pulls') {
+      const b = await readBody();
+      const created = {
+        number: 10 + state.prs.length,
+        title: b.title,
+        state: 'open',
+        draft: false,
+        user: { login: 'demo' },
+        head: { ref: b.head },
+        base: { ref: b.base },
+        html_url: `https://github.com/demo/app/pull/${10 + state.prs.length}`,
+        created_at: '2026-12-10T00:00:00Z',
+      };
+      state.prs.push(created);
+      return send(201, created);
+    }
+    if (req.method === 'PUT' && p.endsWith('/merge')) {
+      const parts = p.split('/');
+      const num = Number(parts[parts.length - 2]);
+      const found = state.prs.find((pr) => pr.number === num);
+      if (found) found.state = 'closed';
+      return send(200, { merged: true, sha: 'abc1234', message: 'Pull Request successfully merged' });
+    }
+    if (req.method === 'GET' && p === '/repos/demo/app/actions/runs') {
+      return send(200, { workflow_runs: state.runs });
+    }
+    return send(404, { message: `Unhandled mock GitHub path: ${req.method} ${p}` });
+  });
+
+  return {
+    state,
+    async start() {
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      return `http://127.0.0.1:${server.address().port}`;
+    },
+    async stop() {
+      await new Promise((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+describe('GitHub Repository Connection & Full Project Control', () => {
+  it('parses GitHub repo refs, porcelain git status, <github> tags, action intents & permissions', () => {
+    // 1. parseGitHubRepoRef
+    assert.deepEqual(
+      parseGitHubRepoRef('octocat/hello-world'),
+      {
+        owner: 'octocat',
+        repo: 'hello-world',
+        fullName: 'octocat/hello-world',
+        cloneUrl: 'https://github.com/octocat/hello-world.git',
+        htmlUrl: 'https://github.com/octocat/hello-world',
+      }
+    );
+    assert.equal(parseGitHubRepoRef('https://github.com/my-org/my-repo.git').fullName, 'my-org/my-repo');
+    assert.equal(parseGitHubRepoRef('git@github.com:my-org/my-repo.git').fullName, 'my-org/my-repo');
+    assert.equal(parseGitHubRepoRef('https://github.com/my-org/my-repo/tree/dev').fullName, 'my-org/my-repo');
+    assert.equal(parseGitHubRepoRef('not a valid repo!'), null);
+
+    // 2. parseGitStatusPorcelain (git status --porcelain=v1 -b)
+    const parsed = parseGitStatusPorcelain([
+      '## feat/github...origin/feat/github [ahead 2, behind 1]',
+      'M  src/app.js',
+      '?? new-file.txt',
+    ].join('\n'));
+    assert.equal(parsed.branch, 'feat/github');
+    assert.equal(parsed.ahead, 2);
+    assert.equal(parsed.behind, 1);
+    assert.equal(parsed.files.length, 2);
+    assert.equal(parsed.files[0].path, 'src/app.js');
+    assert.equal(parsed.files[1].untracked, true);
+
+    // 3. <github> tool tag parsing & intent detection
+    const calls = [];
+    const parser = new StreamingToolParser({ onToolCall: (c) => calls.push(c) });
+    const stream = '<github action="status" /> <github action="commit" message="feat: sync" push="true" />';
+    for (const ch of stream) parser.push(ch);
+    parser.flush();
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].name, 'github');
+    assert.equal(calls[0].arguments.action, 'status');
+    assert.equal(calls[1].arguments.action, 'commit');
+    assert.equal(calls[1].arguments.message, 'feat: sync');
+
+    assert.equal(detectActionIntent('подключи репозиторий github и сделай push'), true);
+    assert.equal(detectActionIntent('проверь git status и создай pull request'), true);
+
+    // 4. PermissionManager enforces read-only vs allow for github_read / github_act
+    const pmRo = new PermissionManager({ workspaceDir: process.cwd(), mode: PERMISSION_MODES.READ_ONLY });
+    assert.equal(pmRo.evaluate('github_read', 'status').decision, 'allow');
+    assert.equal(pmRo.evaluate('github_act', 'push').decision, 'deny');
+
+    const pmAuto = new PermissionManager({ workspaceDir: process.cwd(), mode: PERMISSION_MODES.WORKSPACE_AUTO });
+    assert.equal(pmAuto.evaluate('github_read', 'status').decision, 'allow');
+    assert.equal(pmAuto.evaluate('github_act', 'push').decision, 'allow');
+  });
+
+  it('connects repo via real local git + mock GitHub API without leaking token, controls branches/commits/push/PRs/Issues/Actions & Web API', async () => {
+    const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-gh-test-'));
+    const bareDir = path.join(tmpRoot, 'remote.git');
+    const seedDir = path.join(tmpRoot, 'seed');
+    const projectsDir = path.join(tmpRoot, 'projects');
+    const configFile = path.join(tmpRoot, 'github.json');
+
+    // Create a real local bare git repository with an initial commit on 'main'
+    await fsp.mkdir(bareDir, { recursive: true });
+    await fsp.mkdir(seedDir, { recursive: true });
+    await runGitRaw(['init', '--bare', bareDir], tmpRoot);
+    await runGitRaw(['symbolic-ref', 'HEAD', 'refs/heads/main'], bareDir);
+    await runGitRaw(['init', '-b', 'main'], seedDir);
+    await runGitRaw(['config', 'user.email', 'demo@example.com'], seedDir);
+    await runGitRaw(['config', 'user.name', 'Demo Dev'], seedDir);
+    await fsp.writeFile(path.join(seedDir, 'README.md'), '# Demo Project\n', 'utf8');
+    await runGitRaw(['add', 'README.md'], seedDir);
+    await runGitRaw(['commit', '-m', 'init: seed repo'], seedDir);
+    await runGitRaw(['remote', 'add', 'origin', bareDir], seedDir);
+    await runGitRaw(['push', '-u', 'origin', 'main'], seedDir);
+
+    const ghApi = createMockGitHubApiServer(bareDir);
+    const apiBase = await ghApi.start();
+    const mockOllama = createMockOllamaServer();
+    const mockOllamaUrl = await mockOllama.start();
+
+    const ghMgr = new GitHubManager({
+      configPath: configFile,
+      projectsDir,
+      apiBaseUrl: apiBase,
+    });
+
+    const web = await startWebServer({
+      workspaceDir: tmpRoot,
+      explicitHost: mockOllamaUrl,
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      port: 0,
+      github: ghMgr,
+    });
+
+    try {
+      const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+
+      // 1. Web UI contains GitHub drawer, topbar button, left menu item, /github command & valid JS
+      const html = buildWebUiHtml({ sessionToken: 't', version: '1.0.0' });
+      assert.ok(html.includes('id="btnDrawerGithub"'));
+      assert.ok(html.includes('id="dlGithub"'));
+      assert.ok(html.includes('id="drawerGithub"'));
+      assert.ok(html.includes("cmd: '/github'"));
+      const m = html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.doesNotThrow(() => new Function(m[1]));
+
+      // 2. Authenticate with PAT via /api/github/auth
+      const authRes = await (await fetch(`${web.url}/api/github/auth`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ token: 'ghp_test_secret_token_123' }),
+      })).json();
+      assert.equal(authRes.ok, true);
+      assert.equal(authRes.user.login, 'demo');
+
+      // 3. List repos via /api/github/repos
+      const reposRes = await (await fetch(`${web.url}/api/github/repos`, { headers })).json();
+      assert.equal(reposRes.ok, true);
+      assert.equal(reposRes.repos[0].fullName, 'demo/app');
+
+      // 4. Connect (real git clone of bareDir) via /api/github/connect and verify workspace switched + token NOT in .git/config
+      const connRes = await (await fetch(`${web.url}/api/github/connect`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ repo: 'demo/app', cloneUrl: bareDir, switchWorkspace: true }),
+      })).json();
+      assert.equal(connRes.ok, true);
+      assert.equal(connRes.project.fullName, 'demo/app');
+      assert.ok(fs.existsSync(path.join(connRes.project.localPath, 'README.md')));
+
+      const gitConfigText = await fsp.readFile(path.join(connRes.project.localPath, '.git', 'config'), 'utf8');
+      assert.equal(gitConfigText.includes('ghp_test_secret_token_123'), false, 'Token MUST NEVER be saved in .git/config');
+
+      // Set local git user for commits in the freshly cloned workspace
+      await runGitRaw(['config', 'user.email', 'demo@example.com'], connRes.project.localPath);
+      await runGitRaw(['config', 'user.name', 'Demo Dev'], connRes.project.localPath);
+
+      // 5. Create branch, write file, inspect diff, commit & push via /api/github/git
+      const brRes = await (await fetch(`${web.url}/api/github/git`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'create_branch', branch: 'feat/control' }),
+      })).json();
+      assert.equal(brRes.ok, true);
+      assert.equal(brRes.github.activeRepo.branch, 'feat/control');
+
+      await fsp.writeFile(path.join(connRes.project.localPath, 'app.js'), 'console.log("controlled");\n', 'utf8');
+      const diffRes = await (await fetch(`${web.url}/api/github/git`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'diff' }),
+      })).json();
+      assert.equal(diffRes.ok, true);
+
+      const commitRes = await (await fetch(`${web.url}/api/github/git`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'commit', message: 'feat: add app.js', push: true }),
+      })).json();
+      assert.equal(commitRes.ok, true);
+      assert.equal(commitRes.github.activeRepo.files.length, 0);
+
+      // Verify push actually landed in bare remote
+      const remoteHeads = await runGitRaw(['for-each-ref', '--format=%(refname:short)', 'refs/heads'], bareDir);
+      assert.ok(remoteHeads.includes('feat/control'), `Expected pushed branch in bare remote, got: ${remoteHeads}`);
+
+      // 6. GitHub Issues, PRs & Actions via /api/github/details, /issue, /pr
+      const detBefore = await (await fetch(`${web.url}/api/github/details?repo=demo/app`, { headers })).json();
+      assert.equal(detBefore.ok, true);
+      assert.equal(detBefore.issues.length, 1);
+      assert.equal(detBefore.prs.length, 1);
+      assert.equal(detBefore.runs.length, 1);
+
+      const newIssue = await (await fetch(`${web.url}/api/github/issue`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'create', repo: 'demo/app', title: 'Fix bug #2', body: 'Details' }),
+      })).json();
+      assert.equal(newIssue.ok, true);
+      assert.equal(newIssue.issue.number, 2);
+
+      const closeIssue = await (await fetch(`${web.url}/api/github/issue`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'close', repo: 'demo/app', number: 2 }),
+      })).json();
+      assert.equal(closeIssue.ok, true);
+
+      const newPr = await (await fetch(`${web.url}/api/github/pr`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'create', repo: 'demo/app', title: 'Merge control', head: 'feat/control', base: 'main' }),
+      })).json();
+      assert.equal(newPr.ok, true);
+
+      const mergedPr = await (await fetch(`${web.url}/api/github/pr`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'merge', repo: 'demo/app', number: newPr.pr.number }),
+      })).json();
+      assert.equal(mergedPr.ok, true);
+
+      // 7. ToolExecutor github tool end-to-end
+      const perms = new PermissionManager({ workspaceDir: connRes.project.localPath, mode: PERMISSION_MODES.FULL_COMPUTER });
+      const exec = new ToolExecutor({ permissions: perms, undo: new UndoManager(), github: ghMgr });
+      const stTool = await exec.execute('github', { action: 'status' });
+      assert.equal(stTool.ok, true);
+      assert.ok(stTool.output.includes('feat/control'));
+      const actTool = await exec.execute('github', { action: 'actions', repo: 'demo/app' });
+      assert.equal(actTool.ok, true);
+      assert.ok(actTool.output.includes('Build & Test'));
+
+      // 8. GET /api/state includes github summary
+      const stateRes = await (await fetch(`${web.url}/api/state`, { headers })).json();
+      assert.equal(stateRes.github.authenticated, true);
+      assert.equal(stateRes.github.isGitRepo, true);
+      assert.equal(stateRes.github.branch, 'feat/control');
+
+      // 9. Logout clears token
+      const outRes = await (await fetch(`${web.url}/api/github/logout`, { method: 'POST', headers, body: '{}' })).json();
+      assert.equal(outRes.ok, true);
+      assert.equal(outRes.github.authenticated, false);
+    } finally {
+      await web.close();
+      await mockOllama.stop();
+      await ghApi.stop();
+      await fsp.rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+});
+
+// ============================================================================
+// SUITE 14: J.A.R.V.I.S. Voice Mode (Wake Word, Streaming TTS, Persona & Web API)
+// ============================================================================
+describe('J.A.R.V.I.S. Voice Mode (Wake Word, Streaming TTS, Persona & Web API)', () => {
+  it('cleans markdown/code for speech, streams sentences incrementally, matches Jarvis wake words & selects Whisper assets', () => {
+    // 1. prepareSpeechText cleans markdown, tool tags, URLs, and fenced code blocks
+    const raw = '**Готово**, сэр! [Документация](https://example.com) открыта. <github action="status" />\n```js\nconsole.log(123);\n```';
+    const cleaned = prepareSpeechText(raw);
+    assert.ok(cleaned.includes('Готово, сэр!'));
+    assert.ok(cleaned.includes('Документация открыта.'));
+    assert.ok(cleaned.includes('Код выведен на экран.'));
+    assert.equal(cleaned.includes('console.log'), false);
+    assert.equal(cleaned.includes('<github'), false);
+
+    // 2. extractSpokenSentences splits complete sentences without breaking decimals or open code fences
+    const s1 = extractSpokenSentences('Версия 1.2 готова. Проверяю статус репозитория', { flush: false });
+    assert.equal(s1.sentences.length, 1);
+    assert.equal(s1.sentences[0], 'Версия 1.2 готова.');
+    assert.ok(s1.remainder.includes('Проверяю'));
+
+    const sFence = extractSpokenSentences('Вот код:\n```js\nconst a = 1. ', { flush: false });
+    assert.equal(sFence.sentences.length, 0);
+
+    const sFlush = extractSpokenSentences('Финальный хвост без точки', { flush: true });
+    assert.equal(sFlush.sentences.length, 1);
+    assert.equal(sFlush.remainder, '');
+
+    // 3. matchWakeWord detects Russian/English Jarvis triggers and extracts command
+    const w1 = matchWakeWord('Эй Джарвис, проверь статус гитхаба');
+    assert.equal(w1.matched, true);
+    assert.equal(w1.command, 'проверь статус гитхаба');
+
+    const w2 = matchWakeWord('Джарвис');
+    assert.equal(w2.matched, true);
+    assert.equal(w2.command, '');
+
+    const w3 = matchWakeWord('Hey Jarvis, open browser');
+    assert.equal(w3.matched, true);
+    assert.equal(w3.command, 'open browser');
+
+    const w4 = matchWakeWord('просто обычный разговор в комнате');
+    assert.equal(w4.matched, false);
+
+    // 4. selectWhisperReleaseAsset & WHISPER_MODELS catalog & persona prompt hint
+    assert.ok(WHISPER_MODELS.length >= 3);
+    const winAsset = selectWhisperReleaseAsset(
+      [
+        { name: 'whisper-bin-x64.zip', browser_download_url: 'https://example.com/win.zip' },
+        { name: 'whisper-linux-x64.zip', browser_download_url: 'https://example.com/lin.zip' },
+      ],
+      { platform: 'win32', arch: 'x64' }
+    );
+    assert.equal(winAsset.name, 'whisper-bin-x64.zip');
+
+    const hint = buildJarvisVoicePromptHint({ assistantName: 'Джарвис', addressUser: 'сэр' });
+    assert.ok(hint.includes('Голосовой режим Джарвис'));
+    assert.ok(hint.includes('сэр'));
+  });
+
+  it('persists voice settings, exposes /api/voice/* endpoints, injects voiceMode hint on SSE chat & renders Jarvis HUD in Web UI', async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-voice-test-'));
+    const voiceMgr = new VoiceManager({ baseDir: tmp });
+    const mock = createMockOllamaServer();
+    const mockUrl = await mock.start();
+    const web = await startWebServer({
+      workspaceDir: tmp,
+      explicitHost: mockUrl,
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      port: 0,
+      voice: voiceMgr,
+    });
+
+    try {
+      const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+
+      // 1. Web UI contains full Jarvis HUD, canvas reactor, quick mic, voice settings drawer & valid JS
+      const html = buildWebUiHtml({ sessionToken: 't', version: '1.0.0' });
+      assert.ok(html.includes('id="jarvisOverlay"'));
+      assert.ok(html.includes('id="jarvisCanvas"'));
+      assert.ok(html.includes('id="btnJarvisHud"'));
+      assert.ok(html.includes('id="btnMicQuick"'));
+      assert.ok(html.includes('id="dlJarvis"'));
+      assert.ok(html.includes('id="drawerVoice"'));
+      assert.ok(html.includes("cmd: '/jarvis'"));
+      assert.ok(html.includes("cmd: '/voice'"));
+      const m = html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.doesNotThrow(() => new Function(m[1]));
+
+      // 2. GET /api/state and GET /api/voice/status
+      const st = await (await fetch(`${web.url}/api/state`, { headers })).json();
+      assert.equal(st.voice.assistantName, 'Джарвис');
+
+      const vs = await (await fetch(`${web.url}/api/voice/status`, { headers })).json();
+      assert.equal(vs.ok, true);
+      assert.ok(vs.voice.systemTts);
+      assert.ok(Array.isArray(vs.voice.whisper.catalog) && vs.voice.whisper.catalog.length >= 3);
+
+      // 3. POST /api/voice/config persists to voice.json
+      const saved = await (await fetch(`${web.url}/api/voice/config`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ mode: 'wake', assistantName: 'Джарвис', addressUser: 'босс', rate: 1.12 }),
+      })).json();
+      assert.equal(saved.ok, true);
+      assert.equal(saved.config.mode, 'wake');
+      assert.equal(saved.config.addressUser, 'босс');
+      assert.ok(fs.existsSync(path.join(tmp, 'voice.json')));
+
+      // Reload fresh VoiceManager from disk to confirm persistence
+      const reloaded = new VoiceManager({ baseDir: tmp });
+      assert.equal(reloaded.config.mode, 'wake');
+      assert.equal(reloaded.config.addressUser, 'босс');
+
+      // 4. POST /api/chat with voiceMode: true injects Jarvis persona hint in user message without mutating system prompt
+      const chatRes = await fetch(`${web.url}/api/chat`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          sessionId: st.activeSessionId,
+          message: 'Проверь все системы',
+          voiceMode: true,
+        }),
+      });
+      assert.equal(chatRes.status, 200);
+      const sseText = await chatRes.text();
+      assert.ok(sseText.includes('event: done'));
+
+      const chatReqs = mock.state.requests.filter((r) => Array.isArray(r?.messages) && r.messages.length > 0);
+      const lastReq = chatReqs[chatReqs.length - 1];
+      const userMsg = lastReq?.messages?.find((msg) => msg.role === 'user');
+      assert.ok(userMsg && userMsg.content.includes('Голосовой режим Джарвис'));
+      assert.ok(userMsg.content.includes('босс'));
+    } finally {
+      await web.close();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+
 
 
 

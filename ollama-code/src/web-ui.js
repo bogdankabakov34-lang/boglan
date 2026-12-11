@@ -748,6 +748,137 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   }
   .ig-card-prompt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 
+  /* GitHub Projects & Git Control Drawer */
+  .gh-tabs {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+    background: var(--bg); padding: 4px; border-radius: 9px; border: 1px solid var(--border);
+  }
+  .gh-tab {
+    border: none; background: transparent; color: var(--text-muted);
+    border-radius: 6px; padding: 5px 4px; font-size: 11.5px; font-weight: 600;
+    cursor: pointer; transition: background .12s, color .12s;
+  }
+  .gh-tab:hover { color: var(--text); background: var(--surface-2); }
+  .gh-tab.active { background: var(--accent-soft); color: var(--accent); }
+  .gh-pane { display: none; flex-direction: column; gap: 9px; }
+  .gh-pane.active { display: flex; }
+  .gh-card {
+    border: 1px solid var(--border-strong); background: var(--bg);
+    border-radius: 9px; padding: 8px 10px;
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .gh-card.active-proj { border-color: var(--success); background: var(--success-bg); }
+  .gh-card-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .gh-file-row {
+    display: flex; align-items: center; gap: 7px; font-size: 11.5px;
+    padding: 3px 6px; border-radius: 5px; background: var(--bg);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .gh-st { font-weight: 700; min-width: 20px; text-align: center; }
+  .gh-st.mod { color: var(--warning); }
+  .gh-st.add { color: var(--success); }
+  .gh-st.del { color: var(--danger); }
+  .gh-diff-pre {
+    background: var(--code-bg); color: #d6deeb; border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px; font-size: 11px; line-height: 1.4;
+    max-height: 220px; overflow: auto; white-space: pre; margin: 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  /* J.A.R.V.I.S. Voice Mode & Holographic HUD */
+  .mic-btn {
+    width: 32px; height: 32px; border-radius: 8px;
+    border: 1px solid var(--border-strong); background: var(--surface-2);
+    color: var(--text-muted); cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+    transition: all .15s; flex-shrink: 0;
+  }
+  .mic-btn:hover { color: var(--text); border-color: var(--accent); background: var(--accent-soft); }
+  .mic-btn.live {
+    color: #fff; background: var(--accent); border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+    animation: jarvisPulse 1.4s ease-in-out infinite;
+  }
+  .mic-btn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  @keyframes jarvisPulse {
+    0%, 100% { box-shadow: 0 0 0 2px var(--accent-soft); }
+    50% { box-shadow: 0 0 0 7px rgba(56,189,248,.22); }
+  }
+
+  .jarvis-overlay {
+    position: fixed; inset: 0; z-index: 65; display: none;
+    flex-direction: column; align-items: center; justify-content: space-between;
+    padding: 22px 20px 26px;
+    background: radial-gradient(circle at 50% 42%, rgba(8,28,44,.94) 0%, rgba(5,10,18,.97) 68%, rgba(2,5,10,.99) 100%);
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    color: #e6f7ff;
+  }
+  .jarvis-overlay.open { display: flex; }
+  .jarvis-top {
+    width: 100%; max-width: 780px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .jarvis-brand {
+    display: flex; align-items: center; gap: 10px;
+    font-size: 13px; letter-spacing: 2.5px; font-weight: 700; text-transform: uppercase;
+    color: #7dd3fc;
+  }
+  .jarvis-dot {
+    width: 9px; height: 9px; border-radius: 50%; background: #38bdf8;
+    box-shadow: 0 0 12px #38bdf8;
+  }
+  .jarvis-center {
+    flex: 1; width: 100%; max-width: 760px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 16px; min-height: 0;
+  }
+  .jarvis-orb-wrap {
+    position: relative; width: 260px; height: 260px;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer; user-select: none;
+  }
+  #jarvisCanvas { width: 260px; height: 260px; display: block; }
+  .jarvis-state-lbl {
+    font-size: 12px; letter-spacing: 2px; font-weight: 700; text-transform: uppercase;
+    color: #7dd3fc; padding: 4px 12px; border-radius: 999px;
+    border: 1px solid rgba(56,189,248,.3); background: rgba(14,165,233,.1);
+  }
+  .jarvis-state-lbl.listening { color: #67e8f9; border-color: rgba(34,211,238,.5); background: rgba(6,182,212,.16); }
+  .jarvis-state-lbl.thinking { color: #fcd34d; border-color: rgba(251,191,36,.5); background: rgba(245,158,11,.15); }
+  .jarvis-state-lbl.speaking { color: #6ee7b7; border-color: rgba(52,211,153,.5); background: rgba(16,185,129,.16); }
+  .jarvis-transcript {
+    min-height: 54px; max-height: 150px; overflow-y: auto; width: 100%; max-width: 640px;
+    text-align: center; font-size: 16.5px; line-height: 1.5; color: #f0f9ff;
+    padding: 8px 14px; border-radius: 12px;
+    background: rgba(15,23,42,.45); border: 1px solid rgba(125,211,252,.14);
+  }
+  .jarvis-sub {
+    font-size: 12px; color: rgba(186,230,253,.72); text-align: center; min-height: 18px;
+  }
+  .jarvis-modes {
+    display: flex; gap: 6px; flex-wrap: wrap; justify-content: center;
+  }
+  .jarvis-mode-btn {
+    border: 1px solid rgba(125,211,252,.22); background: rgba(15,23,42,.6);
+    color: #bae6fd; border-radius: 999px; padding: 6px 13px; font-size: 12px;
+    font-weight: 600; cursor: pointer; transition: all .15s;
+  }
+  .jarvis-mode-btn:hover { border-color: rgba(56,189,248,.6); color: #fff; }
+  .jarvis-mode-btn.active {
+    background: rgba(14,165,233,.25); border-color: #38bdf8; color: #fff;
+    box-shadow: 0 0 14px rgba(56,189,248,.22);
+  }
+  .jarvis-controls {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center;
+  }
+  .speak-msg-btn {
+    border: 1px solid var(--border-strong); background: var(--surface);
+    color: var(--text-muted); border-radius: 6px; padding: 2px 7px; font-size: 11px;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+    transition: all .12s;
+  }
+  .speak-msg-btn:hover { color: var(--text); border-color: var(--accent); }
+
   .input, .select {
     width: 100%; background: var(--surface); border: 1px solid var(--border-strong);
     border-radius: 8px; padding: 7px 10px; font-size: 12.5px; color: var(--text); outline: none;
@@ -868,6 +999,12 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       </button>
       <button class="tb-icon" id="btnDrawerImagine" title="Локальная генерация изображений (без цензуры)">
         <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
+      </button>
+      <button class="tb-icon" id="btnDrawerGithub" title="GitHub: подключение репозиториев и полный контроль проектами">
+        <svg viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>
+      </button>
+      <button class="tb-icon" id="btnJarvisHud" title="Голосовой режим J.A.R.V.I.S. (Alt+V)">
+        <svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
       </button>
       <button class="tb-icon" id="btnPalette" title="Быстрый поиск и команды (Ctrl+K)">
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.5" y2="16.5"/></svg>
@@ -1001,9 +1138,14 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
               <button class="plus-btn" id="btnPlus" title="Прикрепить изображения, PDF, Word, Excel, ZIP или любые файлы">+</button>
               <span class="micro-hint" id="composerStatus"></span>
             </div>
-            <button class="send-sq" id="btnSend" title="Отправить (Enter)">
-              <svg id="sendIcon" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="6 11 12 5 18 11"/></svg>
-            </button>
+            <div style="display:flex;align-items:center;gap:6px">
+              <button class="mic-btn" id="btnMicQuick" title="Голосовой ввод / Джарвис (клик — диктовка, Alt+V — HUD Джарвиса)">
+                <svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+              </button>
+              <button class="send-sq" id="btnSend" title="Отправить (Enter)">
+                <svg id="sendIcon" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="6 11 12 5 18 11"/></svg>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -1066,6 +1208,14 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     <button class="btn" id="dlImagine">
       <svg class="menu-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
       <span>Генерация изображений (без цензуры)</span>
+    </button>
+    <button class="btn" id="dlGithub">
+      <svg class="menu-ico" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>
+      <span>GitHub репозитории и проекты</span>
+    </button>
+    <button class="btn" id="dlJarvis">
+      <svg class="menu-ico" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+      <span>Голосовой режим Джарвис (Alt+V)</span>
     </button>
     <button class="btn" id="dlBrowser">
       <svg class="menu-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
@@ -1282,6 +1432,313 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   </div>
 </aside>
 
+<!-- RIGHT DRAWER (GitHub Repositories & Full Project Control) -->
+<aside class="drawer right" id="drawerGithub" style="width:440px">
+  <div class="drawer-head">
+    <span>🐙 GitHub проекты</span>
+    <div style="display:flex;align-items:center;gap:6px">
+      <button class="btn btn-sm" id="ghRefreshAll" title="Обновить статус">↻</button>
+      <button class="tb-icon" id="closeGithub">✕</button>
+    </div>
+  </div>
+  <div class="drawer-body">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <span class="pill" id="ghAccPill">Проверка GitHub...</span>
+      <button class="btn btn-sm btn-danger" id="ghLogoutBtn" style="display:none">Выйти</button>
+    </div>
+
+    <div id="ghMsgBar" style="display:none;font-size:12px;padding:7px 9px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border-strong)"></div>
+
+    <!-- 4 tabs: Projects, Git, PR & Issues, Actions -->
+    <div class="gh-tabs" id="ghTabs">
+      <button class="gh-tab active" data-gh-tab="projects">Проекты</button>
+      <button class="gh-tab" data-gh-tab="git">Git</button>
+      <button class="gh-tab" data-gh-tab="pr">PR & Issues</button>
+      <button class="gh-tab" data-gh-tab="actions">Actions</button>
+    </div>
+
+    <!-- TAB 1: PROJECTS & ACCOUNT -->
+    <div class="gh-pane active" id="ghPane-projects">
+      <!-- Auth box when not authenticated -->
+      <div id="ghAuthBox" class="gh-card" style="gap:7px">
+        <div style="font-size:12.5px;font-weight:600">Подключить аккаунт GitHub</div>
+        <div style="font-size:11.5px;color:var(--text-muted);line-height:1.4">
+          Вставьте Personal Access Token (<code>repo</code>) — он хранится локально и <b>не попадает</b> в <code>.git/config</code>, либо подхватите авторизацию из <code>gh</code> CLI.
+        </div>
+        <div style="display:flex;gap:5px">
+          <input class="input" id="ghTokenInput" type="password" placeholder="ghp_... или github_pat_..." />
+          <button class="btn btn-sm btn-primary" id="ghAuthBtn">Войти</button>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn btn-sm" id="ghCliAuthBtn">⚡ Подхватить из gh CLI</button>
+          <a class="btn btn-sm" style="text-decoration:none" href="https://github.com/settings/tokens/new?scopes=repo,workflow&description=OllamaCode" target="_blank" rel="noopener noreferrer">Создать токен ↗</a>
+        </div>
+      </div>
+
+      <!-- Direct clone / connect any owner/repo or URL -->
+      <div class="section-lbl"><span>Подключить любой репозиторий</span></div>
+      <div style="display:flex;gap:5px">
+        <input class="input" id="ghCloneInput" placeholder="owner/repo или https://github.com/..." />
+        <button class="btn btn-sm btn-primary" id="ghCloneBtn">Подключить</button>
+      </div>
+
+      <!-- Connected local projects -->
+      <div class="section-lbl"><span>Подключённые проекты (<span id="ghConnCount">0</span>)</span></div>
+      <div id="ghConnectedList" style="display:flex;flex-direction:column;gap:6px"></div>
+
+      <!-- Account repos + Create new repo -->
+      <div id="ghMyReposWrap" style="display:none;flex-direction:column;gap:7px">
+        <div class="section-lbl">
+          <span>Мои репозитории GitHub</span>
+          <button class="btn btn-sm" id="ghToggleCreateRepo">+ Новый репо</button>
+        </div>
+
+        <div id="ghCreateRepoForm" class="gh-card" style="display:none;gap:6px">
+          <input class="input" id="ghNewRepoName" placeholder="Имя репозитория (напр.: my-project)" />
+          <input class="input" id="ghNewRepoDesc" placeholder="Описание (необязательно)" />
+          <label style="font-size:12px;color:var(--text-muted);display:flex;align-items:center;gap:6px;cursor:pointer">
+            <input type="checkbox" id="ghNewRepoPrivate" checked /> Приватный репозиторий
+          </label>
+          <button class="btn btn-sm btn-primary" id="ghCreateRepoBtn">Создать и подключить</button>
+        </div>
+
+        <input class="input" id="ghRepoSearch" placeholder="Фильтр репозиториев..." />
+        <div id="ghReposList" style="display:flex;flex-direction:column;gap:6px;max-height:260px;overflow-y:auto"></div>
+      </div>
+    </div>
+
+    <!-- TAB 2: LOCAL GIT CONTROL -->
+    <div class="gh-pane" id="ghPane-git">
+      <div id="ghNoGitBox" class="gh-card" style="display:none;font-size:12px;color:var(--text-muted)">
+        Текущая рабочая папка не является Git-репозиторием. Подключите репозиторий во вкладке «Проекты» или откройте папку с проектом.
+      </div>
+
+      <div id="ghGitControls" style="display:flex;flex-direction:column;gap:9px">
+        <div class="gh-card">
+          <div class="gh-card-row">
+            <strong id="ghActiveRepoName" style="font-size:13px">—</strong>
+            <span class="pill blue" id="ghSyncPill">0↑ 0↓</span>
+          </div>
+          <div style="font-size:11px;color:var(--text-soft);word-break:break-all" id="ghActiveRepoPath"></div>
+        </div>
+
+        <!-- Branches -->
+        <div style="display:grid;grid-template-columns:1fr auto;gap:5px">
+          <select class="select" id="ghBranchSelect"></select>
+          <button class="btn btn-sm" id="ghToggleNewBranch">+ Ветка</button>
+        </div>
+        <div id="ghNewBranchRow" style="display:none;gap:5px">
+          <input class="input" id="ghNewBranchInput" placeholder="Имя новой ветки (напр.: feat/auth)" />
+          <button class="btn btn-sm btn-primary" id="ghCreateBranchBtn">Создать</button>
+        </div>
+
+        <!-- Pull / Push / Diff -->
+        <div style="display:flex;gap:5px;flex-wrap:wrap">
+          <button class="btn btn-sm" id="ghPullBtn">↓ Pull</button>
+          <button class="btn btn-sm btn-primary" id="ghPushBtn">↑ Push</button>
+          <button class="btn btn-sm" id="ghDiffBtn">± Показать Diff</button>
+        </div>
+
+        <pre class="gh-diff-pre" id="ghDiffOut" style="display:none"></pre>
+
+        <!-- Changed files & Commit -->
+        <div class="section-lbl"><span>Изменения (<span id="ghChangesCount">0</span>)</span></div>
+        <div id="ghFilesList" style="display:flex;flex-direction:column;gap:3px;max-height:150px;overflow-y:auto"></div>
+
+        <input class="input" id="ghCommitMsg" placeholder="Сообщение коммита (напр.: feat: add dashboard)" />
+        <div style="display:flex;gap:6px">
+          <button class="btn btn-sm" id="ghCommitBtn" style="flex:1">✓ Commit</button>
+          <button class="btn btn-sm btn-primary" id="ghCommitPushBtn" style="flex:1">↑ Commit & Push</button>
+        </div>
+
+        <div class="section-lbl"><span>Последние коммиты</span></div>
+        <div id="ghCommitsList" style="display:flex;flex-direction:column;gap:5px"></div>
+      </div>
+    </div>
+
+    <!-- TAB 3: PULL REQUESTS & ISSUES -->
+    <div class="gh-pane" id="ghPane-pr">
+      <div class="section-lbl">
+        <span>Pull Requests</span>
+        <button class="btn btn-sm" id="ghToggleNewPr">+ Создать PR</button>
+      </div>
+      <div id="ghNewPrForm" class="gh-card" style="display:none;gap:6px">
+        <input class="input" id="ghPrTitle" placeholder="Заголовок Pull Request" />
+        <input class="input" id="ghPrBase" value="main" placeholder="Целевая ветка (base, напр. main)" />
+        <textarea class="input" id="ghPrBody" rows="2" placeholder="Описание изменений..."></textarea>
+        <button class="btn btn-sm btn-primary" id="ghCreatePrBtn">Создать Pull Request</button>
+      </div>
+      <div id="ghPrList" style="display:flex;flex-direction:column;gap:6px"></div>
+
+      <div class="pop-div"></div>
+      <div class="section-lbl">
+        <span>Issues (Задачи)</span>
+        <button class="btn btn-sm" id="ghToggleNewIssue">+ Новая Issue</button>
+      </div>
+      <div id="ghNewIssueForm" class="gh-card" style="display:none;gap:6px">
+        <input class="input" id="ghIssueTitle" placeholder="Заголовок задачи (Issue)" />
+        <textarea class="input" id="ghIssueBody" rows="2" placeholder="Подробности..."></textarea>
+        <button class="btn btn-sm btn-primary" id="ghCreateIssueBtn">Создать Issue</button>
+      </div>
+      <div id="ghIssuesList" style="display:flex;flex-direction:column;gap:6px"></div>
+    </div>
+
+    <!-- TAB 4: GITHUB ACTIONS CI -->
+    <div class="gh-pane" id="ghPane-actions">
+      <div class="section-lbl">
+        <span>GitHub Actions (CI / Сборки)</span>
+        <button class="btn btn-sm" id="ghReloadDetailsBtn">↻</button>
+      </div>
+      <div id="ghRunsList" style="display:flex;flex-direction:column;gap:6px"></div>
+    </div>
+  </div>
+</aside>
+
+<!-- RIGHT DRAWER (J.A.R.V.I.S. Voice Settings & Offline Whisper STT) -->
+<aside class="drawer right" id="drawerVoice" style="width:410px">
+  <div class="drawer-head">
+    <span>🎙 Настройки голоса J.A.R.V.I.S.</span>
+    <button class="tb-icon" id="closeVoice">✕</button>
+  </div>
+  <div class="drawer-body">
+    <div id="vcMsgBar" style="display:none;font-size:12px;padding:7px 9px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border-strong)"></div>
+
+    <div>
+      <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Режим прослушивания</div>
+      <select class="select" id="vcMode">
+        <option value="jarvis">⚡ Живой диалог (Hands-Free — говорит и сразу слушает)</option>
+        <option value="wake">🎯 По кодовому слову («Джарвис, ...»)</option>
+        <option value="ptt">🎙 Нажать и говорить (Push-to-Talk / Пробел)</option>
+      </select>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+      <div>
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Имя ассистента</div>
+        <input class="input" id="vcName" value="Джарвис" />
+      </div>
+      <div>
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Обращение к вам</div>
+        <input class="input" id="vcAddress" value="сэр" placeholder="сэр / (пусто)" />
+      </div>
+    </div>
+
+    <div>
+      <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Кодовые слова активации (через запятую)</div>
+      <input class="input" id="vcWakeWords" value="джарвис, джарвиз, jarvis, эй джарвис" />
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+      <div>
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Язык речи</div>
+        <select class="select" id="vcLang">
+          <option value="ru-RU">Русский (ru-RU)</option>
+          <option value="en-US">English (en-US)</option>
+          <option value="en-GB">English UK (en-GB)</option>
+          <option value="uk-UA">Українська (uk-UA)</option>
+        </select>
+      </div>
+      <div>
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Движок озвучки (TTS)</div>
+        <select class="select" id="vcTtsEngine">
+          <option value="browser">Голоса браузера / Edge Natural</option>
+          <option value="system">Системный оффлайн (Windows SAPI)</option>
+        </select>
+      </div>
+    </div>
+
+    <div>
+      <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Голос Джарвиса</div>
+      <div style="display:flex;gap:5px">
+        <select class="select" id="vcVoiceSelect" style="flex:1"></select>
+        <button class="btn btn-sm" id="vcTestBtn" title="Прослушать голос">🔊 Тест</button>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <div>
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:2px">Скорость речи: <b id="vcRateVal">1.06</b>x</div>
+        <input type="range" id="vcRate" min="0.7" max="1.6" step="0.02" value="1.06" style="width:100%" />
+      </div>
+      <div>
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:2px">Тембр (баритон): <b id="vcPitchVal">0.94</b></div>
+        <input type="range" id="vcPitch" min="0.6" max="1.35" step="0.02" value="0.94" style="width:100%" />
+      </div>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:var(--text-muted)">
+      <label style="display:flex;align-items:center;gap:7px;cursor:pointer"><input type="checkbox" id="vcPersona" checked /> Стиль Джарвиса (лаконичные живые ответы вслух)</label>
+      <label style="display:flex;align-items:center;gap:7px;cursor:pointer"><input type="checkbox" id="vcAutoListen" checked /> Автоматически слушать дальше после ответа</label>
+      <label style="display:flex;align-items:center;gap:7px;cursor:pointer"><input type="checkbox" id="vcBargeIn" checked /> Перебивание голосом / кликом (Barge-In)</label>
+      <label style="display:flex;align-items:center;gap:7px;cursor:pointer"><input type="checkbox" id="vcSoundFx" checked /> Футуристические звуковые эффекты HUD</label>
+    </div>
+
+    <div class="pop-div"></div>
+    <div class="section-lbl"><span>Распознавание речи (STT)</span></div>
+    <div>
+      <select class="select" id="vcSttEngine">
+        <option value="browser">Встроенное (Web Speech API — мгновенно)</option>
+        <option value="whisper">Локальный оффлайн whisper.cpp (без интернета)</option>
+      </select>
+    </div>
+
+    <div class="gh-card" style="gap:6px">
+      <div class="gh-card-row">
+        <span style="font-size:12px;font-weight:600">Оффлайн движок whisper.cpp</span>
+        <span class="pill" id="vcWhisperPill">Проверка...</span>
+      </div>
+      <div style="display:flex;gap:5px;flex-wrap:wrap">
+        <button class="btn btn-sm btn-primary" id="vcInstallWhisperBtn">⬇ Установить whisper.cpp</button>
+        <select class="select" id="vcWhisperModelSel" style="flex:1;min-width:130px"></select>
+        <button class="btn btn-sm" id="vcDlWhisperModelBtn">⬇ Модель</button>
+      </div>
+      <div id="vcWhisperProgWrap" style="display:none;flex-direction:column;gap:4px">
+        <div style="font-size:11px;color:var(--text-muted)" id="vcWhisperProgTxt">Загрузка...</div>
+        <div class="progress-track"><div class="progress-fill" id="vcWhisperProgBar"></div></div>
+      </div>
+    </div>
+
+    <button class="btn btn-primary" id="vcSaveBtn">✓ Сохранить настройки голоса</button>
+  </div>
+</aside>
+
+<!-- FULLSCREEN HOLOGRAPHIC J.A.R.V.I.S. VOICE HUD -->
+<div class="jarvis-overlay" id="jarvisOverlay">
+  <div class="jarvis-top">
+    <div class="jarvis-brand">
+      <span class="jarvis-dot" id="jarvisDot"></span>
+      <span id="jarvisBrandName">J.A.R.V.I.S.</span>
+      <span style="font-size:11px;opacity:.6;letter-spacing:1px" id="jarvisModelLbl"></span>
+    </div>
+    <div style="display:flex;gap:6px">
+      <button class="btn btn-sm" id="jarvisOpenSettings" style="background:rgba(15,23,42,.7);border-color:rgba(125,211,252,.28);color:#bae6fd">⚙ Настройки</button>
+      <button class="btn btn-sm" id="jarvisCloseBtn" style="background:rgba(15,23,42,.7);border-color:rgba(125,211,252,.28);color:#bae6fd">✕ В чат</button>
+    </div>
+  </div>
+
+  <div class="jarvis-center">
+    <div class="jarvis-orb-wrap" id="jarvisOrbWrap" title="Нажмите, чтобы говорить или перебить Джарвиса (Пробел)">
+      <canvas id="jarvisCanvas" width="520" height="520"></canvas>
+    </div>
+    <div class="jarvis-state-lbl" id="jarvisStateLbl">ГОТОВ К ДИАЛОГУ</div>
+    <div class="jarvis-transcript" id="jarvisTranscript">Нажмите на сферу или скажите «Джарвис», чтобы начать разговор...</div>
+    <div class="jarvis-sub" id="jarvisSub">Поддерживаются любые команды: файлы ПК, браузер, GitHub, код и генерация фото</div>
+  </div>
+
+  <div style="display:flex;flex-direction:column;align-items:center;gap:10px;width:100%;max-width:760px">
+    <div class="jarvis-modes" id="jarvisModeBar">
+      <button class="jarvis-mode-btn active" data-jmode="jarvis">⚡ Живой диалог</button>
+      <button class="jarvis-mode-btn" data-jmode="wake">🎯 По слову «Джарвис»</button>
+      <button class="jarvis-mode-btn" data-jmode="ptt">🎙 Нажать и говорить</button>
+    </div>
+    <div class="jarvis-controls">
+      <button class="btn btn-sm btn-primary" id="jarvisTalkBtn">🎙 Начать слушать</button>
+      <button class="btn btn-sm" id="jarvisStopSpeakBtn" style="background:rgba(15,23,42,.7);border-color:rgba(125,211,252,.28);color:#bae6fd">🔇 Прервать речь</button>
+      <button class="btn btn-sm btn-danger" id="jarvisStopAllBtn">■ Выключить микрофон</button>
+    </div>
+  </div>
+</div>
+
 <!-- DRAG & DROP OVERLAY -->
 <div class="drop-overlay" id="dropOverlay">
   <div class="drop-inner">
@@ -1444,6 +1901,28 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     modelCategories: [],
     imageGenCatalog: [],
     imageGen: null,
+    github: null,
+    ghRepos: [],
+    ghTab: 'projects',
+    voice: {
+      mode: 'jarvis',
+      wakeWords: ['джарвис', 'джарвиз', 'jarvis', 'эй джарвис'],
+      assistantName: 'Джарвис',
+      lang: 'ru-RU',
+      jarvisPersona: true,
+      addressUser: 'сэр',
+      ttsEngine: 'browser',
+      sttEngine: 'browser',
+      voiceName: '',
+      rate: 1.06,
+      pitch: 0.94,
+      volume: 1.0,
+      soundFx: true,
+      autoListenAfterSpeak: true,
+      bargeIn: true,
+      whisperModel: 'ggml-tiny.bin',
+    },
+    voiceStatus: null,
     libCategory: 'all',
     libQuery: '',
     activeModel: null,
@@ -1629,17 +2108,22 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     document.getElementById('drawerFiles').classList.remove('open');
     document.getElementById('drawerBrowser').classList.remove('open');
     document.getElementById('drawerImagine').classList.remove('open');
+    document.getElementById('drawerGithub').classList.remove('open');
+    document.getElementById('drawerVoice').classList.remove('open');
     document.getElementById('drawerBackdrop').classList.remove('show');
     document.getElementById('btnDrawerLeft').classList.remove('active');
     document.getElementById('btnDrawerFiles').classList.remove('active');
     document.getElementById('btnDrawerBrowser').classList.remove('active');
     document.getElementById('btnDrawerImagine').classList.remove('active');
+    document.getElementById('btnDrawerGithub').classList.remove('active');
   };
   document.getElementById('drawerBackdrop').addEventListener('click', closeDrawers);
   document.getElementById('closeLeft').addEventListener('click', closeDrawers);
   document.getElementById('closeFiles').addEventListener('click', closeDrawers);
   document.getElementById('closeBrowser').addEventListener('click', closeDrawers);
   document.getElementById('closeImagine').addEventListener('click', closeDrawers);
+  document.getElementById('closeGithub').addEventListener('click', closeDrawers);
+  document.getElementById('closeVoice').addEventListener('click', closeDrawers);
 
   document.getElementById('btnDrawerLeft').addEventListener('click', () => {
     const isOpen = document.getElementById('drawerLeft').classList.contains('open');
@@ -1949,6 +2433,507 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     if (info.cfg) document.getElementById('igCfg').value = info.cfg;
   });
 
+  // --- GitHub Repositories & Full Project Control Drawer ---
+  function ghNotify(msg, isErr = false) {
+    const bar = document.getElementById('ghMsgBar');
+    if (!msg) { bar.style.display = 'none'; return; }
+    bar.style.display = 'block';
+    bar.style.color = isErr ? 'var(--danger)' : 'var(--success)';
+    bar.textContent = msg;
+  }
+
+  function switchGhTab(tab) {
+    S.ghTab = tab;
+    document.querySelectorAll('#ghTabs .gh-tab').forEach((b) => {
+      b.classList.toggle('active', b.dataset.ghTab === tab);
+    });
+    ['projects', 'git', 'pr', 'actions'].forEach((id) => {
+      const p = document.getElementById('ghPane-' + id);
+      if (p) p.classList.toggle('active', id === tab);
+    });
+    if (tab === 'pr' || tab === 'actions') loadGithubDetails();
+  }
+  document.querySelectorAll('#ghTabs .gh-tab').forEach((b) => {
+    b.addEventListener('click', () => switchGhTab(b.dataset.ghTab));
+  });
+
+  function openGithubDrawer(tab = null) {
+    const isOpen = document.getElementById('drawerGithub').classList.contains('open');
+    closeDrawers();
+    if (!isOpen || tab) {
+      document.getElementById('drawerGithub').classList.add('open');
+      document.getElementById('drawerBackdrop').classList.add('show');
+      document.getElementById('btnDrawerGithub').classList.add('active');
+      if (tab) switchGhTab(tab);
+      loadGithubStatus(true);
+    }
+  }
+  document.getElementById('btnDrawerGithub').addEventListener('click', () => openGithubDrawer());
+  document.getElementById('dlGithub').addEventListener('click', () => { closeDrawers(); openGithubDrawer(); });
+
+  function renderGithubReposList() {
+    const box = document.getElementById('ghReposList');
+    const q = (document.getElementById('ghRepoSearch').value || '').trim().toLowerCase();
+    const list = (S.ghRepos || []).filter((r) => {
+      if (!q) return true;
+      return (r.fullName + ' ' + r.description + ' ' + r.language).toLowerCase().includes(q);
+    });
+    box.innerHTML = '';
+    if (!list.length) {
+      box.innerHTML = '<div style="font-size:12px;color:var(--text-soft);padding:6px 2px">Репозитории не найдены</div>';
+      return;
+    }
+    for (const r of list.slice(0, 40)) {
+      const card = document.createElement('div');
+      card.className = 'gh-card';
+      card.innerHTML =
+        '<div class="gh-card-row">' +
+          '<span style="font-weight:600;font-size:12.5px;word-break:break-all">' + esc(r.fullName) + '</span>' +
+          '<button class="btn btn-sm ' + (r.connected ? '' : 'btn-primary') + '">' + (r.connected ? 'Открыть' : 'Подключить') + '</button>' +
+        '</div>' +
+        '<div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">' +
+          '<span class="pill">' + (r.private ? '🔒 Private' : '🌐 Public') + '</span>' +
+          (r.language ? '<span class="pill blue">' + esc(r.language) + '</span>' : '') +
+          (r.stars ? '<span class="pill">★ ' + r.stars + '</span>' : '') +
+          (r.connected ? '<span class="pill green">✓ Локально</span>' : '') +
+        '</div>' +
+        (r.description ? '<div style="font-size:11.5px;color:var(--text-muted)">' + esc(r.description) + '</div>' : '');
+      card.querySelector('button').addEventListener('click', async () => {
+        if (r.connected && r.localPath) {
+          await switchGithubProject(r.localPath);
+        } else {
+          await connectGithubRepo(r.fullName, r.cloneUrl);
+        }
+      });
+      box.appendChild(card);
+    }
+  }
+
+  function renderGithubDrawer(gh) {
+    S.github = gh || null;
+    const accPill = document.getElementById('ghAccPill');
+    const logoutBtn = document.getElementById('ghLogoutBtn');
+    const authBox = document.getElementById('ghAuthBox');
+    const myReposWrap = document.getElementById('ghMyReposWrap');
+    const btnTop = document.getElementById('btnDrawerGithub');
+
+    const isLive = Boolean(gh?.authenticated || gh?.activeRepo?.isGitRepo || (gh?.connectedRepos?.length || 0) > 0);
+    btnTop.classList.toggle('has-live', isLive);
+
+    if (gh?.authenticated && gh?.user) {
+      accPill.className = 'pill green';
+      accPill.textContent = '● @' + gh.user.login;
+      logoutBtn.style.display = 'inline-flex';
+      authBox.style.display = 'none';
+      myReposWrap.style.display = 'flex';
+    } else if (gh?.authenticated) {
+      accPill.className = 'pill green';
+      accPill.textContent = '● GitHub подключён';
+      logoutBtn.style.display = 'inline-flex';
+      authBox.style.display = 'none';
+      myReposWrap.style.display = 'flex';
+    } else {
+      accPill.className = 'pill';
+      accPill.textContent = gh?.gitInstalled ? 'Без аккаунта (публичные репо)' : 'Git не установлен';
+      logoutBtn.style.display = 'none';
+      authBox.style.display = 'flex';
+      myReposWrap.style.display = 'none';
+    }
+
+    // Connected projects list
+    const conn = gh?.connectedRepos || [];
+    document.getElementById('ghConnCount').textContent = String(conn.length);
+    const connBox = document.getElementById('ghConnectedList');
+    connBox.innerHTML = '';
+    if (!conn.length) {
+      connBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">Пока нет подключённых проектов. Введите <code>owner/repo</code> выше или выберите из списка репозиториев.</div>';
+    } else {
+      for (const p of conn) {
+        const card = document.createElement('div');
+        card.className = 'gh-card' + (p.isActive ? ' active-proj' : '');
+        card.innerHTML =
+          '<div class="gh-card-row">' +
+            '<span style="font-weight:700;font-size:12.5px;word-break:break-all">' + (p.isActive ? '● ' : '') + esc(p.fullName) + '</span>' +
+            '<div style="display:flex;gap:4px;flex-shrink:0">' +
+              (p.isActive
+                ? '<span class="pill green">Активен</span>'
+                : '<button class="btn btn-sm btn-primary" data-act="open">Открыть</button>') +
+              '<button class="btn btn-sm" data-act="rm" title="Убрать из списка">✕</button>' +
+            '</div>' +
+          '</div>' +
+          '<div style="font-size:11px;color:var(--text-soft);word-break:break-all">' + esc(p.localPath) + '</div>';
+        const openB = card.querySelector('[data-act="open"]');
+        if (openB) openB.addEventListener('click', () => switchGithubProject(p.localPath));
+        card.querySelector('[data-act="rm"]').addEventListener('click', async () => {
+          const res = await api('/api/github/disconnect', { method: 'POST', body: { target: p.fullName } });
+          renderGithubDrawer(res.github);
+        });
+        connBox.appendChild(card);
+      }
+    }
+
+    // Local Git tab
+    const active = gh?.activeRepo;
+    const noGit = document.getElementById('ghNoGitBox');
+    const gitCtrl = document.getElementById('ghGitControls');
+    if (!active?.isGitRepo) {
+      noGit.style.display = 'block';
+      gitCtrl.style.display = 'none';
+      return;
+    }
+    noGit.style.display = 'none';
+    gitCtrl.style.display = 'flex';
+
+    document.getElementById('ghActiveRepoName').textContent = active.githubRepo || active.repoRoot;
+    document.getElementById('ghActiveRepoPath').textContent = active.repoRoot || '';
+    document.getElementById('ghSyncPill').textContent = (active.ahead || 0) + '↑ ' + (active.behind || 0) + '↓';
+
+    const brSel = document.getElementById('ghBranchSelect');
+    brSel.innerHTML = '';
+    const branches = active.branches || [];
+    if (branches.length) {
+      for (const b of branches) {
+        const opt = document.createElement('option');
+        opt.value = b.name;
+        opt.textContent = (b.current ? '⎇ ' : '') + b.name;
+        if (b.current) opt.selected = true;
+        brSel.appendChild(opt);
+      }
+    } else if (active.branch) {
+      const opt = document.createElement('option');
+      opt.value = active.branch;
+      opt.textContent = '⎇ ' + active.branch;
+      brSel.appendChild(opt);
+    }
+
+    const files = active.files || [];
+    document.getElementById('ghChangesCount').textContent = String(files.length);
+    const fBox = document.getElementById('ghFilesList');
+    fBox.innerHTML = '';
+    if (!files.length) {
+      fBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">Чистое дерево — все изменения зафиксированы.</div>';
+    } else {
+      for (const f of files.slice(0, 40)) {
+        const stCls = f.untracked || f.status.includes('A') ? 'add' : f.status.includes('D') ? 'del' : 'mod';
+        const row = document.createElement('div');
+        row.className = 'gh-file-row';
+        row.innerHTML = '<span class="gh-st ' + stCls + '">' + esc(f.status) + '</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(f.path) + '</span>';
+        fBox.appendChild(row);
+      }
+    }
+
+    const cBox = document.getElementById('ghCommitsList');
+    cBox.innerHTML = '';
+    const commits = active.commits || [];
+    if (!commits.length) {
+      cBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">Коммитов пока нет</div>';
+    } else {
+      for (const c of commits.slice(0, 8)) {
+        const card = document.createElement('div');
+        card.className = 'gh-card';
+        card.style.padding = '6px 8px';
+        card.innerHTML =
+          '<div style="font-size:12px;font-weight:600">' + esc(c.subject) + '</div>' +
+          '<div style="font-size:11px;color:var(--text-soft)"><code>' + esc(c.hash) + '</code> · ' + esc(c.author) + ' · ' + esc(c.relDate) + '</div>';
+        cBox.appendChild(card);
+      }
+    }
+  }
+
+  async function loadGithubStatus(alsoLoadRepos = false) {
+    try {
+      const res = await api('/api/github/status');
+      renderGithubDrawer(res.github);
+      if (alsoLoadRepos && res.github?.authenticated) {
+        loadGithubRepos();
+      }
+    } catch (err) {
+      ghNotify('Ошибка: ' + err.message, true);
+    }
+  }
+
+  async function loadGithubRepos() {
+    try {
+      const res = await api('/api/github/repos');
+      S.ghRepos = res.repos || [];
+      renderGithubReposList();
+    } catch {}
+  }
+
+  async function connectGithubRepo(repo, cloneUrl = null) {
+    ghNotify('Клонирование и подключение ' + repo + '...');
+    try {
+      const res = await api('/api/github/connect', {
+        method: 'POST',
+        body: { repo, cloneUrl, switchWorkspace: true },
+      });
+      renderGithubDrawer(res.github);
+      await loadState(false);
+      if (res.github?.authenticated) loadGithubRepos();
+      ghNotify('✓ Проект ' + res.project.fullName + ' подключён! Рабочая папка обновлена.');
+      switchGhTab('git');
+    } catch (err) {
+      ghNotify('✗ ' + err.message, true);
+    }
+  }
+
+  async function switchGithubProject(localPath) {
+    try {
+      const res = await api('/api/github/switch', { method: 'POST', body: { localPath } });
+      renderGithubDrawer(res.github);
+      await loadState(false);
+      ghNotify('✓ Переключено на проект: ' + res.workspaceDir);
+      switchGhTab('git');
+    } catch (err) {
+      ghNotify('✗ ' + err.message, true);
+    }
+  }
+
+  async function loadGithubDetails() {
+    const prBox = document.getElementById('ghPrList');
+    const isBox = document.getElementById('ghIssuesList');
+    const rBox = document.getElementById('ghRunsList');
+    prBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">Загрузка...</div>';
+    isBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">Загрузка...</div>';
+    rBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">Загрузка...</div>';
+
+    try {
+      const d = await api('/api/github/details');
+
+      // PRs
+      prBox.innerHTML = '';
+      if (d.prsError) {
+        prBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">' + esc(d.prsError) + '</div>';
+      } else if (!d.prs?.length) {
+        prBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">Открытых Pull Requests нет</div>';
+      } else {
+        for (const p of d.prs) {
+          const card = document.createElement('div');
+          card.className = 'gh-card';
+          card.innerHTML =
+            '<div class="gh-card-row">' +
+              '<a href="' + esc(p.htmlUrl) + '" target="_blank" rel="noopener noreferrer" style="color:var(--text);font-weight:600;font-size:12.5px;text-decoration:none">#' + p.number + ' ' + esc(p.title) + '</a>' +
+              '<button class="btn btn-sm btn-success" data-act="merge">✓ Merge</button>' +
+            '</div>' +
+            '<div style="font-size:11px;color:var(--text-soft)">' + esc(p.head) + ' → ' + esc(p.base) + ' · @' + esc(p.author) + '</div>';
+          card.querySelector('[data-act="merge"]').addEventListener('click', async () => {
+            if (!confirm('Слить PR #' + p.number + '?')) return;
+            try {
+              await api('/api/github/pr', { method: 'POST', body: { action: 'merge', number: p.number } });
+              ghNotify('✓ PR #' + p.number + ' успешно слит!');
+              loadGithubDetails();
+            } catch (err) { ghNotify('✗ ' + err.message, true); }
+          });
+          prBox.appendChild(card);
+        }
+      }
+
+      // Issues
+      isBox.innerHTML = '';
+      if (d.issuesError) {
+        isBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">' + esc(d.issuesError) + '</div>';
+      } else if (!d.issues?.length) {
+        isBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">Открытых Issues нет</div>';
+      } else {
+        for (const i of d.issues) {
+          const card = document.createElement('div');
+          card.className = 'gh-card';
+          card.innerHTML =
+            '<div class="gh-card-row">' +
+              '<a href="' + esc(i.htmlUrl) + '" target="_blank" rel="noopener noreferrer" style="color:var(--text);font-weight:600;font-size:12.5px;text-decoration:none">#' + i.number + ' ' + esc(i.title) + '</a>' +
+              '<button class="btn btn-sm" data-act="close">Закрыть</button>' +
+            '</div>' +
+            '<div style="font-size:11px;color:var(--text-soft)">@' + esc(i.author) + (i.labels?.length ? ' · ' + esc(i.labels.join(', ')) : '') + '</div>';
+          card.querySelector('[data-act="close"]').addEventListener('click', async () => {
+            try {
+              await api('/api/github/issue', { method: 'POST', body: { action: 'close', number: i.number } });
+              ghNotify('✓ Issue #' + i.number + ' закрыта');
+              loadGithubDetails();
+            } catch (err) { ghNotify('✗ ' + err.message, true); }
+          });
+          isBox.appendChild(card);
+        }
+      }
+
+      // Actions runs
+      rBox.innerHTML = '';
+      if (d.runsError) {
+        rBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">' + esc(d.runsError) + '</div>';
+      } else if (!d.runs?.length) {
+        rBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">Запусков GitHub Actions пока нет</div>';
+      } else {
+        for (const r of d.runs) {
+          const pillCls = r.conclusion === 'success' ? 'green' : r.conclusion === 'failure' ? 'yellow' : 'blue';
+          const card = document.createElement('div');
+          card.className = 'gh-card';
+          card.innerHTML =
+            '<div class="gh-card-row">' +
+              '<a href="' + esc(r.htmlUrl) + '" target="_blank" rel="noopener noreferrer" style="color:var(--text);font-weight:600;font-size:12.5px;text-decoration:none">' + esc(r.name) + '</a>' +
+              '<span class="pill ' + pillCls + '">' + esc(r.conclusion || r.status) + '</span>' +
+            '</div>' +
+            '<div style="font-size:11px;color:var(--text-soft)">⎇ ' + esc(r.branch) + ' · ' + esc(r.title) + '</div>';
+          rBox.appendChild(card);
+        }
+      }
+    } catch (err) {
+      ghNotify('✗ ' + err.message, true);
+    }
+  }
+
+  document.getElementById('ghRefreshAll').addEventListener('click', () => { ghNotify(''); loadGithubStatus(true); });
+  document.getElementById('ghRepoSearch').addEventListener('input', renderGithubReposList);
+  document.getElementById('ghAuthBtn').addEventListener('click', async () => {
+    const tok = document.getElementById('ghTokenInput').value.trim();
+    if (!tok) return;
+    ghNotify('Проверка токена GitHub...');
+    try {
+      const res = await api('/api/github/auth', { method: 'POST', body: { token: tok } });
+      document.getElementById('ghTokenInput').value = '';
+      renderGithubDrawer(res.github);
+      loadGithubRepos();
+      ghNotify('✓ Аккаунт @' + res.user.login + ' подключён!');
+    } catch (err) { ghNotify('✗ ' + err.message, true); }
+  });
+  document.getElementById('ghCliAuthBtn').addEventListener('click', async () => {
+    ghNotify('Поиск авторизации gh CLI...');
+    try {
+      const res = await api('/api/github/auth', { method: 'POST', body: { fromGhCli: true } });
+      renderGithubDrawer(res.github);
+      loadGithubRepos();
+      ghNotify('✓ Подхвачен аккаунт @' + res.user.login + ' из gh CLI!');
+    } catch (err) { ghNotify('✗ ' + err.message, true); }
+  });
+  document.getElementById('ghLogoutBtn').addEventListener('click', async () => {
+    const res = await api('/api/github/logout', { method: 'POST', body: {} });
+    S.ghRepos = [];
+    renderGithubDrawer(res.github);
+    ghNotify('Вы вышли из аккаунта GitHub.');
+  });
+  document.getElementById('ghCloneBtn').addEventListener('click', () => {
+    const v = document.getElementById('ghCloneInput').value.trim();
+    if (v) connectGithubRepo(v);
+  });
+  document.getElementById('ghToggleCreateRepo').addEventListener('click', () => {
+    const f = document.getElementById('ghCreateRepoForm');
+    f.style.display = f.style.display === 'none' ? 'flex' : 'none';
+  });
+  document.getElementById('ghCreateRepoBtn').addEventListener('click', async () => {
+    const name = document.getElementById('ghNewRepoName').value.trim();
+    if (!name) return;
+    ghNotify('Создание репозитория ' + name + '...');
+    try {
+      const res = await api('/api/github/create-repo', {
+        method: 'POST',
+        body: {
+          name,
+          description: document.getElementById('ghNewRepoDesc').value.trim(),
+          isPrivate: document.getElementById('ghNewRepoPrivate').checked,
+        },
+      });
+      document.getElementById('ghNewRepoName').value = '';
+      document.getElementById('ghCreateRepoForm').style.display = 'none';
+      renderGithubDrawer(res.github);
+      await loadState(false);
+      loadGithubRepos();
+      ghNotify('✓ Репозиторий ' + res.repo.fullName + ' создан и подключён!');
+    } catch (err) { ghNotify('✗ ' + err.message, true); }
+  });
+  document.getElementById('ghBranchSelect').addEventListener('change', async (e) => {
+    try {
+      const res = await api('/api/github/git', { method: 'POST', body: { action: 'checkout', branch: e.target.value } });
+      renderGithubDrawer(res.github);
+      ghNotify('✓ Ветка переключена: ' + e.target.value);
+    } catch (err) { ghNotify('✗ ' + err.message, true); loadGithubStatus(false); }
+  });
+  document.getElementById('ghToggleNewBranch').addEventListener('click', () => {
+    const r = document.getElementById('ghNewBranchRow');
+    r.style.display = r.style.display === 'none' ? 'flex' : 'none';
+  });
+  document.getElementById('ghCreateBranchBtn').addEventListener('click', async () => {
+    const b = document.getElementById('ghNewBranchInput').value.trim();
+    if (!b) return;
+    try {
+      const res = await api('/api/github/git', { method: 'POST', body: { action: 'create_branch', branch: b } });
+      document.getElementById('ghNewBranchInput').value = '';
+      document.getElementById('ghNewBranchRow').style.display = 'none';
+      renderGithubDrawer(res.github);
+      ghNotify('✓ Создана и выбрана ветка: ' + b);
+    } catch (err) { ghNotify('✗ ' + err.message, true); }
+  });
+  document.getElementById('ghPullBtn').addEventListener('click', async () => {
+    ghNotify('Выполняю git pull...');
+    try {
+      const res = await api('/api/github/git', { method: 'POST', body: { action: 'pull' } });
+      renderGithubDrawer(res.github);
+      ghNotify('✓ Pull выполнен: ' + (res.result?.output || '').split('\\n')[0]);
+    } catch (err) { ghNotify('✗ ' + err.message, true); }
+  });
+  document.getElementById('ghPushBtn').addEventListener('click', async () => {
+    ghNotify('Выполняю git push...');
+    try {
+      const res = await api('/api/github/git', { method: 'POST', body: { action: 'push' } });
+      renderGithubDrawer(res.github);
+      ghNotify('✓ Push выполнен успешно!');
+    } catch (err) { ghNotify('✗ ' + err.message, true); }
+  });
+  document.getElementById('ghDiffBtn').addEventListener('click', async () => {
+    const pre = document.getElementById('ghDiffOut');
+    if (pre.style.display !== 'none') { pre.style.display = 'none'; return; }
+    try {
+      const res = await api('/api/github/git', { method: 'POST', body: { action: 'diff' } });
+      pre.textContent = res.result?.diff || '(нет изменений)';
+      pre.style.display = 'block';
+    } catch (err) { ghNotify('✗ ' + err.message, true); }
+  });
+  const doCommit = async (andPush) => {
+    const msg = document.getElementById('ghCommitMsg').value.trim();
+    if (!msg) { ghNotify('Введите сообщение коммита.', true); return; }
+    ghNotify(andPush ? 'Коммит и отправка на GitHub...' : 'Создание коммита...');
+    try {
+      const res = await api('/api/github/git', { method: 'POST', body: { action: 'commit', message: msg, push: andPush } });
+      document.getElementById('ghCommitMsg').value = '';
+      renderGithubDrawer(res.github);
+      ghNotify(andPush ? '✓ Изменения закоммичены и отправлены на GitHub!' : '✓ Коммит создан!');
+    } catch (err) { ghNotify('✗ ' + err.message, true); }
+  };
+  document.getElementById('ghCommitBtn').addEventListener('click', () => doCommit(false));
+  document.getElementById('ghCommitPushBtn').addEventListener('click', () => doCommit(true));
+  document.getElementById('ghToggleNewPr').addEventListener('click', () => {
+    const f = document.getElementById('ghNewPrForm');
+    f.style.display = f.style.display === 'none' ? 'flex' : 'none';
+  });
+  document.getElementById('ghCreatePrBtn').addEventListener('click', async () => {
+    const title = document.getElementById('ghPrTitle').value.trim();
+    const base = document.getElementById('ghPrBase').value.trim() || 'main';
+    const body = document.getElementById('ghPrBody').value.trim();
+    try {
+      const res = await api('/api/github/pr', { method: 'POST', body: { action: 'create', title, base, body } });
+      document.getElementById('ghPrTitle').value = '';
+      document.getElementById('ghPrBody').value = '';
+      document.getElementById('ghNewPrForm').style.display = 'none';
+      ghNotify('✓ Создан Pull Request #' + res.pr.number);
+      loadGithubDetails();
+    } catch (err) { ghNotify('✗ ' + err.message, true); }
+  });
+  document.getElementById('ghToggleNewIssue').addEventListener('click', () => {
+    const f = document.getElementById('ghNewIssueForm');
+    f.style.display = f.style.display === 'none' ? 'flex' : 'none';
+  });
+  document.getElementById('ghCreateIssueBtn').addEventListener('click', async () => {
+    const title = document.getElementById('ghIssueTitle').value.trim();
+    const body = document.getElementById('ghIssueBody').value.trim();
+    if (!title) return;
+    try {
+      const res = await api('/api/github/issue', { method: 'POST', body: { action: 'create', title, body } });
+      document.getElementById('ghIssueTitle').value = '';
+      document.getElementById('ghIssueBody').value = '';
+      document.getElementById('ghNewIssueForm').style.display = 'none';
+      ghNotify('✓ Создана Issue #' + res.issue.number);
+      loadGithubDetails();
+    } catch (err) { ghNotify('✗ ' + err.message, true); }
+  });
+  document.getElementById('ghReloadDetailsBtn').addEventListener('click', loadGithubDetails);
+
   function renderBrowserDrawer(br) {
     S.browser = br || { running: false };
     document.getElementById('btnDrawerBrowser').classList.toggle('has-live', Boolean(S.browser.running));
@@ -2157,6 +3142,8 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     S.activeSessionId = s.activeSessionId;
     S.activeMessages = s.activeMessages || [];
     S.browser = s.browser || { running: false };
+    S.github = s.github || null;
+    if (s.voice) S.voice = { ...S.voice, ...s.voice };
 
     renderChrome();
     renderTabs();
@@ -2172,6 +3159,10 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 
   function renderChrome() {
     document.getElementById('btnDrawerBrowser').classList.toggle('has-live', Boolean(S.browser?.running));
+    document.getElementById('btnDrawerGithub').classList.toggle(
+      'has-live',
+      Boolean(S.github?.authenticated || S.github?.isGitRepo || (S.github?.connectedCount || 0) > 0)
+    );
     // Bottom-left model badge
     const mName = !S.connected
       ? 'Ollama не запущена'
@@ -2181,9 +3172,10 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     document.getElementById('modelNameFoot').textContent = mName;
     document.getElementById('modelSq').textContent = S.activeModel ? S.activeModel.name[0].toUpperCase() : '!';
 
-    // Bottom-right clickable workspace path
-    document.getElementById('btnPathTrigger').textContent = S.workspaceDir || '';
-    document.getElementById('btnPathTrigger').title = S.workspaceDir || '';
+    // Bottom-right clickable workspace path (with git branch indicator when inside a GitHub/Git repo)
+    const ghBranch = S.github?.isGitRepo && S.github?.branch ? ' [⎇ ' + S.github.branch + ']' : '';
+    document.getElementById('btnPathTrigger').textContent = (S.workspaceDir || '') + ghBranch;
+    document.getElementById('btnPathTrigger').title = (S.workspaceDir || '') + (S.github?.repo ? ' (' + S.github.repo + ')' : '');
 
     // Top permission pill
     const pNames = {
@@ -2534,13 +3526,13 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     const icons = {
       create_folder: '📁', write_file: '📄', edit_file: '✏️', move_file: '➜',
       copy_file: '❐', delete_file: '🗑', read_file: '📖', list_files: '📂',
-      search_files: '🔎', run_command: '💻', browser: '🌐',
+      search_files: '🔎', run_command: '💻', browser: '🌐', github: '🐙',
     };
     const names = {
       create_folder: 'Папка создана', write_file: 'Файл записан', edit_file: 'Файл изменён',
       move_file: 'Перемещено', copy_file: 'Скопировано', delete_file: 'Удалено',
       read_file: 'Прочитан файл', list_files: 'Список файлов', search_files: 'Поиск', run_command: 'Команда ПК',
-      browser: 'Браузер',
+      browser: 'Браузер', github: 'GitHub',
     };
     const brActionIcons = {
       open: '🌐', search: '🔎', snapshot: '📄', click: '🖱', hover: '👆', type: '⌨',
@@ -2551,14 +3543,16 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     const card = document.createElement('div');
     card.className = 'tool-card' + (result.denied ? ' warn' : !result.ok ? ' err' : '');
     const isBr = call.name === 'browser';
+    const isGh = call.name === 'github';
     const brSub = result.browserAction || call.arguments?.action || '';
+    const ghSub = result.githubAction || call.arguments?.action || '';
     const icon = isBr ? (brActionIcons[brSub] || '🌐') : (icons[call.name] || '🛠');
-    const title = isBr ? (preview?.summary || result.displayPath || 'Браузер') : (names[call.name] || call.name);
-    const badge = isBr ? ('browser:' + (brSub || 'act')) : call.name;
+    const title = isBr || isGh ? (preview?.summary || result.displayPath || (isGh ? 'GitHub' : 'Браузер')) : (names[call.name] || call.name);
+    const badge = isBr ? ('browser:' + (brSub || 'act')) : isGh ? ('github:' + (ghSub || 'status')) : call.name;
     const p = isBr
       ? (result.browserUrl || preview?.url || result.fullPath || '')
       : (result.fullPath || preview?.targetPath || preview?.displayPath || '');
-    const out = call.name === 'run_command' ? (result.output || '') : String(result.output || '').split('\\n')[0];
+    const out = call.name === 'run_command' || isGh ? (result.output || '') : String(result.output || '').split('\\n')[0];
 
     let diffHtml = '';
     if (result.ok && result.diff?.lines?.length) {
@@ -2612,7 +3606,10 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     const wrap = document.createElement('div');
     wrap.className = 'msg assistant';
     wrap.innerHTML =
-      '<div class="msg-meta"><span style="color:var(--accent)">◆</span> <span>' + esc(modelName || 'OllamaCode') + '</span></div>' +
+      '<div class="msg-meta" style="justify-content:space-between">' +
+        '<span style="display:inline-flex;align-items:center;gap:6px"><span style="color:var(--accent)">◆</span> <span>' + esc(modelName || 'OllamaCode') + '</span></span>' +
+        '<button class="speak-msg-btn" title="Озвучить ответ голосом Джарвиса">🔊</button>' +
+      '</div>' +
       '<div class="msg-body">' +
         '<details class="think-box" style="display:none"><summary>Размышления модели</summary><pre class="t-pre"></pre></details>' +
         '<div class="md"></div>' +
@@ -2620,7 +3617,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         '<div class="n-list"></div>' +
         '<div class="msg-stats"></div>' +
       '</div>';
-    return {
+    const obj = {
       wrap,
       thinkBox: wrap.querySelector('.think-box'),
       thinkPre: wrap.querySelector('.t-pre'),
@@ -2631,6 +3628,14 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       rawText: '',
       rawThink: '',
     };
+    const spkBtn = wrap.querySelector('.speak-msg-btn');
+    if (spkBtn) {
+      spkBtn.addEventListener('click', () => {
+        const txt = obj.rawText || obj.md.textContent || '';
+        if (txt.trim() && window.__jarvisSpeakText) window.__jarvisSpeakText(txt);
+      });
+    }
+    return obj;
   }
 
   function renderAllMessages() {
@@ -2670,6 +3675,9 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   // --- Interactive / Commands & @ Context Popovers ---
   const SLASH_CMDS = [
     { cmd: '/new', desc: 'Новая сессия чата', run: () => createNewSession() },
+    { cmd: '/jarvis', desc: 'Открыть голосовой режим J.A.R.V.I.S. (Alt+V)', run: () => openJarvisHud(true) },
+    { cmd: '/voice', desc: 'Настройки голоса Джарвиса и оффлайн whisper.cpp', run: () => openVoiceSettingsDrawer() },
+    { cmd: '/github', desc: 'Подключить GitHub репозиторий и управлять проектами (🐙)', run: () => openGithubDrawer() },
     { cmd: '/imagine', desc: 'Студия локальной генерации изображений (🎨)', run: () => openImagineDrawer() },
     { cmd: '/library', desc: 'Библиотека моделей (Abliterated, Код, Vision, Фото)', run: () => openPullModal('all') },
     { cmd: '/browser', desc: 'Открыть панель управления браузером (🌐)', run: () => openBrowserDrawer() },
@@ -2766,13 +3774,14 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     }
   }
 
-  async function sendMessage(overrideText = null) {
+  async function sendMessage(overrideText = null, opts = {}) {
     if (S.isStreaming) {
       await api('/api/abort', { method: 'POST' }).catch(() => {});
       return;
     }
     closeAllPopovers();
     const raw = (overrideText !== null ? overrideText : msgInput.value).trim();
+    const voiceReply = Boolean(opts.voiceMode);
 
     // Direct slash command execution
     if (raw.startsWith('/') && !raw.includes(' ')) {
@@ -2797,6 +3806,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 
     setStreaming(true);
     setSpeedHud({ tokPerSec: 0, tokens: 0, live: true, reset: true });
+    if (voiceReply && window.__jarvisOnTurnStart) window.__jarvisOnTurnStart(raw);
 
     let raf = false;
     const paintMd = () => { raf = false; a.md.innerHTML = renderMd(a.rawText); scrollBottom(); };
@@ -2810,6 +3820,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
           sessionId: S.activeSessionId,
           message: raw,
           attachmentIds: atts.map((x) => x.id),
+          voiceMode: voiceReply,
         }),
       });
       if (!resp.ok) {
@@ -2841,8 +3852,10 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         } else if (ev === 'text') {
           a.rawText += d.chunk || '';
           schedMd();
+          if (voiceReply && window.__jarvisStreamChunk) window.__jarvisStreamChunk(d.chunk || '', a.rawText);
         } else if (ev === 'tool_start') {
           document.getElementById('composerStatus').textContent = 'Выполняю ' + (d.tag || 'действие') + '...';
+          if (voiceReply && window.__jarvisOnTool) window.__jarvisOnTool(d.tag || 'действие');
         } else if (ev === 'tool_result') {
           document.getElementById('composerStatus').textContent = '';
           a.tools.appendChild(buildToolCardEl(d.call, d.preview, d.result));
@@ -2866,7 +3879,13 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
             document.getElementById('btnDrawerBrowser').classList.toggle('has-live', Boolean(d.browser.running));
             if (document.getElementById('drawerBrowser').classList.contains('open')) loadBrowserStatus();
           }
-          if (typeof d.undoCount === 'number') { S.undoCount = d.undoCount; renderChrome(); }
+          if (d.workspaceDir) S.workspaceDir = d.workspaceDir;
+          if (d.github) {
+            S.github = d.github;
+            if (document.getElementById('drawerGithub').classList.contains('open')) loadGithubStatus(false);
+          }
+          if (typeof d.undoCount === 'number') S.undoCount = d.undoCount;
+          renderChrome();
           const parts = [
             '<span class="sp-hi">⚡ ' + (Number(m.tokPerSec) || 0).toFixed(1) + ' ток/с</span>',
             (m.evalCount || 0) + ' ток.',
@@ -2874,10 +3893,12 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
           ];
           if (typeof m.kvCachePct === 'number') parts.push('KV-кэш ~' + m.kvCachePct + '%');
           a.stats.innerHTML = parts.join(' <span>·</span> ');
+          if (voiceReply && window.__jarvisOnTurnDone) window.__jarvisOnTurnDone(a.rawText);
         } else if (ev === 'error') {
           const n = document.createElement('div');
           n.className = 'notice-row error'; n.textContent = '✗ ' + (d.message || 'Ошибка');
           a.notices.appendChild(n);
+          if (voiceReply && window.__jarvisOnTurnError) window.__jarvisOnTurnError(d.message || 'Ошибка');
         }
       };
 
@@ -3280,9 +4301,963 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   document.getElementById('paletteModal').addEventListener('click', (e) => {
     if (e.target === document.getElementById('paletteModal')) document.getElementById('paletteModal').classList.remove('show');
   });
+  // --- J.A.R.V.I.S. Full-Duplex Voice Engine (Holographic HUD + Streaming TTS + Wake Word + Offline Whisper) ---
+  const J = {
+    hudOpen: false,
+    active: false, // microphone session active
+    state: 'idle', // 'idle' | 'standby' | 'listening' | 'thinking' | 'speaking'
+    wakeArmed: false, // after hearing bare "Джарвис", waiting for the command
+    recognition: null,
+    audioCtx: null,
+    analyser: null,
+    micStream: null,
+    freqData: null,
+    rafId: null,
+    orbPhase: 0,
+    audioLevel: 0,
+    ttsQueue: [],
+    ttsBusy: false,
+    ttsAudioEl: null,
+    streamBuf: '',
+    turnFinished: false,
+    // Offline 16kHz PCM WAV recorder for whisper.cpp
+    recNode: null,
+    recChunks: [],
+    recSampleRate: 16000,
+    recActive: false,
+    recSilentFrames: 0,
+    recHadSpeech: false,
+  };
+
+  function getAudioCtx() {
+    if (!J.audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) J.audioCtx = new AC();
+    }
+    if (J.audioCtx && J.audioCtx.state === 'suspended') {
+      J.audioCtx.resume().catch(() => {});
+    }
+    return J.audioCtx;
+  }
+
+  function playJarvisTone(kind = 'wake') {
+    if (!S.voice.soundFx) return;
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const playBeep = (freq, start, dur, vol = 0.08, type = 'sine') => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now + start);
+        gain.gain.setValueAtTime(0.0001, now + start);
+        gain.gain.exponentialRampToValueAtTime(vol, now + start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + start);
+        osc.stop(now + start + dur + 0.02);
+      };
+      if (kind === 'wake') {
+        playBeep(523.25, 0.0, 0.14, 0.07, 'sine');
+        playBeep(783.99, 0.09, 0.18, 0.08, 'sine');
+        playBeep(1046.5, 0.18, 0.22, 0.05, 'triangle');
+      } else if (kind === 'send') {
+        playBeep(660, 0.0, 0.1, 0.06, 'sine');
+        playBeep(880, 0.06, 0.12, 0.05, 'sine');
+      } else if (kind === 'done') {
+        playBeep(740, 0.0, 0.12, 0.05, 'sine');
+      } else if (kind === 'stop') {
+        playBeep(440, 0.0, 0.1, 0.06, 'sine');
+        playBeep(310, 0.07, 0.14, 0.05, 'sine');
+      }
+    } catch {}
+  }
+
+  function cleanSpeechTextClient(raw) {
+    if (!raw) return '';
+    let t = String(raw);
+    t = t.replace(/<(write_file|edit_file|read_file|list_files|search_files|create_folder|move_file|copy_file|delete_file|run_command|browser|github)\\b[^>]*>[\\s\\S]*?<\\/\\1>/gi, ' ');
+    t = t.replace(/<(write_file|edit_file|read_file|list_files|search_files|create_folder|move_file|copy_file|delete_file|run_command|browser|github)\\b[^>]*\\/?>/gi, ' ');
+    t = t.replace(/\`\`\`[\\s\\S]*?\`\`\`/g, ' Код выведен на экран. ');
+    t = t.replace(/\\[([^\\]]+)\\]\\((https?:\\/\\/[^)]+)\\)/g, '$1');
+    t = t.replace(/https?:\\/\\/\\S+/gi, 'ссылка');
+    t = t.replace(/\`([^\`\\n]{1,60})\`/g, '$1');
+    t = t.replace(/\`([^\`\\n]+)\`/g, 'фрагмент кода');
+    t = t.replace(/^#{1,6}\\s+/gm, '');
+    t = t.replace(/^>\\s?/gm, '');
+    t = t.replace(/^\\s*[-*+•]\\s+/gm, '');
+    t = t.replace(/^\\s*\\d+\\.\\s+/gm, '');
+    t = t.replace(/\\*\\*([^*]+)\\*\\*/g, '$1');
+    t = t.replace(/__([^_]+)__/g, '$1');
+    t = t.replace(/\\*([^*\\n]+)\\*/g, '$1');
+    t = t.replace(/~~([^~]+)~~/g, '$1');
+    t = t.replace(/^\\|.*\\|$/gm, ' ');
+    t = t.replace(/\\s*\\n+\\s*/g, '. ');
+    t = t.replace(/\\s{2,}/g, ' ');
+    t = t.replace(/\\.{2,}/g, '.');
+    t = t.replace(/([!?])\\./g, '$1');
+    return t.replace(/^[\\s.,;:]+/, '').trim();
+  }
+
+  function extractClientSentences(buffer, flush) {
+    const src = String(buffer || '');
+    if (!src.trim()) return { sentences: [], remainder: flush ? '' : src };
+    const fences = (src.match(/\`\`\`/g) || []).length;
+    if (fences % 2 === 1 && !flush) return { sentences: [], remainder: src };
+    const sentences = [];
+    let cursor = 0;
+    const re = /([.!?]+(?:\\s+|$)|\\n{2,})/g;
+    let m;
+    while ((m = re.exec(src)) !== null) {
+      const endIdx = m.index + m[0].length;
+      const prev = m.index > 0 ? src[m.index - 1] : '';
+      const next = endIdx < src.length ? src[endIdx] : '';
+      if (m[0].startsWith('.') && /\\d/.test(prev) && /\\d/.test(next)) continue;
+      const cleaned = cleanSpeechTextClient(src.slice(cursor, endIdx));
+      if (cleaned.length >= 14 || (cleaned.length > 0 && /[!?\\n]/.test(m[0]))) {
+        sentences.push(cleaned);
+        cursor = endIdx;
+      }
+    }
+    let remainder = src.slice(cursor);
+    if (flush && remainder.trim()) {
+      const tail = cleanSpeechTextClient(remainder);
+      if (tail) sentences.push(tail);
+      remainder = '';
+    }
+    return { sentences, remainder };
+  }
+
+  function matchClientWakeWord(transcript) {
+    const raw = String(transcript || '').trim();
+    if (!raw) return { matched: false, command: '' };
+    const norm = raw.toLowerCase().replace(/ё/g, 'е');
+    const words = (Array.isArray(S.voice.wakeWords) ? S.voice.wakeWords : ['джарвис', 'jarvis'])
+      .map((w) => String(w || '').trim().toLowerCase().replace(/ё/g, 'е'))
+      .filter(Boolean)
+      .sort((a, b) => b.length - a.length);
+    for (const w of words) {
+      const escW = w.replace(/[.*+?^$()|[\\]\\\\]/g, '\\\\$&');
+      const re = new RegExp('(?:^|[\\\\s,.;:!?])(' + escW + ')(?=$|[\\\\s,.;:!?])', 'i');
+      const m = re.exec(norm);
+      if (m) {
+        const idx = m.index + m[0].length;
+        const cmd = raw.slice(idx).replace(/^[\\s,.:;!?-]+/, '').trim();
+        return { matched: true, wakeWord: w, command: cmd };
+      }
+    }
+    return { matched: false, command: '' };
+  }
+
+  function setJarvisState(st, transcript, sub) {
+    J.state = st;
+    const lbl = document.getElementById('jarvisStateLbl');
+    const dot = document.getElementById('jarvisDot');
+    const topBtn = document.getElementById('btnJarvisHud');
+    const micBtn = document.getElementById('btnMicQuick');
+    const talkBtn = document.getElementById('jarvisTalkBtn');
+
+    const map = {
+      idle: { txt: 'ГОТОВ К ДИАЛОГУ', cls: '', dot: '#38bdf8' },
+      standby: { txt: 'ОЖИДАНИЕ: «' + (S.voice.assistantName || 'ДЖАРВИС').toUpperCase() + '»', cls: '', dot: '#38bdf8' },
+      listening: { txt: 'СЛУШАЮ ВАС...', cls: 'listening', dot: '#22d3ee' },
+      thinking: { txt: 'АНАЛИЗ И ВЫПОЛНЕНИЕ...', cls: 'thinking', dot: '#fbbf24' },
+      speaking: { txt: (S.voice.assistantName || 'ДЖАРВИС').toUpperCase() + ' ГОВОРИТ', cls: 'speaking', dot: '#34d399' },
+    };
+    const info = map[st] || map.idle;
+    lbl.textContent = info.txt;
+    lbl.className = 'jarvis-state-lbl' + (info.cls ? ' ' + info.cls : '');
+    dot.style.background = info.dot;
+    dot.style.boxShadow = '0 0 12px ' + info.dot;
+    if (typeof transcript === 'string') document.getElementById('jarvisTranscript').textContent = transcript;
+    if (typeof sub === 'string') document.getElementById('jarvisSub').textContent = sub;
+
+    const live = J.active || st === 'listening' || st === 'standby' || st === 'speaking';
+    topBtn.classList.toggle('has-live', live);
+    micBtn.classList.toggle('live', st === 'listening' || st === 'standby');
+    talkBtn.textContent = st === 'listening'
+      ? (S.voice.sttEngine === 'whisper' ? '✓ Отправить запись' : '🎙 Слушаю...')
+      : st === 'speaking'
+        ? '🎙 Перебить и сказать'
+        : '🎙 Начать слушать';
+  }
+
+  function pickBestBrowserVoice() {
+    if (!window.speechSynthesis) return null;
+    const voices = window.speechSynthesis.getVoices() || [];
+    if (!voices.length) return null;
+    if (S.voice.voiceName) {
+      const exact = voices.find((v) => v.name === S.voice.voiceName);
+      if (exact) return exact;
+    }
+    const langPrefix = (S.voice.lang || 'ru-RU').split('-')[0].toLowerCase();
+    const matching = voices.filter((v) => (v.lang || '').toLowerCase().startsWith(langPrefix));
+    if (langPrefix === 'ru') {
+      // Prefer natural male baritone Jarvis-like voices on Windows Edge / Chrome
+      const preferred = ['dmitry', 'дмитрий', 'pavel', 'павел', 'yuri', 'юрий', 'maxim', 'google русский'];
+      for (const p of preferred) {
+        const hit = matching.find((v) => v.name.toLowerCase().includes(p));
+        if (hit) return hit;
+      }
+    }
+    return matching.find((v) => v.name.toLowerCase().includes('natural')) || matching[0] || voices[0];
+  }
+
+  function stopJarvisSpeech() {
+    J.ttsQueue = [];
+    J.ttsBusy = false;
+    J.streamBuf = '';
+    if (window.speechSynthesis) {
+      try { window.speechSynthesis.cancel(); } catch {}
+    }
+    if (J.ttsAudioEl) {
+      try { J.ttsAudioEl.pause(); J.ttsAudioEl.currentTime = 0; } catch {}
+      J.ttsAudioEl = null;
+    }
+  }
+
+  async function pumpJarvisTts() {
+    if (J.ttsBusy) return;
+    if (!J.ttsQueue.length) {
+      if (J.turnFinished) {
+        J.turnFinished = false;
+        playJarvisTone('done');
+        if (J.active && S.voice.autoListenAfterSpeak && S.voice.mode !== 'ptt') {
+          startJarvisListening(S.voice.mode === 'wake' ? 'standby' : 'listening');
+        } else {
+          setJarvisState('idle', document.getElementById('jarvisTranscript').textContent, 'Нажмите на сферу или Пробел, чтобы ответить');
+        }
+      }
+      return;
+    }
+
+    const sentence = J.ttsQueue.shift();
+    if (!sentence) { pumpJarvisTts(); return; }
+    J.ttsBusy = true;
+    setJarvisState('speaking', sentence, 'Нажмите на сферу или Пробел, чтобы перебить');
+
+    // Pause Web Speech STT while speaking to prevent echo loop (unless barge-in is click/space)
+    if (J.recognition) {
+      try { J.recognition.onend = null; J.recognition.stop(); } catch {}
+      J.recognition = null;
+    }
+
+    const finishOne = () => {
+      J.ttsBusy = false;
+      pumpJarvisTts();
+    };
+
+    if (S.voice.ttsEngine === 'system' || !window.speechSynthesis) {
+      try {
+        const resp = await fetch('/api/voice/speak', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-OllamaCode-Token': TOKEN },
+          body: JSON.stringify({ text: sentence, voiceName: S.voice.voiceName, rate: S.voice.rate, lang: S.voice.lang }),
+        });
+        if (!resp.ok) throw new Error('System TTS HTTP ' + resp.status);
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        audio.volume = S.voice.volume || 1.0;
+        J.ttsAudioEl = audio;
+        audio.onended = () => { URL.revokeObjectURL(url); J.ttsAudioEl = null; finishOne(); };
+        audio.onerror = () => { URL.revokeObjectURL(url); J.ttsAudioEl = null; finishOne(); };
+        await audio.play();
+        return;
+      } catch {
+        // Fallback to browser TTS if system TTS failed
+      }
+    }
+
+    if (!window.speechSynthesis) {
+      finishOne();
+      return;
+    }
+
+    try {
+      const utt = new SpeechSynthesisUtterance(sentence);
+      const voice = pickBestBrowserVoice();
+      if (voice) utt.voice = voice;
+      utt.lang = S.voice.lang || 'ru-RU';
+      utt.rate = S.voice.rate || 1.06;
+      utt.pitch = S.voice.pitch || 0.94;
+      utt.volume = S.voice.volume || 1.0;
+      utt.onend = finishOne;
+      utt.onerror = finishOne;
+      window.speechSynthesis.speak(utt);
+    } catch {
+      finishOne();
+    }
+  }
+
+  function enqueueJarvisSpeech(sentence) {
+    const clean = cleanSpeechTextClient(sentence);
+    if (!clean) return;
+    J.ttsQueue.push(clean);
+    pumpJarvisTts();
+  }
+
+  window.__jarvisSpeakText = (txt) => {
+    stopJarvisSpeech();
+    J.turnFinished = false;
+    const { sentences } = extractClientSentences(txt, true);
+    if (!sentences.length) return;
+    for (const s of sentences) J.ttsQueue.push(s);
+    pumpJarvisTts();
+  };
+
+  window.__jarvisOnTurnStart = (userText) => {
+    stopJarvisSpeech();
+    J.streamBuf = '';
+    J.turnFinished = false;
+    setJarvisState('thinking', '«' + userText + '»', 'Обрабатываю запрос...');
+  };
+
+  window.__jarvisOnTool = (tag) => {
+    setJarvisState('thinking', document.getElementById('jarvisTranscript').textContent, 'Выполняю инструмент: ' + tag + '...');
+  };
+
+  window.__jarvisStreamChunk = (chunk) => {
+    J.streamBuf += chunk || '';
+    const { sentences, remainder } = extractClientSentences(J.streamBuf, false);
+    J.streamBuf = remainder;
+    for (const s of sentences) enqueueJarvisSpeech(s);
+  };
+
+  window.__jarvisOnTurnDone = (fullText) => {
+    const { sentences } = extractClientSentences(J.streamBuf, true);
+    J.streamBuf = '';
+    J.turnFinished = true;
+    if (sentences.length) {
+      for (const s of sentences) enqueueJarvisSpeech(s);
+    } else if (!J.ttsBusy && !J.ttsQueue.length && fullText) {
+      enqueueJarvisSpeech(fullText);
+    } else {
+      pumpJarvisTts();
+    }
+  };
+
+  window.__jarvisOnTurnError = (errMsg) => {
+    J.turnFinished = true;
+    setJarvisState('idle', 'Ошибка: ' + errMsg, 'Нажмите на сферу, чтобы попробовать снова');
+  };
+
+  // --- Microphone Audio Analyser (for live 60fps Arc Reactor FFT wave) ---
+  async function ensureMicAnalyser() {
+    if (J.micStream && J.analyser) return true;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
+    try {
+      const ctx = getAudioCtx();
+      J.micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const src = ctx.createMediaStreamSource(J.micStream);
+      J.analyser = ctx.createAnalyser();
+      J.analyser.fftSize = 128;
+      src.connect(J.analyser);
+      J.freqData = new Uint8Array(J.analyser.frequencyBinCount);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function releaseMicAnalyser() {
+    if (J.micStream) {
+      J.micStream.getTracks().forEach((t) => t.stop());
+      J.micStream = null;
+    }
+    J.analyser = null;
+    J.freqData = null;
+  }
+
+  // --- Offline 16kHz PCM WAV encoder + Whisper STT Recorder ---
+  function encodePcmWav16k(chunks, inputRate) {
+    let totalLen = 0;
+    for (const c of chunks) totalLen += c.length;
+    const merged = new Float32Array(totalLen);
+    let offset = 0;
+    for (const c of chunks) { merged.set(c, offset); offset += c.length; }
+    const ratio = inputRate / 16000;
+    const outLen = Math.max(1, Math.floor(merged.length / ratio));
+    const buf = new ArrayBuffer(44 + outLen * 2);
+    const view = new DataView(buf);
+    const wrStr = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+    wrStr(0, 'RIFF'); view.setUint32(4, 36 + outLen * 2, true); wrStr(8, 'WAVE');
+    wrStr(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true); view.setUint32(24, 16000, true);
+    view.setUint32(28, 32000, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+    wrStr(36, 'data'); view.setUint32(40, outLen * 2, true);
+    for (let i = 0; i < outLen; i++) {
+      const s = Math.max(-1, Math.min(1, merged[Math.floor(i * ratio)] || 0));
+      view.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    }
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 8192) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+    }
+    return btoa(bin);
+  }
+
+  async function startWhisperRecording() {
+    const ok = await ensureMicAnalyser();
+    if (!ok) {
+      setJarvisState('idle', 'Нет доступа к микрофону. Разрешите микрофон в браузере.', '');
+      return;
+    }
+    const ctx = getAudioCtx();
+    J.recChunks = [];
+    J.recSampleRate = ctx.sampleRate || 48000;
+    J.recActive = true;
+    J.recSilentFrames = 0;
+    J.recHadSpeech = false;
+    const src = ctx.createMediaStreamSource(J.micStream);
+    const proc = ctx.createScriptProcessor(4096, 1, 1);
+    proc.onaudioprocess = (ev) => {
+      if (!J.recActive) return;
+      const ch = ev.inputBuffer.getChannelData(0);
+      J.recChunks.push(new Float32Array(ch));
+      let peak = 0;
+      for (let i = 0; i < ch.length; i++) { const a = Math.abs(ch[i]); if (a > peak) peak = a; }
+      if (peak > 0.025) { J.recHadSpeech = true; J.recSilentFrames = 0; }
+      else if (J.recHadSpeech) {
+        J.recSilentFrames++;
+        if (J.recSilentFrames > 14 && S.voice.mode !== 'ptt') {
+          stopWhisperRecordingAndSend();
+        }
+      }
+    };
+    src.connect(proc);
+    proc.connect(ctx.destination);
+    J.recNode = { src, proc };
+    setJarvisState('listening', 'Слушаю (оффлайн whisper.cpp)...', 'Говорите — пауза отправит запрос автоматически');
+  }
+
+  async function stopWhisperRecordingAndSend() {
+    if (!J.recActive) return;
+    J.recActive = false;
+    if (J.recNode) {
+      try { J.recNode.src.disconnect(); J.recNode.proc.disconnect(); } catch {}
+      J.recNode = null;
+    }
+    if (!J.recChunks.length) return;
+    setJarvisState('thinking', 'Распознаю речь локально (whisper.cpp)...', '');
+    try {
+      const wavBase64 = encodePcmWav16k(J.recChunks, J.recSampleRate);
+      const res = await api('/api/voice/transcribe', {
+        method: 'POST',
+        body: { wavBase64, lang: S.voice.lang, modelId: S.voice.whisperModel },
+      });
+      const txt = (res.text || '').trim();
+      if (txt) {
+        handleRecognizedSpeech(txt);
+      } else if (J.active && S.voice.mode !== 'ptt') {
+        startJarvisListening('listening');
+      } else {
+        setJarvisState('idle', 'Речь не распознана. Попробуйте сказать громче.', '');
+      }
+    } catch (err) {
+      setJarvisState('idle', 'Ошибка whisper.cpp: ' + err.message, 'Переключите STT на Web Speech API или установите модель в настройках');
+    }
+  }
+
+  function handleRecognizedSpeech(finalText) {
+    const txt = String(finalText || '').trim();
+    if (!txt) return;
+
+    if (S.voice.mode === 'wake' && !J.wakeArmed) {
+      const hit = matchClientWakeWord(txt);
+      if (!hit.matched) return; // ignore background talk without wake word
+      playJarvisTone('wake');
+      if (!hit.command) {
+        // User said only "Джарвис!" -> acknowledge and listen for command
+        J.wakeArmed = true;
+        setJarvisState('listening', 'Да, ' + (S.voice.addressUser || 'слушаю') + '?', 'Назовите вашу команду...');
+        enqueueJarvisSpeech(S.voice.addressUser ? ('Да, ' + S.voice.addressUser + '?') : 'Слушаю вас.');
+        return;
+      }
+      J.wakeArmed = false;
+      playJarvisTone('send');
+      sendMessage(hit.command, { voiceMode: true });
+      return;
+    }
+
+    J.wakeArmed = false;
+    // Strip optional leading wake word even in continuous mode
+    const maybeWake = matchClientWakeWord(txt);
+    const commandText = maybeWake.matched && maybeWake.command ? maybeWake.command : txt;
+    playJarvisTone('send');
+    sendMessage(commandText, { voiceMode: true });
+  }
+
+  function startJarvisListening(targetState = null) {
+    stopJarvisSpeech();
+    J.active = true;
+    const desired = targetState || (S.voice.mode === 'wake' && !J.wakeArmed ? 'standby' : 'listening');
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (S.voice.sttEngine === 'whisper' || !SpeechRec) {
+      startWhisperRecording();
+      return;
+    }
+
+    if (J.recognition) {
+      try { J.recognition.onend = null; J.recognition.stop(); } catch {}
+      J.recognition = null;
+    }
+
+    ensureMicAnalyser();
+    const rec = new SpeechRec();
+    rec.lang = S.voice.lang || 'ru-RU';
+    rec.interimResults = true;
+    rec.continuous = S.voice.mode === 'wake';
+    rec.maxAlternatives = 1;
+    J.recognition = rec;
+
+    let gotFinal = false;
+
+    rec.onstart = () => {
+      setJarvisState(
+        desired,
+        desired === 'standby'
+          ? 'Скажите «' + (S.voice.assistantName || 'Джарвис') + '» и вашу команду...'
+          : 'Слушаю вас...',
+        S.voice.mode === 'wake' ? 'Режим активации по кодовому слову' : 'Говорите естественно — пауза отправит запрос'
+      );
+    };
+
+    rec.onresult = (ev) => {
+      let interim = '';
+      let finalStr = '';
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const res = ev.results[i];
+        const piece = res[0]?.transcript || '';
+        if (res.isFinal) finalStr += piece + ' ';
+        else interim += piece;
+      }
+      if (interim.trim()) {
+        document.getElementById('jarvisTranscript').textContent = interim.trim();
+        if (!J.hudOpen) document.getElementById('composerStatus').textContent = '🎙 ' + interim.trim().slice(0, 50);
+      }
+      if (finalStr.trim()) {
+        gotFinal = true;
+        if (!J.hudOpen) document.getElementById('composerStatus').textContent = '';
+        if (S.voice.mode === 'wake' && !J.wakeArmed) {
+          const hit = matchClientWakeWord(finalStr);
+          if (!hit.matched) { gotFinal = false; return; }
+        }
+        try { rec.onend = null; rec.stop(); } catch {}
+        J.recognition = null;
+        handleRecognizedSpeech(finalStr.trim());
+      }
+    };
+
+    rec.onerror = (ev) => {
+      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+        J.active = false;
+        setJarvisState('idle', 'Доступ к микрофону запрещён браузером.', 'Разрешите доступ к микрофону и повторите');
+      } else if (ev.error === 'no-speech' && J.active && S.voice.mode !== 'ptt') {
+        // Silently restart listening on silence
+      } else if (ev.error !== 'aborted') {
+        document.getElementById('jarvisSub').textContent = 'Микрофон: ' + ev.error;
+      }
+    };
+
+    rec.onend = () => {
+      J.recognition = null;
+      if (J.active && !gotFinal && !S.isStreaming && !J.ttsBusy && S.voice.mode !== 'ptt') {
+        setTimeout(() => {
+          if (J.active && !S.isStreaming && !J.ttsBusy) startJarvisListening(desired);
+        }, 250);
+      } else if (!gotFinal && !S.isStreaming && !J.ttsBusy) {
+        setJarvisState('idle', document.getElementById('jarvisTranscript').textContent, 'Нажмите на сферу, чтобы говорить');
+      }
+    };
+
+    try { rec.start(); } catch {}
+  }
+
+  function stopJarvisAll() {
+    J.active = false;
+    J.wakeArmed = false;
+    stopJarvisSpeech();
+    if (J.recognition) {
+      try { J.recognition.onend = null; J.recognition.stop(); } catch {}
+      J.recognition = null;
+    }
+    if (J.recActive) {
+      J.recActive = false;
+      if (J.recNode) { try { J.recNode.src.disconnect(); J.recNode.proc.disconnect(); } catch {} J.recNode = null; }
+    }
+    releaseMicAnalyser();
+    document.getElementById('composerStatus').textContent = '';
+    setJarvisState('idle', 'Микрофон выключен. Нажмите на сферу, чтобы снова позвать Джарвиса.', '');
+  }
+
+  // --- 60fps Holographic Arc Reactor Canvas Animation ---
+  function drawJarvisOrb() {
+    if (!J.hudOpen) { J.rafId = null; return; }
+    const canvas = document.getElementById('jarvisCanvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height, cx = W / 2, cy = H / 2;
+    ctx.clearRect(0, 0, W, H);
+
+    // Measure live microphone or synthetic speaking amplitude
+    let amp = 0;
+    if (J.analyser && J.freqData && (J.state === 'listening' || J.state === 'standby')) {
+      J.analyser.getByteFrequencyData(J.freqData);
+      let sum = 0;
+      for (let i = 0; i < J.freqData.length; i++) sum += J.freqData[i];
+      amp = (sum / J.freqData.length) / 255;
+    } else if (J.state === 'speaking') {
+      amp = 0.25 + 0.22 * Math.abs(Math.sin(J.orbPhase * 4.5) * Math.cos(J.orbPhase * 2.1));
+    } else if (J.state === 'thinking') {
+      amp = 0.16 + 0.08 * Math.sin(J.orbPhase * 3.0);
+    } else {
+      amp = 0.04 + 0.02 * Math.sin(J.orbPhase * 1.4);
+    }
+    J.audioLevel += (amp - J.audioLevel) * 0.22;
+    J.orbPhase += J.state === 'thinking' ? 0.045 : J.state === 'speaking' ? 0.032 : 0.018;
+
+    const palette = {
+      idle: { primary: '56,189,248', glow: '14,165,233' },
+      standby: { primary: '56,189,248', glow: '14,165,233' },
+      listening: { primary: '34,211,238', glow: '6,182,212' },
+      thinking: { primary: '251,191,36', glow: '245,158,11' },
+      speaking: { primary: '52,211,153', glow: '16,185,129' },
+    }[J.state] || { primary: '56,189,248', glow: '14,165,233' };
+
+    const baseR = 112 + J.audioLevel * 44;
+
+    // Outer holographic bloom
+    const grad = ctx.createRadialGradient(cx, cy, baseR * 0.15, cx, cy, baseR * 1.85);
+    grad.addColorStop(0, 'rgba(' + palette.primary + ', 0.42)');
+    grad.addColorStop(0.55, 'rgba(' + palette.glow + ', 0.16)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath(); ctx.arc(cx, cy, baseR * 1.85, 0, Math.PI * 2); ctx.fill();
+
+    // Outer segmented telemetry ring
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(J.orbPhase * 0.5);
+    for (let i = 0; i < 36; i++) {
+      const a = (i / 36) * Math.PI * 2;
+      const bar = (J.freqData && J.state === 'listening') ? (J.freqData[i % J.freqData.length] / 255) * 34 : J.audioLevel * 22 * (0.5 + 0.5 * Math.sin(i * 0.9 + J.orbPhase * 5));
+      ctx.strokeStyle = 'rgba(' + palette.primary + ', ' + (0.28 + Math.min(0.65, bar / 36)) + ')';
+      ctx.lineWidth = i % 3 === 0 ? 3 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * (baseR + 30), Math.sin(a) * (baseR + 30));
+      ctx.lineTo(Math.cos(a) * (baseR + 40 + bar), Math.sin(a) * (baseR + 40 + bar));
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Counter-rotating arc reactor rings
+    for (let rIdx = 0; rIdx < 3; rIdx++) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate((rIdx % 2 === 0 ? 1 : -1) * J.orbPhase * (0.9 + rIdx * 0.45));
+      const rad = baseR - rIdx * 22;
+      ctx.strokeStyle = 'rgba(' + palette.primary + ', ' + (0.72 - rIdx * 0.15) + ')';
+      ctx.lineWidth = 3 - rIdx * 0.5;
+      for (let s = 0; s < 3; s++) {
+        const start = s * ((Math.PI * 2) / 3) + 0.15;
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(24, rad), start, start + 1.35);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Glowing inner core
+    const core = ctx.createRadialGradient(cx, cy, 4, cx, cy, 48 + J.audioLevel * 18);
+    core.addColorStop(0, 'rgba(255,255,255,0.95)');
+    core.addColorStop(0.45, 'rgba(' + palette.primary + ',0.78)');
+    core.addColorStop(1, 'rgba(' + palette.glow + ',0)');
+    ctx.fillStyle = core;
+    ctx.beginPath(); ctx.arc(cx, cy, 48 + J.audioLevel * 18, 0, Math.PI * 2); ctx.fill();
+
+    J.rafId = requestAnimationFrame(drawJarvisOrb);
+  }
+
+  function syncJarvisModeButtons() {
+    document.querySelectorAll('#jarvisModeBar .jarvis-mode-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.jmode === S.voice.mode);
+    });
+    document.getElementById('jarvisBrandName').textContent = (S.voice.assistantName || 'J.A.R.V.I.S.').toUpperCase();
+    document.getElementById('jarvisModelLbl').textContent = S.activeModel ? S.activeModel.name : '';
+  }
+
+  function openJarvisHud(autoStart = true) {
+    closeDrawers();
+    J.hudOpen = true;
+    document.getElementById('jarvisOverlay').classList.add('open');
+    syncJarvisModeButtons();
+    if (!J.rafId) drawJarvisOrb();
+    if (autoStart && !J.active) {
+      playJarvisTone('wake');
+      if (S.voice.mode !== 'ptt') startJarvisListening();
+      else setJarvisState('idle', 'Нажмите на сферу или Пробел, чтобы задать вопрос.', 'Режим Push-to-Talk');
+    }
+  }
+
+  function closeJarvisHud() {
+    J.hudOpen = false;
+    document.getElementById('jarvisOverlay').classList.remove('open');
+    if (J.rafId) { cancelAnimationFrame(J.rafId); J.rafId = null; }
+  }
+
+  function onJarvisOrbAction() {
+    if (J.state === 'speaking') {
+      // Barge-In: interrupt Jarvis and immediately listen!
+      playJarvisTone('wake');
+      startJarvisListening('listening');
+    } else if (J.state === 'listening' && S.voice.sttEngine === 'whisper' && J.recActive) {
+      stopWhisperRecordingAndSend();
+    } else if (J.state === 'listening') {
+      stopJarvisAll();
+      playJarvisTone('stop');
+    } else {
+      playJarvisTone('wake');
+      startJarvisListening('listening');
+    }
+  }
+
+  document.getElementById('btnJarvisHud').addEventListener('click', () => openJarvisHud(true));
+  document.getElementById('dlJarvis').addEventListener('click', () => openJarvisHud(true));
+  document.getElementById('jarvisCloseBtn').addEventListener('click', closeJarvisHud);
+  document.getElementById('jarvisOrbWrap').addEventListener('click', onJarvisOrbAction);
+  document.getElementById('jarvisTalkBtn').addEventListener('click', onJarvisOrbAction);
+  document.getElementById('jarvisStopSpeakBtn').addEventListener('click', () => {
+    stopJarvisSpeech();
+    if (S.isStreaming) api('/api/abort', { method: 'POST' }).catch(() => {});
+    setJarvisState('idle', 'Озвучивание остановлено.', 'Нажмите на сферу, чтобы продолжить');
+  });
+  document.getElementById('jarvisStopAllBtn').addEventListener('click', () => {
+    playJarvisTone('stop');
+    stopJarvisAll();
+  });
+  document.querySelectorAll('#jarvisModeBar .jarvis-mode-btn').forEach((b) => {
+    b.addEventListener('click', async () => {
+      S.voice.mode = b.dataset.jmode;
+      syncJarvisModeButtons();
+      await api('/api/voice/config', { method: 'POST', body: { mode: S.voice.mode } }).catch(() => {});
+      if (J.active) {
+        if (S.voice.mode === 'ptt') stopJarvisAll();
+        else startJarvisListening();
+      }
+    });
+  });
+
+  // Quick mic button inside composer box (dictate directly from chat without opening fullscreen HUD)
+  document.getElementById('btnMicQuick').addEventListener('click', () => {
+    if (J.active || J.state === 'listening' || J.state === 'standby') {
+      playJarvisTone('stop');
+      stopJarvisAll();
+    } else {
+      playJarvisTone('wake');
+      startJarvisListening('listening');
+    }
+  });
+
+  // --- Voice Settings Drawer (#drawerVoice) ---
+  function vcNotify(msg, isErr = false) {
+    const b = document.getElementById('vcMsgBar');
+    if (!msg) { b.style.display = 'none'; return; }
+    b.style.display = 'block';
+    b.style.color = isErr ? 'var(--danger)' : 'var(--success)';
+    b.textContent = msg;
+  }
+
+  function populateVoiceSelect() {
+    const sel = document.getElementById('vcVoiceSelect');
+    sel.innerHTML = '<option value="">Авто (лучший мужской голос Джарвиса)</option>';
+    const engine = document.getElementById('vcTtsEngine').value;
+    if (engine === 'system') {
+      const sysVoices = S.voiceStatus?.systemVoices || [];
+      for (const v of sysVoices) {
+        const opt = document.createElement('option');
+        opt.value = v.name;
+        opt.textContent = v.name + (v.lang ? ' (' + v.lang + ')' : '');
+        if (v.name === S.voice.voiceName) opt.selected = true;
+        sel.appendChild(opt);
+      }
+    } else if (window.speechSynthesis) {
+      const voices = window.speechSynthesis.getVoices() || [];
+      for (const v of voices) {
+        const opt = document.createElement('option');
+        opt.value = v.name;
+        opt.textContent = v.name + ' (' + v.lang + ')';
+        if (v.name === S.voice.voiceName) opt.selected = true;
+        sel.appendChild(opt);
+      }
+    }
+  }
+  if (window.speechSynthesis) {
+    window.speechSynthesis.onvoiceschanged = populateVoiceSelect;
+  }
+
+  async function loadVoiceStatus() {
+    try {
+      const res = await api('/api/voice/status');
+      S.voiceStatus = res.voice;
+      if (res.voice?.config) S.voice = { ...S.voice, ...res.voice.config };
+
+      document.getElementById('vcMode').value = S.voice.mode || 'jarvis';
+      document.getElementById('vcName').value = S.voice.assistantName || 'Джарвис';
+      document.getElementById('vcAddress').value = S.voice.addressUser || '';
+      document.getElementById('vcWakeWords').value = (S.voice.wakeWords || []).join(', ');
+      document.getElementById('vcLang').value = S.voice.lang || 'ru-RU';
+      document.getElementById('vcTtsEngine').value = S.voice.ttsEngine || 'browser';
+      document.getElementById('vcSttEngine').value = S.voice.sttEngine || 'browser';
+      document.getElementById('vcRate').value = String(S.voice.rate || 1.06);
+      document.getElementById('vcRateVal').textContent = String(S.voice.rate || 1.06);
+      document.getElementById('vcPitch').value = String(S.voice.pitch || 0.94);
+      document.getElementById('vcPitchVal').textContent = String(S.voice.pitch || 0.94);
+      document.getElementById('vcPersona').checked = S.voice.jarvisPersona !== false;
+      document.getElementById('vcAutoListen').checked = S.voice.autoListenAfterSpeak !== false;
+      document.getElementById('vcBargeIn').checked = S.voice.bargeIn !== false;
+      document.getElementById('vcSoundFx').checked = S.voice.soundFx !== false;
+
+      populateVoiceSelect();
+
+      const wp = res.voice?.whisper || {};
+      const pill = document.getElementById('vcWhisperPill');
+      pill.className = 'pill ' + (wp.installed ? 'green' : '');
+      pill.textContent = wp.installed ? '✓ Установлен' : 'Не установлен';
+
+      const mSel = document.getElementById('vcWhisperModelSel');
+      mSel.innerHTML = '';
+      const installedIds = new Set((wp.installedModels || []).map((m) => m.id));
+      for (const m of (wp.catalog || [])) {
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.textContent = (installedIds.has(m.id) ? '✓ ' : '') + m.name + ' (' + m.sizeLabel + ')';
+        if (m.id === S.voice.whisperModel) opt.selected = true;
+        mSel.appendChild(opt);
+      }
+    } catch (err) {
+      vcNotify('Ошибка загрузки настроек голоса: ' + err.message, true);
+    }
+  }
+
+  function openVoiceSettingsDrawer() {
+    closeJarvisHud();
+    closeDrawers();
+    document.getElementById('drawerVoice').classList.add('open');
+    document.getElementById('drawerBackdrop').classList.add('show');
+    loadVoiceStatus();
+  }
+  document.getElementById('jarvisOpenSettings').addEventListener('click', openVoiceSettingsDrawer);
+  document.getElementById('vcTtsEngine').addEventListener('change', populateVoiceSelect);
+  document.getElementById('vcRate').addEventListener('input', (e) => { document.getElementById('vcRateVal').textContent = e.target.value; });
+  document.getElementById('vcPitch').addEventListener('input', (e) => { document.getElementById('vcPitchVal').textContent = e.target.value; });
+
+  document.getElementById('vcTestBtn').addEventListener('click', () => {
+    S.voice.ttsEngine = document.getElementById('vcTtsEngine').value;
+    S.voice.voiceName = document.getElementById('vcVoiceSelect').value;
+    S.voice.rate = Number(document.getElementById('vcRate').value) || 1.06;
+    S.voice.pitch = Number(document.getElementById('vcPitch').value) || 0.94;
+    S.voice.lang = document.getElementById('vcLang').value;
+    const addr = document.getElementById('vcAddress').value.trim();
+    const nm = document.getElementById('vcName').value.trim() || 'Джарвис';
+    window.__jarvisSpeakText('Здравствуйте' + (addr ? ', ' + addr : '') + '. Все системы ' + nm + ' в норме и готовы к работе.');
+  });
+
+  document.getElementById('vcSaveBtn').addEventListener('click', async () => {
+    const patch = {
+      mode: document.getElementById('vcMode').value,
+      assistantName: document.getElementById('vcName').value.trim() || 'Джарвис',
+      addressUser: document.getElementById('vcAddress').value.trim(),
+      wakeWords: document.getElementById('vcWakeWords').value.split(',').map((s) => s.trim()).filter(Boolean),
+      lang: document.getElementById('vcLang').value,
+      ttsEngine: document.getElementById('vcTtsEngine').value,
+      sttEngine: document.getElementById('vcSttEngine').value,
+      voiceName: document.getElementById('vcVoiceSelect').value,
+      rate: Number(document.getElementById('vcRate').value) || 1.06,
+      pitch: Number(document.getElementById('vcPitch').value) || 0.94,
+      jarvisPersona: document.getElementById('vcPersona').checked,
+      autoListenAfterSpeak: document.getElementById('vcAutoListen').checked,
+      bargeIn: document.getElementById('vcBargeIn').checked,
+      soundFx: document.getElementById('vcSoundFx').checked,
+      whisperModel: document.getElementById('vcWhisperModelSel').value || 'ggml-tiny.bin',
+    };
+    try {
+      const res = await api('/api/voice/config', { method: 'POST', body: patch });
+      S.voice = { ...S.voice, ...res.config };
+      syncJarvisModeButtons();
+      vcNotify('✓ Настройки голоса Джарвиса сохранены!');
+    } catch (err) {
+      vcNotify('✗ ' + err.message, true);
+    }
+  });
+
+  async function runWhisperSse(endpoint, body) {
+    const wrap = document.getElementById('vcWhisperProgWrap');
+    const txt = document.getElementById('vcWhisperProgTxt');
+    const bar = document.getElementById('vcWhisperProgBar');
+    wrap.style.display = 'flex';
+    bar.style.width = '5%';
+    txt.textContent = 'Подготовка...';
+    try {
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-OllamaCode-Token': TOKEN },
+        body: JSON.stringify(body || {}),
+      });
+      const reader = resp.body.getReader();
+      const dec = new TextDecoder('utf-8');
+      let buf = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let sep;
+        while ((sep = buf.indexOf('\\n\\n')) !== -1) {
+          const raw = buf.slice(0, sep);
+          buf = buf.slice(sep + 2);
+          let ev = 'message', ds = '';
+          for (const l of raw.split('\\n')) {
+            if (l.startsWith('event:')) ev = l.slice(6).trim();
+            else if (l.startsWith('data:')) ds += l.slice(5).trim();
+          }
+          if (!ds) continue;
+          const d = JSON.parse(ds);
+          if (ev === 'progress') {
+            bar.style.width = (d.pct || 0) + '%';
+            txt.textContent = d.message || '';
+          } else if (ev === 'done') {
+            bar.style.width = '100%';
+            vcNotify('✓ Готово!');
+            loadVoiceStatus();
+          } else if (ev === 'error') {
+            vcNotify('✗ ' + (d.message || 'Ошибка'), true);
+          }
+        }
+      }
+    } catch (err) {
+      vcNotify('✗ ' + err.message, true);
+    }
+  }
+  document.getElementById('vcInstallWhisperBtn').addEventListener('click', () => runWhisperSse('/api/voice/whisper/install', {}));
+  document.getElementById('vcDlWhisperModelBtn').addEventListener('click', () => runWhisperSse('/api/voice/whisper/download', { modelId: document.getElementById('vcWhisperModelSel').value }));
+
+  // Global keyboard shortcuts (Ctrl+K palette, Alt+V Jarvis HUD, Space inside Jarvis HUD)
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
+    if (e.altKey && e.key.toLowerCase() === 'v') {
+      e.preventDefault();
+      if (J.hudOpen) closeJarvisHud(); else openJarvisHud(true);
+    }
+    if (J.hudOpen && e.code === 'Space' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA') {
+      e.preventDefault();
+      onJarvisOrbAction();
+    }
     if (e.key === 'Escape') {
+      if (J.hudOpen) closeJarvisHud();
       document.getElementById('paletteModal').classList.remove('show');
       closeAllPopovers();
     }

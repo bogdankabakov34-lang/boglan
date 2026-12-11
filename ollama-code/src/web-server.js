@@ -30,6 +30,8 @@ import {
   shouldShowContextMemoryWarning,
 } from './models-catalog.js';
 import { ImageGenManager } from './image-gen.js';
+import { GitHubManager } from './github.js';
+import { VoiceManager } from './voice.js';
 import { buildWebUiHtml } from './web-ui.js';
 
 const MAX_JSON_BODY = 75 * 1024 * 1024; // 75 MB (~50 MB file in base64)
@@ -160,6 +162,8 @@ export async function startWebServer({
   version = '1.0.0',
   browser = null,
   imageGen = null,
+  github = null,
+  voice = null,
 } = {}) {
   const sessionToken = crypto.randomBytes(24).toString('hex');
   const htmlPage = Buffer.from(buildWebUiHtml({ sessionToken, version }), 'utf8');
@@ -171,8 +175,10 @@ export async function startWebServer({
   let permissionConfirmed = Boolean(permMode);
 
   const undo = new UndoManager();
-  const tools = new ToolExecutor({ permissions, undoManager: undo, browser });
+  const ghMgr = github || new GitHubManager();
+  const tools = new ToolExecutor({ permissions, undoManager: undo, browser, github: ghMgr });
   const imgGen = imageGen || new ImageGenManager();
+  const voiceMgr = voice || new VoiceManager();
 
   let discovery = await discoverOllama({ explicitHost });
   let client = discovery.client;
@@ -551,6 +557,317 @@ export async function startWebServer({
         return;
       }
 
+      // ==================== GITHUB PROJECTS & GIT CONTROL API ====================
+
+      // GET /api/github/status
+      if (req.method === 'GET' && pathname === '/api/github/status') {
+        const st = await ghMgr.getStatus(permissions.workspaceDir);
+        sendJson(res, 200, { ok: true, github: st });
+        return;
+      }
+
+      // POST /api/github/auth — connect via PAT token or auto-detect `gh auth token`
+      if (req.method === 'POST' && pathname === '/api/github/auth') {
+        const body = await readJsonBody(req);
+        try {
+          const out = body.fromGhCli
+            ? await ghMgr.connectFromGhCli()
+            : await ghMgr.connectWithToken(body.token);
+          const st = await ghMgr.getStatus(permissions.workspaceDir);
+          sendJson(res, 200, { ok: true, user: out.user, github: st });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      // POST /api/github/logout
+      if (req.method === 'POST' && pathname === '/api/github/logout') {
+        await ghMgr.disconnectAccount();
+        const st = await ghMgr.getStatus(permissions.workspaceDir);
+        sendJson(res, 200, { ok: true, github: st });
+        return;
+      }
+
+      // GET /api/github/repos
+      if (req.method === 'GET' && pathname === '/api/github/repos') {
+        try {
+          const q = parsed.searchParams.get('q') || '';
+          const repos = await ghMgr.listRepos({ query: q });
+          sendJson(res, 200, { ok: true, repos });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      // POST /api/github/connect — clone/attach repo and switch active workspaceDir to it
+      if (req.method === 'POST' && pathname === '/api/github/connect') {
+        const body = await readJsonBody(req);
+        try {
+          const resConn = await ghMgr.connectRepo({
+            repo: body.repo,
+            cloneUrl: body.cloneUrl || null,
+            targetDir: body.targetDir || null,
+            branch: body.branch || null,
+          });
+          if (body.switchWorkspace !== false && resConn.project?.localPath) {
+            permissions.setWorkspaceDir(resConn.project.localPath);
+            agent.refreshWorkspacePrompt();
+          }
+          const st = await ghMgr.getStatus(permissions.workspaceDir);
+          sendJson(res, 200, {
+            ok: true,
+            project: resConn.project,
+            alreadyExisted: resConn.alreadyExisted,
+            workspaceDir: permissions.workspaceDir,
+            github: st,
+          });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      // POST /api/github/switch — switch workspace to an already connected local project
+      if (req.method === 'POST' && pathname === '/api/github/switch') {
+        const body = await readJsonBody(req);
+        const target = String(body.localPath || '').trim();
+        if (!target || !fs.existsSync(target)) {
+          sendJson(res, 404, { error: 'Локальная папка проекта не найдена.' });
+          return;
+        }
+        permissions.setWorkspaceDir(path.resolve(target));
+        agent.refreshWorkspacePrompt();
+        const st = await ghMgr.getStatus(permissions.workspaceDir);
+        sendJson(res, 200, { ok: true, workspaceDir: permissions.workspaceDir, github: st });
+        return;
+      }
+
+      // POST /api/github/disconnect — remove project from saved list (files on disk stay intact)
+      if (req.method === 'POST' && pathname === '/api/github/disconnect') {
+        const body = await readJsonBody(req);
+        await ghMgr.disconnectProject(body.target || body.fullName || body.localPath);
+        const st = await ghMgr.getStatus(permissions.workspaceDir);
+        sendJson(res, 200, { ok: true, github: st });
+        return;
+      }
+
+      // POST /api/github/create-repo — create new GitHub repository and clone/open it
+      if (req.method === 'POST' && pathname === '/api/github/create-repo') {
+        const body = await readJsonBody(req);
+        try {
+          const out = await ghMgr.createRepo({
+            name: body.name,
+            description: body.description || '',
+            isPrivate: body.isPrivate !== false,
+            autoInit: body.autoInit !== false,
+            connect: body.connect !== false,
+          });
+          if (out.connected?.localPath) {
+            permissions.setWorkspaceDir(out.connected.localPath);
+            agent.refreshWorkspacePrompt();
+          }
+          const st = await ghMgr.getStatus(permissions.workspaceDir);
+          sendJson(res, 200, { ok: true, ...out, workspaceDir: permissions.workspaceDir, github: st });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      // POST /api/github/git — local Git actions (diff, checkout, create_branch, commit, push, pull)
+      if (req.method === 'POST' && pathname === '/api/github/git') {
+        const body = await readJsonBody(req);
+        const act = String(body.action || '').toLowerCase();
+        const dir = permissions.workspaceDir;
+        try {
+          let result = null;
+          if (act === 'diff') {
+            result = { ok: true, diff: await ghMgr.getDiff(dir, { staged: Boolean(body.staged) }) };
+          } else if (act === 'checkout' || act === 'create_branch') {
+            result = await ghMgr.checkoutBranch(dir, body.branch, { create: act === 'create_branch' });
+          } else if (act === 'commit') {
+            result = await ghMgr.commitChanges(dir, {
+              message: body.message,
+              files: Array.isArray(body.files) ? body.files : null,
+              push: Boolean(body.push),
+            });
+          } else if (act === 'push') {
+            result = await ghMgr.pushRepo(dir, { branch: body.branch || null });
+          } else if (act === 'pull') {
+            result = await ghMgr.pullRepo(dir, { branch: body.branch || null });
+          } else {
+            sendJson(res, 400, { error: `Неизвестное Git-действие: ${act}` });
+            return;
+          }
+          const st = await ghMgr.getStatus(dir);
+          sendJson(res, 200, { ok: true, result, github: st });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      // GET /api/github/details — Issues, Pull Requests & GitHub Actions CI for current repo
+      if (req.method === 'GET' && pathname === '/api/github/details') {
+        const repoParam = parsed.searchParams.get('repo') || null;
+        const dir = permissions.workspaceDir;
+        const [issuesRes, prsRes, runsRes] = await Promise.allSettled([
+          ghMgr.listIssues(dir, { repo: repoParam }),
+          ghMgr.listPullRequests(dir, { repo: repoParam }),
+          ghMgr.listWorkflowRuns(dir, { repo: repoParam }),
+        ]);
+        sendJson(res, 200, {
+          ok: true,
+          issues: issuesRes.status === 'fulfilled' ? issuesRes.value : [],
+          issuesError: issuesRes.status === 'rejected' ? issuesRes.reason?.message : null,
+          prs: prsRes.status === 'fulfilled' ? prsRes.value : [],
+          prsError: prsRes.status === 'rejected' ? prsRes.reason?.message : null,
+          runs: runsRes.status === 'fulfilled' ? runsRes.value : [],
+          runsError: runsRes.status === 'rejected' ? runsRes.reason?.message : null,
+        });
+        return;
+      }
+
+      // POST /api/github/issue — create or close GitHub Issue
+      if (req.method === 'POST' && pathname === '/api/github/issue') {
+        const body = await readJsonBody(req);
+        try {
+          const out =
+            body.action === 'close'
+              ? await ghMgr.closeIssue(permissions.workspaceDir, { repo: body.repo || null, number: body.number })
+              : await ghMgr.createIssue(permissions.workspaceDir, {
+                  repo: body.repo || null,
+                  title: body.title,
+                  body: body.body || '',
+                  labels: Array.isArray(body.labels) ? body.labels : [],
+                });
+          sendJson(res, 200, { ok: true, issue: out });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      // POST /api/github/pr — create or merge Pull Request
+      if (req.method === 'POST' && pathname === '/api/github/pr') {
+        const body = await readJsonBody(req);
+        try {
+          const out =
+            body.action === 'merge'
+              ? await ghMgr.mergePullRequest(permissions.workspaceDir, {
+                  repo: body.repo || null,
+                  number: body.number,
+                  method: body.method || 'merge',
+                })
+              : await ghMgr.createPullRequest(permissions.workspaceDir, {
+                  repo: body.repo || null,
+                  title: body.title,
+                  body: body.body || '',
+                  head: body.head || null,
+                  base: body.base || 'main',
+                });
+          sendJson(res, 200, { ok: true, pr: out });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      // GET /api/voice/status — Jarvis voice config, system TTS voices & offline whisper.cpp status
+      if (req.method === 'GET' && pathname === '/api/voice/status') {
+        const st = await voiceMgr.getStatus();
+        sendJson(res, 200, { ok: true, voice: st });
+        return;
+      }
+
+      // POST /api/voice/config — save Jarvis voice preferences
+      if (req.method === 'POST' && pathname === '/api/voice/config') {
+        const body = await readJsonBody(req);
+        const saved = await voiceMgr.saveConfig(body || {});
+        sendJson(res, 200, { ok: true, config: saved });
+        return;
+      }
+
+      // POST /api/voice/speak — offline OS-native TTS (Windows SAPI / macOS say / espeak-ng) returning WAV audio
+      if (req.method === 'POST' && pathname === '/api/voice/speak') {
+        const body = await readJsonBody(req);
+        try {
+          const out = await voiceMgr.synthesizeWav(body.text || '', {
+            voiceName: body.voiceName || null,
+            rate: body.rate || null,
+            lang: body.lang || null,
+          });
+          res.writeHead(200, {
+            'Content-Type': 'audio/wav',
+            'Content-Length': out.wav.length,
+            'Cache-Control': 'no-store',
+          });
+          res.end(out.wav);
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      // POST /api/voice/transcribe — offline local STT via whisper.cpp (accepts base64 PCM WAV)
+      if (req.method === 'POST' && pathname === '/api/voice/transcribe') {
+        const body = await readJsonBody(req, 32 * 1024 * 1024);
+        try {
+          const wavBuf = Buffer.from(String(body.wavBase64 || ''), 'base64');
+          const out = await voiceMgr.transcribeWavBuffer(wavBuf, {
+            lang: body.lang || null,
+            modelId: body.modelId || null,
+          });
+          sendJson(res, 200, out);
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      // POST /api/voice/whisper/install — one-click download of whisper.cpp offline STT binary (SSE)
+      if (req.method === 'POST' && pathname === '/api/voice/whisper/install') {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+        });
+        try {
+          const out = await voiceMgr.installWhisperEngine((p) => sendSse(res, 'progress', p));
+          const st = await voiceMgr.getStatus();
+          sendSse(res, 'done', { ok: true, result: out, voice: st });
+        } catch (err) {
+          sendSse(res, 'error', { message: err.message });
+        } finally {
+          if (!res.writableEnded) res.end();
+        }
+        return;
+      }
+
+      // POST /api/voice/whisper/download — download ggml-*.bin Whisper model (SSE)
+      if (req.method === 'POST' && pathname === '/api/voice/whisper/download') {
+        const body = await readJsonBody(req);
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+        });
+        try {
+          const out = await voiceMgr.downloadWhisperModel(body.modelId || 'ggml-tiny.bin', (p) =>
+            sendSse(res, 'progress', p)
+          );
+          const st = await voiceMgr.getStatus();
+          sendSse(res, 'done', { ok: true, result: out, voice: st });
+        } catch (err) {
+          sendSse(res, 'error', { message: err.message });
+        } finally {
+          if (!res.writableEnded) res.end();
+        }
+        return;
+      }
+
       // GET /api/state
       if (req.method === 'GET' && pathname === '/api/state') {
         const br = tools.browser;
@@ -560,6 +877,16 @@ export async function startWebServer({
           headless: br ? br.headless : false,
           url: br ? br.currentUrl : '',
           title: br ? br.currentTitle : '',
+        };
+        const ghRepoInfo = await ghMgr.inspectLocalRepo(permissions.workspaceDir).catch(() => ({ isGitRepo: false }));
+        const githubSummary = {
+          authenticated: ghMgr.hasToken(),
+          user: ghMgr.state.user,
+          connectedCount: ghMgr.state.connectedRepos.length,
+          isGitRepo: Boolean(ghRepoInfo.isGitRepo),
+          repo: ghRepoInfo.githubRepo || null,
+          branch: ghRepoInfo.branch || '',
+          changesCount: ghRepoInfo.files?.length || 0,
         };
         sendJson(res, 200, {
           version,
@@ -594,6 +921,8 @@ export async function startWebServer({
           activeSessionId: activeSession.id,
           activeMessages: activeSession.messages,
           browser: browserSummary,
+          github: githubSummary,
+          voice: voiceMgr.config,
         });
         return;
       }
@@ -914,6 +1243,8 @@ export async function startWebServer({
         try {
           const result = await agent.runTurn(messageText, {
             attachments,
+            voiceMode: Boolean(body.voiceMode),
+            voiceConfig: voiceMgr.config,
             signal,
             onProgress: (prog) => {
               sendSse(res, 'progress', prog);
@@ -957,6 +1288,9 @@ export async function startWebServer({
               if (safeRes.screenshotId) {
                 safeRes.screenshotUrl = `/api/browser/shot/${encodeURIComponent(safeRes.screenshotId)}?token=${sessionToken}`;
               }
+              if (safeRes.workspaceChanged) {
+                agent.refreshWorkspacePrompt();
+              }
               assistantRecord.tools.push({ call, preview, result: safeRes });
               sendSse(res, 'tool_result', { call, preview, result: safeRes });
             },
@@ -973,17 +1307,28 @@ export async function startWebServer({
 
           assistantRecord.metrics = result.metrics;
           const brAfter = tools.browser;
+          const ghRepoAfter = await ghMgr.inspectLocalRepo(permissions.workspaceDir).catch(() => ({ isGitRepo: false }));
           sendSse(res, 'done', {
             metrics: result.metrics,
             contextUsage: result.contextUsage,
             toolExecutions: result.toolExecutions,
             undoCount: undo.getHistory().length,
+            workspaceDir: permissions.workspaceDir,
             sessions: serializeSessions(),
             browser: {
               running: Boolean(brAfter && brAfter.isRunning()),
               mode: brAfter ? brAfter.mode : 'idle',
               url: brAfter ? brAfter.currentUrl : '',
               title: brAfter ? brAfter.currentTitle : '',
+            },
+            github: {
+              authenticated: ghMgr.hasToken(),
+              user: ghMgr.state.user,
+              connectedCount: ghMgr.state.connectedRepos.length,
+              isGitRepo: Boolean(ghRepoAfter.isGitRepo),
+              repo: ghRepoAfter.githubRepo || null,
+              branch: ghRepoAfter.branch || '',
+              changesCount: ghRepoAfter.files?.length || 0,
             },
           });
         } catch (err) {

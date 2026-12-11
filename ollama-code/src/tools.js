@@ -3,6 +3,18 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { BrowserController, normalizeBrowserAction, READ_ONLY_BROWSER_ACTIONS } from './browser.js';
+import { GitHubManager } from './github.js';
+
+const READ_ONLY_GITHUB_ACTIONS = new Set([
+  'status',
+  'repos',
+  'branches',
+  'diff',
+  'log',
+  'issues',
+  'prs',
+  'actions',
+]);
 
 const IGNORED_DIRS = new Set([
   '.git',
@@ -415,10 +427,18 @@ export class UndoManager {
 }
 
 export class ToolExecutor {
-  constructor({ permissions, undoManager = new UndoManager(), browser = null }) {
+  constructor({ permissions, undoManager = new UndoManager(), browser = null, github = null }) {
     this.permissions = permissions;
     this.undo = undoManager;
     this.browser = browser;
+    this.github = github;
+  }
+
+  getGitHub() {
+    if (!this.github) {
+      this.github = new GitHubManager();
+    }
+    return this.github;
   }
 
   getBrowser() {
@@ -455,6 +475,10 @@ export class ToolExecutor {
       case 'browser': {
         const sub = normalizeBrowserAction(args.action || 'snapshot');
         return READ_ONLY_BROWSER_ACTIONS.has(sub) ? 'browser_read' : 'browser_act';
+      }
+      case 'github': {
+        const sub = String(args.action || 'status').toLowerCase();
+        return READ_ONLY_GITHUB_ACTIONS.has(sub) ? 'github_read' : 'github_act';
       }
       default: return 'run';
     }
@@ -513,6 +537,38 @@ export class ToolExecutor {
         displayPath: targetDesc || sub,
         url: args.url || this.browser?.currentUrl || '',
         summary: labelMap[sub] || `Браузер: ${sub}`,
+        diff: null,
+      };
+    }
+
+    if (toolName === 'github') {
+      const sub = String(args.action || 'status').toLowerCase();
+      const ghLabels = {
+        status: 'GitHub / Git: проверка статуса проекта',
+        repos: 'GitHub: список репозиториев',
+        connect: `GitHub: подключение репозитория ${args.repo || ''}`.trim(),
+        create_repo: `GitHub: создание нового репозитория ${args.repo || args.name || ''}`.trim(),
+        branches: 'Git: список веток',
+        checkout: `Git: переключение на ветку ${args.branch || ''}`.trim(),
+        create_branch: `Git: создание ветки ${args.branch || ''}`.trim(),
+        diff: 'Git: просмотр diff изменений',
+        log: 'Git: история коммитов',
+        commit: `Git: коммит «${args.message || ''}»`,
+        push: `Git: push в origin${args.branch ? ` (${args.branch})` : ''}`,
+        pull: 'Git: pull обновлений с GitHub',
+        issues: 'GitHub: список Issues',
+        create_issue: `GitHub: создание Issue «${args.title || ''}»`,
+        close_issue: `GitHub: закрытие Issue #${args.number || ''}`,
+        prs: 'GitHub: список Pull Requests',
+        create_pr: `GitHub: создание Pull Request «${args.title || ''}»`,
+        merge_pr: `GitHub: слияние Pull Request #${args.number || ''}`,
+        actions: 'GitHub Actions: статус CI-запусков',
+      };
+      return {
+        action,
+        targetPath: this.permissions.workspaceDir,
+        displayPath: args.repo || args.branch || sub,
+        summary: ghLabels[sub] || `GitHub: ${sub}`,
         diff: null,
       };
     }
@@ -657,8 +713,183 @@ export class ToolExecutor {
       case 'search_files': return this._searchFiles(args);
       case 'run_command': return this._runCommand(args, signal);
       case 'browser': return this._browser(args);
+      case 'github': return this._github(args);
       default:
         return { ok: false, output: `Неизвестный инструмент: ${toolName}` };
+    }
+  }
+
+  async _github(args = {}) {
+    const gh = this.getGitHub();
+    const sub = String(args.action || 'status').toLowerCase();
+    const dir = this.permissions.workspaceDir;
+
+    try {
+      if (sub === 'status') {
+        const st = await gh.getStatus(dir);
+        const r = st.activeRepo;
+        const lines = [
+          `Аккаунт GitHub: ${st.authenticated ? `@${st.user?.login || 'подключён'}` : 'не авторизован (доступны публичные репо)'}`,
+          `Рабочая папка: ${dir}`,
+        ];
+        if (r?.isGitRepo) {
+          lines.push(`Репозиторий: ${r.githubRepo || r.remoteUrl || r.repoRoot}`);
+          lines.push(`Ветка: ${r.branch || 'detached'} (ahead ${r.ahead}, behind ${r.behind})`);
+          if (r.files.length === 0) {
+            lines.push('Изменений нет (clean working tree).');
+          } else {
+            lines.push(`Изменённых файлов (${r.files.length}):`);
+            for (const f of r.files.slice(0, 30)) lines.push(`  ${f.status} ${f.path}`);
+          }
+        } else {
+          lines.push('Текущая папка не является git-репозиторием.');
+        }
+        if (st.connectedRepos.length) {
+          lines.push(`Подключённые проекты: ${st.connectedRepos.map((c) => `${c.fullName} (${c.localPath})`).join(', ')}`);
+        }
+        return { ok: true, githubAction: sub, displayPath: r?.githubRepo || dir, output: lines.join('\n') };
+      }
+
+      if (sub === 'repos') {
+        const repos = await gh.listRepos({ query: args.query || '', perPage: 30 });
+        if (!repos.length) return { ok: true, githubAction: sub, output: 'Репозитории не найдены.' };
+        const lines = repos.slice(0, 25).map(
+          (r) => `${r.connected ? '✓' : '·'} ${r.fullName} [${r.private ? 'private' : 'public'}]${r.language ? ` (${r.language})` : ''}${r.description ? ` — ${r.description.slice(0, 70)}` : ''}`
+        );
+        return { ok: true, githubAction: sub, output: lines.join('\n') };
+      }
+
+      if (sub === 'connect' || sub === 'clone') {
+        const res = await gh.connectRepo({
+          repo: args.repo,
+          branch: args.branch || null,
+          targetDir: args.path || null,
+        });
+        this.permissions.setWorkspaceDir(res.project.localPath);
+        return {
+          ok: true,
+          githubAction: 'connect',
+          workspaceChanged: res.project.localPath,
+          fullPath: res.project.localPath,
+          displayPath: res.project.fullName,
+          output: `Репозиторий ${res.project.fullName} подключён в ${res.project.localPath} и выбран текущей рабочей папкой!`,
+        };
+      }
+
+      if (sub === 'create_repo') {
+        const res = await gh.createRepo({
+          name: args.repo || args.name || args.title,
+          description: args.body || args.description || '',
+          isPrivate: args.private !== false,
+          autoInit: true,
+          connect: true,
+        });
+        if (res.connected?.localPath) {
+          this.permissions.setWorkspaceDir(res.connected.localPath);
+        }
+        return {
+          ok: true,
+          githubAction: sub,
+          workspaceChanged: res.connected?.localPath || null,
+          fullPath: res.connected?.localPath || null,
+          displayPath: res.repo.fullName,
+          output: `Создан и подключён репозиторий ${res.repo.fullName}: ${res.repo.htmlUrl} (папка: ${res.connected?.localPath || dir})`,
+        };
+      }
+
+      if (sub === 'branches') {
+        const info = await gh.inspectLocalRepo(dir);
+        if (!info.isGitRepo) return { ok: false, githubAction: sub, output: 'Текущая папка не является git-репозиторием.' };
+        const lines = info.branches.map((b) => `${b.current ? '* ' : '  '}${b.name}`);
+        return { ok: true, githubAction: sub, output: lines.join('\n') || 'Веток пока нет.' };
+      }
+
+      if (sub === 'checkout' || sub === 'create_branch') {
+        const res = await gh.checkoutBranch(dir, args.branch, { create: sub === 'create_branch' });
+        return { ok: true, githubAction: sub, displayPath: res.branch, output: `Ветка переключена: ${res.branch}` };
+      }
+
+      if (sub === 'diff') {
+        const diff = await gh.getDiff(dir, { staged: Boolean(args.staged) });
+        return { ok: true, githubAction: sub, output: diff };
+      }
+
+      if (sub === 'log') {
+        const info = await gh.inspectLocalRepo(dir);
+        if (!info.isGitRepo) return { ok: false, githubAction: sub, output: 'Не git-репозиторий.' };
+        const lines = info.commits.map((c) => `${c.hash} ${c.subject} (${c.author}, ${c.relDate})`);
+        return { ok: true, githubAction: sub, output: lines.join('\n') || 'Коммитов пока нет.' };
+      }
+
+      if (sub === 'commit') {
+        const res = await gh.commitChanges(dir, { message: args.message, push: Boolean(args.push) });
+        return {
+          ok: true,
+          githubAction: sub,
+          output: `${res.output}${res.pushed ? `\nPush: ${res.pushOutput}` : ''}`,
+        };
+      }
+
+      if (sub === 'push') {
+        const res = await gh.pushRepo(dir, { branch: args.branch || null });
+        return { ok: true, githubAction: sub, displayPath: res.branch, output: res.output };
+      }
+
+      if (sub === 'pull') {
+        const res = await gh.pullRepo(dir, { branch: args.branch || null });
+        return { ok: true, githubAction: sub, output: res.output };
+      }
+
+      if (sub === 'issues') {
+        const issues = await gh.listIssues(dir, { repo: args.repo || null });
+        if (!issues.length) return { ok: true, githubAction: sub, output: 'Открытых Issues нет.' };
+        const lines = issues.map((i) => `#${i.number} ${i.title} (@${i.author})${i.labels.length ? ` [${i.labels.join(', ')}]` : ''}`);
+        return { ok: true, githubAction: sub, output: lines.join('\n') };
+      }
+
+      if (sub === 'create_issue') {
+        const res = await gh.createIssue(dir, { repo: args.repo || null, title: args.title || args.message, body: args.body || '' });
+        return { ok: true, githubAction: sub, output: `Создана Issue #${res.number}: ${res.title} (${res.htmlUrl})` };
+      }
+
+      if (sub === 'close_issue') {
+        const res = await gh.closeIssue(dir, { repo: args.repo || null, number: args.number });
+        return { ok: true, githubAction: sub, output: `Issue #${res.number} закрыта.` };
+      }
+
+      if (sub === 'prs') {
+        const prs = await gh.listPullRequests(dir, { repo: args.repo || null });
+        if (!prs.length) return { ok: true, githubAction: sub, output: 'Открытых Pull Requests нет.' };
+        const lines = prs.map((p) => `#${p.number} ${p.title} (${p.head} -> ${p.base}, @${p.author})`);
+        return { ok: true, githubAction: sub, output: lines.join('\n') };
+      }
+
+      if (sub === 'create_pr') {
+        const res = await gh.createPullRequest(dir, {
+          repo: args.repo || null,
+          title: args.title || args.message,
+          body: args.body || '',
+          head: args.branch || null,
+          base: args.base || 'main',
+        });
+        return { ok: true, githubAction: sub, output: `Создан PR #${res.number}: ${res.title} (${res.htmlUrl})` };
+      }
+
+      if (sub === 'merge_pr') {
+        const res = await gh.mergePullRequest(dir, { repo: args.repo || null, number: args.number, method: args.method || 'merge' });
+        return { ok: res.ok, githubAction: sub, output: `PR #${args.number}: ${res.message}` };
+      }
+
+      if (sub === 'actions') {
+        const runs = await gh.listWorkflowRuns(dir, { repo: args.repo || null });
+        if (!runs.length) return { ok: true, githubAction: sub, output: 'Запусков GitHub Actions пока нет.' };
+        const lines = runs.map((r) => `[${r.conclusion || r.status}] ${r.name} (${r.branch}) — ${r.title}`);
+        return { ok: true, githubAction: sub, output: lines.join('\n') };
+      }
+
+      return { ok: false, githubAction: sub, output: `Неизвестное действие github: ${sub}` };
+    } catch (err) {
+      return { ok: false, githubAction: sub, output: `Ошибка GitHub (${sub}): ${err.message}` };
     }
   }
 
