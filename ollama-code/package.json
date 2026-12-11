@@ -10,7 +10,8 @@
   },
   "scripts": {
     "start": "node bin/ollamacode.js",
-    "test": "node --test test/run-tests.js test/e2e-cli.test.js"
+    "test": "node --test test/run-tests.js test/e2e-cli.test.js",
+    "build:exe": "node scripts/build-exe.mjs"
   },
   "engines": {
     "node": ">=18.0.0"

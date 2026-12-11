@@ -2,8 +2,11 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import http from 'node:http';
+import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 
 import {
   OllamaClient,
@@ -15,6 +18,8 @@ import {
 import {
   PERMISSION_MODES,
   PermissionManager,
+  expandPath,
+  getSystemPaths,
   isDangerousCommand,
 } from '../src/permissions.js';
 import {
@@ -28,9 +33,28 @@ import {
   StreamingToolParser,
   buildSystemPrompt,
   chooseProtocol,
+  detectActionIntent,
+  extractFallbackToolCalls,
+  normalizeNativeToolCalls,
 } from '../src/protocol.js';
+import { BrowserController, buildSearchUrl, normalizeUrl } from '../src/browser.js';
 import { ContextManager, estimateTokens } from '../src/context.js';
 import { AgentEngine } from '../src/agent.js';
+import {
+  buildAttachmentPayload,
+  getImageDimensions,
+  processAttachmentBuffer,
+} from '../src/attachments.js';
+import { buildWebUiHtml } from '../src/web-ui.js';
+import { startWebServer } from '../src/web-server.js';
+import {
+  StreamingMarkdownRenderer,
+  THEMES,
+  getTheme,
+  renderContextGauge,
+  setTheme,
+  stripAnsi,
+} from '../src/ui.js';
 import { createMockOllamaServer } from './mock-ollama.js';
 
 async function makeTempDir(prefix = 'ollamacode-test-') {
@@ -153,18 +177,37 @@ describe('PermissionManager & filesystem safety', () => {
       assert.equal(pm.evaluate('read', { targetPath: 'a.js' }).decision, 'allow');
       assert.equal(pm.evaluate('write', { targetPath: 'a.js' }).decision, 'ask');
 
-      // Full-computer: outside writes and normal commands allowed; catastrophic still asks
+      // Full-computer: outside writes, mkdir/move/copy and normal commands allowed; catastrophic still asks
       pm.setMode(PERMISSION_MODES.FULL_COMPUTER);
       assert.equal(pm.evaluate('write', { targetPath: outsidePath }).decision, 'allow');
+      assert.equal(pm.evaluate('mkdir', { targetPath: outsidePath }).decision, 'allow');
+      assert.equal(pm.evaluate('move', { targetPath: outsidePath, secondaryPath: path.join(tmp, 'moved.txt') }).decision, 'allow');
+      assert.equal(pm.evaluate('copy', { targetPath: outsidePath, secondaryPath: path.join(tmp, 'copied.txt') }).decision, 'allow');
       assert.equal(pm.evaluate('run', { command: 'node -v' }).decision, 'allow');
       assert.equal(pm.evaluate('run', { command: 'format C:' }).decision, 'ask');
 
-      // Read-only: denies all writes/edits/deletes/commands
+      // Read-only: denies all writes/edits/deletes/mkdir/move/copy/commands
       pm.setMode(PERMISSION_MODES.READ_ONLY);
       assert.equal(pm.evaluate('read', { targetPath: 'a.js' }).decision, 'allow');
       assert.equal(pm.evaluate('write', { targetPath: 'a.js' }).decision, 'deny');
+      assert.equal(pm.evaluate('mkdir', { targetPath: 'dir1' }).decision, 'deny');
       assert.equal(pm.evaluate('edit', { targetPath: 'a.js' }).decision, 'deny');
       assert.equal(pm.evaluate('run', { command: 'echo hi' }).decision, 'deny');
+
+      // Path expansion (~, %ENVVAR%, quotes) & system paths
+      process.env.OLLAMACODE_TEST_DIR = tmp;
+      assert.equal(expandPath('"%OLLAMACODE_TEST_DIR%/sub"'), `${tmp}/sub`);
+      assert.ok(expandPath('~/Desktop').startsWith(os.homedir()));
+      delete process.env.OLLAMACODE_TEST_DIR;
+
+      const sysPaths = getSystemPaths(tmp);
+      assert.equal(sysPaths.workspace, tmp);
+      assert.ok(sysPaths.desktop.includes('Desktop'));
+      assert.ok(sysPaths.documents.includes('Documents'));
+
+      // Smart Russian & English OS shortcut path resolution
+      assert.equal(pm.resolveTargetPath('Рабочий стол/тест'), path.resolve(sysPaths.desktop, 'тест'));
+      assert.equal(pm.resolveTargetPath('Desktop/note.txt'), path.resolve(sysPaths.desktop, 'note.txt'));
     } finally {
       await fsp.rm(tmp, { recursive: true, force: true });
     }
@@ -253,6 +296,58 @@ describe('Tools, smart 3B-10B edits, diffs, @file & UndoManager', () => {
     }
   });
 
+  it('supports create_folder, move_file, copy_file, edit append, filename search, recursive delete & undo', async () => {
+    const tmp = await makeTempDir();
+    try {
+      const pm = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.FULL_COMPUTER });
+      const undo = new UndoManager();
+      const tools = new ToolExecutor({ permissions: pm, undoManager: undo });
+
+      // 1. create_folder (nested)
+      const mkRes = await tools.execute('create_folder', { path: 'docs/notes' });
+      assert.equal(mkRes.ok, true);
+      assert.equal(fs.existsSync(path.join(tmp, 'docs/notes')), true);
+      assert.ok(mkRes.fullPath.endsWith(path.join('docs', 'notes')));
+
+      // 2. write_file + append via edit_file
+      const wRes = await tools.execute('write_file', { path: 'docs/notes/todo.txt', content: 'Строка 1' });
+      assert.equal(wRes.ok, true);
+      const aRes = await tools.execute('edit_file', { path: 'docs/notes/todo.txt', append: true, new_text: 'Строка 2' });
+      assert.equal(aRes.ok, true);
+      assert.equal(aRes.strategy, 'append');
+      assert.equal(await fsp.readFile(path.join(tmp, 'docs/notes/todo.txt'), 'utf8'), 'Строка 1\nСтрока 2');
+
+      // 3. copy_file & move_file + filename search
+      const cpRes = await tools.execute('copy_file', { from: 'docs/notes/todo.txt', to: 'docs/todo-copy.txt' });
+      assert.equal(cpRes.ok, true);
+      assert.equal(fs.existsSync(path.join(tmp, 'docs/todo-copy.txt')), true);
+
+      const mvRes = await tools.execute('move_file', { from: 'docs/todo-copy.txt', to: 'docs/todo-renamed.txt' });
+      assert.equal(mvRes.ok, true);
+      assert.equal(fs.existsSync(path.join(tmp, 'docs/todo-copy.txt')), false);
+      assert.equal(fs.existsSync(path.join(tmp, 'docs/todo-renamed.txt')), true);
+
+      const nameSearch = await tools.execute('search_files', { query: 'todo-renamed' });
+      assert.equal(nameSearch.ok, true);
+      assert.match(nameSearch.output, /todo-renamed\.txt \[имя совпало\]/);
+
+      // Undo move & copy
+      const uMove = await undo.undoLast();
+      assert.equal(uMove.ok, true);
+      assert.equal(fs.existsSync(path.join(tmp, 'docs/todo-copy.txt')), true);
+      const uCopy = await undo.undoLast();
+      assert.equal(uCopy.ok, true);
+      assert.equal(fs.existsSync(path.join(tmp, 'docs/todo-copy.txt')), false);
+
+      // 4. Recursive delete_file on non-empty directory
+      const delDir = await tools.execute('delete_file', { path: 'docs' });
+      assert.equal(delDir.ok, true);
+      assert.equal(fs.existsSync(path.join(tmp, 'docs')), false);
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
   it('preserves CRLF line endings on Windows-style files', () => {
     const winFile = 'line1\r\nline2\r\nline3\r\n';
     const res = applySmartEdit(winFile, { old_text: 'line2', new_text: 'LINE_TWO' });
@@ -283,7 +378,11 @@ describe('StreamingToolParser (zero-lag & 1-char chunk stress test)', () => {
       '<grep query="msg" path="." />\n' +
       '<run>node demo.js</run>\n' +
       '<delete path="tmp.txt" />\n' +
+      '<mkdir path="new_dir" />\n' +
+      '<move from="a.txt" to="b.txt" />\n' +
+      '<copy from="b.txt" to="c.txt" />\n' +
       '<tool name="read_file">{"path":"package.json"}</tool>\n' +
+      '<tool_call>{"name":"create_folder","arguments":{"path":"qwen_dir"}}</tool_call>\n' +
       'Готово!';
 
     // Feed 1 character at a time!
@@ -297,8 +396,9 @@ describe('StreamingToolParser (zero-lag & 1-char chunk stress test)', () => {
     assert.ok(joinedText.includes('Готово!'));
     assert.ok(!joinedText.includes('<write'));
     assert.ok(!joinedText.includes('</edit>'));
+    assert.ok(!joinedText.includes('<tool_call>'));
 
-    assert.equal(calls.length, 8);
+    assert.equal(calls.length, 12);
     assert.deepEqual(calls[0], { name: 'list_files', arguments: { path: 'src', depth: 2 } });
     assert.deepEqual(calls[1], { name: 'read_file', arguments: { path: 'app.js', start_line: 1, end_line: 50 } });
     assert.equal(calls[2].name, 'write_file');
@@ -310,18 +410,45 @@ describe('StreamingToolParser (zero-lag & 1-char chunk stress test)', () => {
     assert.deepEqual(calls[4], { name: 'search_files', arguments: { query: 'msg', path: '.' } });
     assert.deepEqual(calls[5], { name: 'run_command', arguments: { command: 'node demo.js' } });
     assert.deepEqual(calls[6], { name: 'delete_file', arguments: { path: 'tmp.txt' } });
-    assert.deepEqual(calls[7], { name: 'read_file', arguments: { path: 'package.json' } });
+    assert.deepEqual(calls[7], { name: 'create_folder', arguments: { path: 'new_dir' } });
+    assert.deepEqual(calls[8], { name: 'move_file', arguments: { from: 'a.txt', to: 'b.txt' } });
+    assert.deepEqual(calls[9], { name: 'copy_file', arguments: { from: 'b.txt', to: 'c.txt' } });
+    assert.deepEqual(calls[10], { name: 'read_file', arguments: { path: 'package.json' } });
+    assert.deepEqual(calls[11], { name: 'create_folder', arguments: { path: 'qwen_dir' } });
   });
 
-  it('keeps system prompt ultra-compact (<260 tokens for 3B-10B speed)', () => {
+  it('keeps system prompt compact, prefers native tools when supported, extracts JSON fallbacks & detects action intent', () => {
     const tagPrompt = buildSystemPrompt({ protocol: 'tag', mode: 'agent', workspaceDir: '/app' });
     const nativePrompt = buildSystemPrompt({ protocol: 'native', mode: 'agent', workspaceDir: '/app' });
     const chatPrompt = buildSystemPrompt({ protocol: 'none', mode: 'chat', workspaceDir: '/app' });
-    assert.ok(estimateTokens(tagPrompt) < 260, `Tag prompt too big: ${estimateTokens(tagPrompt)}`);
-    assert.ok(estimateTokens(nativePrompt) < 180);
+    assert.ok(estimateTokens(tagPrompt) < 340, `Tag prompt too big: ${estimateTokens(tagPrompt)}`);
+    assert.ok(estimateTokens(nativePrompt) < 260, `Native prompt too big: ${estimateTokens(nativePrompt)}`);
     assert.ok(estimateTokens(chatPrompt) < 60);
-    assert.equal(chooseProtocol({ requested: 'auto', mode: 'agent', model: { paramsB: 7.6, supportsTools: true } }), 'tag');
-    assert.equal(chooseProtocol({ requested: 'native', mode: 'agent', model: { paramsB: 7.6, supportsTools: true } }), 'native');
+
+    // Native tools default for tool-capable models in agent mode; tag for non-tool models or fast mode
+    assert.equal(chooseProtocol({ requested: 'auto', mode: 'agent', model: { paramsB: 7.6, supportsTools: true } }), 'native');
+    assert.equal(chooseProtocol({ requested: 'auto', mode: 'agent', model: { paramsB: 7.6, supportsTools: false } }), 'tag');
+    assert.equal(chooseProtocol({ requested: 'auto', mode: 'fast', model: { paramsB: 7.6, supportsTools: true } }), 'tag');
+    assert.equal(chooseProtocol({ requested: 'tag', mode: 'agent', model: { paramsB: 7.6, supportsTools: true } }), 'tag');
+
+    // Fallback JSON tool-call extraction (fenced, bare, flat JSON & alias args)
+    const fromFence = extractFallbackToolCalls('Хорошо:\n```json\n{"name":"write_file","arguments":{"file_path":"note.txt","text":"Привет"}}\n```');
+    assert.equal(fromFence[0].name, 'write_file');
+    assert.equal(fromFence[0].arguments.path, 'note.txt');
+    assert.equal(fromFence[0].arguments.content, 'Привет');
+    const fromBare = extractFallbackToolCalls('{"name":"mkdir","arguments":{"path":"demo"}}');
+    assert.deepEqual(fromBare, [{ name: 'create_folder', arguments: { path: 'demo' } }]);
+    const fromFlat = extractFallbackToolCalls('{"tool":"create_folder","folder":"flat_dir"}');
+    assert.equal(fromFlat[0].name, 'create_folder');
+    assert.equal(fromFlat[0].arguments.path, 'flat_dir');
+
+    // Action intent detection
+    assert.equal(detectActionIntent('создай папку тест'), true);
+    assert.equal(detectActionIntent('создай текстовый файл привет.txt на рабочем столе'), true);
+    assert.equal(detectActionIntent('удали папку old'), true);
+    assert.equal(detectActionIntent('запусти node -v'), true);
+    assert.equal(detectActionIntent('что такое замыкания в JavaScript?'), false);
+    assert.equal(detectActionIntent('привет, как дела?'), false);
   });
 });
 
@@ -543,4 +670,835 @@ describe('AgentEngine end-to-end workflows (Tag, Native fallback, Permissions, A
       await fsp.rm(tmp, { recursive: true, force: true });
     }
   });
+
+  it('catches idle text-only "Готово!" replies via Anti-Idle Guard and forces real disk creation', async () => {
+    const tmp = await makeTempDir();
+    let step = 0;
+    const mock = createMockOllamaServer({
+      customChatHandler: (body) => {
+        step++;
+        const last = body.messages[body.messages.length - 1];
+        if (step === 1) {
+          // Model lies / idles without calling any tool!
+          return { content: 'Готово! Я создал папку test-folder и файл note.txt.' };
+        }
+        if (step === 2 && last.content.includes('НИЧЕГО не создано')) {
+          // After Anti-Idle Guard nudge, model executes real tools!
+          return {
+            tool_calls: [
+              { id: 'tc_dir', function: { name: 'create_folder', arguments: { path: 'test-folder' } } },
+              { id: 'tc_file', function: { name: 'write_file', arguments: { path: 'test-folder/note.txt', content: 'Реальный файл!' } } },
+            ],
+          };
+        }
+        return { content: 'Теперь папка test-folder и файл test-folder/note.txt реально созданы на диске.' };
+      },
+    });
+    const baseUrl = await mock.start();
+    const client = new OllamaClient(baseUrl);
+
+    try {
+      const models = await client.listModels();
+      const model = models.find((m) => m.name === 'qwen2.5-coder:7b');
+      const pm = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.FULL_COMPUTER });
+      const tools = new ToolExecutor({ permissions: pm });
+      const context = new ContextManager({ numCtx: 4096 });
+      const agent = new AgentEngine({ client, permissions: pm, tools, context, model, numCtx: 4096 });
+
+      const notices = [];
+      const res = await agent.runTurn('создай папку test-folder и текстовый файл note.txt', {
+        onNotice: (n) => notices.push(n),
+      });
+
+      assert.equal(res.toolExecutions, 2);
+      assert.ok(notices.some((n) => n.includes('без реального действия')));
+      assert.equal(fs.existsSync(path.join(tmp, 'test-folder')), true);
+      assert.equal(await fsp.readFile(path.join(tmp, 'test-folder', 'note.txt'), 'utf8'), 'Реальный файл!');
+    } finally {
+      client.destroy();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
 });
+
+describe('UI themes, context gauge & zero-lag StreamingMarkdownRenderer', () => {
+  it('switches themes cleanly and renders context gauge', () => {
+    assert.equal(setTheme('emerald'), true);
+    assert.equal(getTheme().name, 'emerald');
+    assert.equal(setTheme('amber'), true);
+    assert.equal(getTheme().name, 'amber');
+    assert.equal(setTheme('nonexistent'), false);
+    assert.equal(setTheme('opencode'), true);
+    assert.ok(Object.keys(THEMES).length >= 3);
+
+    const g = stripAnsi(renderContextGauge(50, 10));
+    assert.ok(g.includes('█████░░░░░'));
+    assert.ok(g.includes('50%'));
+  });
+
+  it('streams markdown prose immediately and formats headings, lists, inline code, bold & fenced code across 1-char chunks', () => {
+    const chunks = [];
+    const md = new StreamingMarkdownRenderer({
+      enabled: true,
+      write: (s) => chunks.push(s),
+    });
+
+    const sample = [
+      '## План работы',
+      '- Создаём `app.js` с **быстрым** запуском',
+      '```js',
+      'const x = 42; // ответ',
+      'function greet(name) { return "Привет " + name; }',
+      '```',
+      'Готово!',
+    ].join('\n');
+
+    for (const ch of sample) {
+      md.push(ch);
+    }
+    md.flush();
+
+    const plain = stripAnsi(chunks.join(''));
+    assert.ok(plain.includes('План работы'));
+    assert.ok(plain.includes('• Создаём app.js с быстрым запуском'));
+    assert.ok(plain.includes('╭─ js '));
+    assert.ok(plain.includes('│ const x = 42; // ответ'));
+    assert.ok(plain.includes('│ function greet(name) { return "Привет " + name; }'));
+    assert.ok(plain.includes('╰─'));
+    assert.ok(plain.includes('Готово!'));
+  });
+});
+
+/**
+ * Helper to create a valid minimal ZIP archive buffer in memory (for DOCX / ZIP tests).
+ */
+function buildTestZip(files) {
+  const localParts = [];
+  const cdParts = [];
+  let offset = 0;
+
+  for (const { name, content } of files) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const rawBuf = Buffer.isBuffer(content) ? content : Buffer.from(String(content), 'utf8');
+    const compBuf = zlib.deflateRawSync(rawBuf);
+
+    const lh = Buffer.alloc(30 + nameBuf.length);
+    lh.writeUInt32LE(0x04034b50, 0);
+    lh.writeUInt16LE(20, 4);
+    lh.writeUInt16LE(8, 8); // Deflate
+    lh.writeUInt32LE(compBuf.length, 18);
+    lh.writeUInt32LE(rawBuf.length, 22);
+    lh.writeUInt16LE(nameBuf.length, 26);
+    nameBuf.copy(lh, 30);
+
+    const cd = Buffer.alloc(46 + nameBuf.length);
+    cd.writeUInt32LE(0x02014b50, 0);
+    cd.writeUInt16LE(20, 4);
+    cd.writeUInt16LE(20, 6);
+    cd.writeUInt16LE(8, 10);
+    cd.writeUInt32LE(compBuf.length, 20);
+    cd.writeUInt32LE(rawBuf.length, 24);
+    cd.writeUInt16LE(nameBuf.length, 28);
+    cd.writeUInt32LE(offset, 42);
+    nameBuf.copy(cd, 46);
+
+    localParts.push(lh, compBuf);
+    cdParts.push(cd);
+    offset += lh.length + compBuf.length;
+  }
+
+  const cdBuf = Buffer.concat(cdParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(files.length, 8);
+  eocd.writeUInt16LE(files.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+
+  return Buffer.concat([...localParts, cdBuf, eocd]);
+}
+
+function buildMinimalPng(width = 320, height = 240) {
+  const buf = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0);
+  buf.writeUInt32BE(13, 8);
+  buf.write('IHDR', 12, 'ascii');
+  buf.writeUInt32BE(width, 16);
+  buf.writeUInt32BE(height, 20);
+  buf[24] = 8;
+  buf[25] = 2;
+  return buf;
+}
+
+describe('Universal attachments (images, DOCX, PDF, ZIP, text, binaries) & live token speed', () => {
+  it('parses PNG dimensions, extracts DOCX/PDF/ZIP/text content, and identifies binary files', async () => {
+    // 1. PNG image
+    const pngBuf = buildMinimalPng(640, 480);
+    const dims = getImageDimensions(pngBuf);
+    assert.equal(dims.width, 640);
+    assert.equal(dims.height, 480);
+    assert.equal(dims.format, 'PNG');
+
+    const imgAtt = await processAttachmentBuffer({ name: 'screen.png', buffer: pngBuf, mimeType: 'image/png', persistUpload: false });
+    assert.equal(imgAtt.kind, 'image');
+    assert.equal(imgAtt.width, 640);
+    assert.equal(imgAtt.height, 480);
+    assert.equal(imgAtt.base64, pngBuf.toString('base64'));
+
+    // 2. Real DOCX (ZIP + word/document.xml)
+    const docxBuf = buildTestZip([
+      {
+        name: 'word/document.xml',
+        content: '<w:document><w:body><w:p><w:r><w:t>Привет из Word!</w:t></w:r></w:p><w:p><w:r><w:t>Вторая строка.</w:t></w:r></w:p></w:body></w:document>',
+      },
+    ]);
+    const docxAtt = await processAttachmentBuffer({ name: 'report.docx', buffer: docxBuf, persistUpload: false });
+    assert.equal(docxAtt.kind, 'document');
+    assert.ok(docxAtt.extractedText.includes('Привет из Word!'));
+    assert.ok(docxAtt.extractedText.includes('Вторая строка.'));
+
+    // 3. Minimal PDF with FlateDecode stream
+    const pdfStream = zlib.deflateSync(Buffer.from('BT (Hello PDF World) Tj ET', 'latin1'));
+    const pdfBuf = Buffer.concat([
+      Buffer.from('%PDF-1.4\n1 0 obj << /Type /Page >> endobj\n2 0 obj << /Filter /FlateDecode >>\nstream\n', 'latin1'),
+      pdfStream,
+      Buffer.from('\nendstream\nendobj\n%%EOF', 'latin1'),
+    ]);
+    const pdfAtt = await processAttachmentBuffer({ name: 'manual.pdf', buffer: pdfBuf, persistUpload: false });
+    assert.equal(pdfAtt.kind, 'document');
+    assert.equal(pdfAtt.pageCount, 1);
+    assert.ok(pdfAtt.extractedText.includes('Hello PDF World'));
+
+    // 4. Arbitrary binary file (SQLite header)
+    const sqliteBuf = Buffer.concat([Buffer.from('SQLite format 3\0', 'ascii'), Buffer.alloc(64)]);
+    const binAtt = await processAttachmentBuffer({ name: 'data.sqlite', buffer: sqliteBuf, persistUpload: false });
+    assert.equal(binAtt.kind, 'binary');
+    assert.equal(binAtt.format, 'SQLite база данных');
+
+    // Payload builder collects Ollama images[] and text metadata
+    const payload = buildAttachmentPayload([imgAtt, docxAtt, binAtt], { supportsVision: true });
+    assert.equal(payload.images.length, 1);
+    assert.ok(payload.promptAppendix.includes('Привет из Word!'));
+    assert.ok(payload.promptAppendix.includes('SQLite база данных'));
+  });
+
+  it('emits live onProgress token speed updates and forwards multimodal images[] to Vision models', async () => {
+    const tmp = await makeTempDir();
+    let capturedUserMsg = null;
+    const mock = createMockOllamaServer({
+      models: [
+        {
+          name: 'gemma3:4b',
+          size: 3300000000,
+          details: { parameter_size: '4.3B', quantization_level: 'Q4_K_M', family: 'gemma3' },
+          capabilities: ['completion', 'vision'],
+          contextLength: 32768,
+        },
+      ],
+      loadedModels: ['gemma3:4b'],
+      customChatHandler: (body) => {
+        capturedUserMsg = body.messages.find((m) => m.role === 'user');
+        return { content: 'На картинке вижу тестовый PNG 640x480 — всё отлично распознано!' };
+      },
+    });
+    const baseUrl = await mock.start();
+    const client = new OllamaClient(baseUrl);
+
+    try {
+      const models = await client.listModels();
+      const visionModel = models.find((m) => m.name === 'gemma3:4b');
+      assert.equal(visionModel.supportsVision, true);
+
+      const pm = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.FULL_COMPUTER });
+      const tools = new ToolExecutor({ permissions: pm });
+      const context = new ContextManager({ numCtx: 4096 });
+      const agent = new AgentEngine({ client, permissions: pm, tools, context, model: visionModel, numCtx: 4096 });
+
+      const pngAtt = await processAttachmentBuffer({ name: 'pic.png', buffer: buildMinimalPng(640, 480), persistUpload: false });
+      const progressEvents = [];
+      const res = await agent.runTurn('Что на этом фото?', {
+        attachments: [pngAtt],
+        onProgress: (p) => progressEvents.push(p),
+      });
+
+      assert.ok(progressEvents.length >= 2, `Expected live progress events, got ${progressEvents.length}`);
+      assert.ok(progressEvents.some((p) => p.tokens > 0));
+      assert.equal(progressEvents[progressEvents.length - 1].phase, 'done');
+      assert.ok(res.metrics.tokPerSec > 0);
+      assert.ok(Array.isArray(capturedUserMsg.images) && capturedUserMsg.images.length === 1);
+      assert.equal(capturedUserMsg.images[0], pngAtt.base64);
+    } finally {
+      client.destroy();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Visual Desktop Web UI & SSE Backend (startWebServer)', () => {
+  it('serves valid HTML/JS, enforces session token, uploads files, streams live tok/s over SSE & creates real folders', async () => {
+    const html = buildWebUiHtml({ sessionToken: 'tok123', version: '1.0.0' });
+    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch, 'Web UI HTML must include inline script');
+    // Validate JS syntax cleanly
+    new Function(scriptMatch[1]);
+
+    const tmp = await makeTempDir();
+    const mock = createMockOllamaServer();
+    const mockUrl = await mock.start();
+    const web = await startWebServer({
+      workspaceDir: tmp,
+      explicitHost: mockUrl,
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      port: 0,
+    });
+
+    try {
+      // 1. HTML page served on GET /
+      const rootRes = await fetch(`${web.url}/`);
+      assert.equal(rootRes.status, 200);
+      const rootText = await rootRes.text();
+      assert.ok(rootText.includes('OllamaCode'));
+
+      // 2. API requires X-OllamaCode-Token
+      const unauth = await fetch(`${web.url}/api/state`);
+      assert.equal(unauth.status, 401);
+
+      const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+      const stRes = await fetch(`${web.url}/api/state`, { headers });
+      assert.equal(stRes.status, 200);
+      const state = await stRes.json();
+      assert.equal(state.connected, true);
+      assert.equal(state.activeModel.name, 'qwen2.5-coder:7b');
+
+      // 3. Upload a PNG image & a text file via /api/upload
+      const upImg = await fetch(`${web.url}/api/upload`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          name: 'demo.png',
+          mimeType: 'image/png',
+          dataBase64: buildMinimalPng(120, 80).toString('base64'),
+        }),
+      });
+      assert.equal(upImg.status, 200);
+      const imgData = await upImg.json();
+      assert.equal(imgData.attachment.kind, 'image');
+      assert.equal(imgData.attachment.width, 120);
+
+      // 4. Stream /api/chat over SSE: creates real folder + emits live progress events!
+      const chatRes = await fetch(`${web.url}/api/chat`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          message: 'создай папку test-folder',
+          attachmentIds: [imgData.attachment.id],
+        }),
+      });
+      assert.equal(chatRes.status, 200);
+      const sseText = await chatRes.text();
+      assert.ok(sseText.includes('event: progress'));
+      assert.ok(sseText.includes('event: tool_result'));
+      assert.ok(sseText.includes('event: done'));
+      assert.equal(fs.existsSync(path.join(tmp, 'test-folder')), true);
+
+      // 5. Multi-session tabs (create, switch, close) & Visual File Explorer + attach-path
+      const newSessRes = await fetch(`${web.url}/api/sessions`, { method: 'POST', headers, body: '{}' });
+      const newSessJson = await newSessRes.json();
+      assert.equal(newSessJson.ok, true);
+      assert.equal(newSessJson.sessions.length, 2);
+      assert.equal(newSessJson.activeMessages.length, 0);
+
+      // Switch back to first session and confirm messages persisted
+      const firstId = newSessJson.sessions[0].id;
+      const selRes = await fetch(`${web.url}/api/sessions/select`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ sessionId: firstId }),
+      });
+      const selJson = await selRes.json();
+      assert.ok(selJson.activeMessages.length >= 2);
+
+      // Visual file explorer sees test-folder + a real file we write
+      await fsp.writeFile(path.join(tmp, 'sample.txt'), 'Контекст из файла!', 'utf8');
+      const filesRes = await fetch(`${web.url}/api/files?path=${encodeURIComponent(tmp)}`, { headers });
+      const filesJson = await filesRes.json();
+      assert.equal(filesJson.ok, true);
+      assert.ok(filesJson.entries.some((e) => e.name === 'test-folder' && e.isDir));
+      assert.ok(filesJson.entries.some((e) => e.name === 'sample.txt' && !e.isDir));
+
+      const attPathRes = await fetch(`${web.url}/api/attach-path`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ path: path.join(tmp, 'sample.txt') }),
+      });
+      const attPathJson = await attPathRes.json();
+      assert.equal(attPathJson.ok, true);
+      assert.equal(attPathJson.attachment.name, 'sample.txt');
+
+      // 6. Undo works via /api/undo
+      const undoRes = await fetch(`${web.url}/api/undo`, { method: 'POST', headers });
+      const undoJson = await undoRes.json();
+      assert.equal(undoJson.ok, true);
+      assert.equal(fs.existsSync(path.join(tmp, 'test-folder')), false);
+    } finally {
+      await web.close();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+/**
+ * Tiny zero-dep RFC 6455 Mock Chrome DevTools Protocol (CDP) server so automated tests exercise
+ * real WebSocket JSON-RPC, Page.navigate, Runtime.evaluate, Input.dispatchMouseEvent, Input.insertText,
+ * Page.captureScreenshot, and tab management on every OS (Linux & Windows CI) without flakiness.
+ */
+function createMockCdpServer(pngBuf) {
+  let currentUrl = 'about:blank';
+  let currentTitle = 'Blank';
+  let typedText = '';
+  const cdpLog = [];
+  let tabs = [{ id: 'tab-1', type: 'page', title: 'Blank', url: 'about:blank' }];
+  let nextTabSeq = 2;
+  const openSockets = new Set();
+
+  function sendWsText(socket, text) {
+    const payload = Buffer.from(text, 'utf8');
+    let head;
+    if (payload.length < 126) {
+      head = Buffer.from([0x81, payload.length]);
+    } else if (payload.length < 65536) {
+      head = Buffer.alloc(4);
+      head[0] = 0x81;
+      head[1] = 126;
+      head.writeUInt16BE(payload.length, 2);
+    } else {
+      head = Buffer.alloc(10);
+      head[0] = 0x81;
+      head[1] = 127;
+      head.writeBigUInt64BE(BigInt(payload.length), 2);
+    }
+    socket.write(Buffer.concat([head, payload]));
+  }
+
+  let port = 0;
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url || '/', 'http://127.0.0.1');
+    if (u.pathname === '/json/list') {
+      const payload = tabs.map((t) => ({
+        ...t,
+        webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/page/${t.id}`,
+      }));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(payload));
+      return;
+    }
+    if (u.pathname.startsWith('/json/new')) {
+      const targetUrl = decodeURIComponent((u.search || '').replace(/^\?/, '')) || 'about:blank';
+      const id = `tab-${nextTabSeq++}`;
+      const nt = { id, type: 'page', title: targetUrl, url: targetUrl };
+      tabs.push(nt);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ...nt, webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/page/${id}` }));
+      return;
+    }
+    if (u.pathname.startsWith('/json/close/')) {
+      const id = u.pathname.slice('/json/close/'.length);
+      tabs = tabs.filter((t) => t.id !== id);
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end('Target is closing');
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  server.on('upgrade', (req, socket) => {
+    const key = req.headers['sec-websocket-key'];
+    const accept = crypto
+      .createHash('sha1')
+      .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+      .digest('base64');
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\n' +
+        'Upgrade: websocket\r\n' +
+        'Connection: Upgrade\r\n' +
+        `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
+    );
+    openSockets.add(socket);
+    socket.on('close', () => openSockets.delete(socket));
+
+    let buf = Buffer.alloc(0);
+    socket.on('data', (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      while (buf.length >= 2) {
+        const opcode = buf[0] & 0x0f;
+        const masked = (buf[1] & 0x80) !== 0;
+        let len = buf[1] & 0x7f;
+        let off = 2;
+        if (len === 126) {
+          if (buf.length < 4) return;
+          len = buf.readUInt16BE(2);
+          off = 4;
+        } else if (len === 127) {
+          if (buf.length < 10) return;
+          len = Number(buf.readBigUInt64BE(2));
+          off = 10;
+        }
+        const mLen = masked ? 4 : 0;
+        if (buf.length < off + mLen + len) return;
+        let payload = Buffer.from(buf.subarray(off + mLen, off + mLen + len));
+        if (masked) {
+          const mask = buf.subarray(off, off + 4);
+          for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i & 3];
+        }
+        buf = buf.subarray(off + mLen + len);
+        if (opcode === 0x8) {
+          socket.end();
+          return;
+        }
+        if (opcode !== 0x1) continue;
+
+        const msg = JSON.parse(payload.toString('utf8'));
+        cdpLog.push({ method: msg.method, params: msg.params });
+
+        let result = {};
+        if (msg.method === 'Page.navigate') {
+          currentUrl = msg.params.url;
+          currentTitle = `Страница: ${currentUrl}`;
+          if (tabs[0]) {
+            tabs[0].url = currentUrl;
+            tabs[0].title = currentTitle;
+          }
+          result = { frameId: 'f1' };
+          sendWsText(socket, JSON.stringify({ id: msg.id, result }));
+          sendWsText(socket, JSON.stringify({ method: 'Page.loadEventFired', params: { timestamp: Date.now() / 1000 } }));
+          continue;
+        }
+        if (msg.method === 'Input.insertText') {
+          typedText += msg.params.text || '';
+        } else if (msg.method === 'Page.captureScreenshot') {
+          result = { data: pngBuf.toString('base64') };
+        } else if (msg.method === 'Network.getCookies') {
+          result = { cookies: [{ name: 'sid', value: 'demo123', domain: 'example.com' }] };
+        } else if (msg.method === 'Runtime.evaluate') {
+          const expr = String(msg.params.expression || '');
+          if (expr.includes('data-oc-id') && expr.includes('scrollPct')) {
+            result = {
+              result: {
+                value: {
+                  url: currentUrl,
+                  title: currentTitle,
+                  scrollY: 0,
+                  scrollHeight: 1600,
+                  viewportHeight: 860,
+                  scrollPct: 0,
+                  elements: [
+                    { ref: 1, tag: 'input', type: 'text', label: 'Поиск', placeholder: 'Поиск...', value: typedText, inViewport: true },
+                    { ref: 2, tag: 'button', type: '', label: 'Найти', inViewport: true },
+                    { ref: 3, tag: 'a', type: '', label: 'Новости', href: 'https://example.com/news', inViewport: true },
+                  ],
+                  text: `Добро пожаловать на ${currentUrl}. Введено: ${typedText}`,
+                },
+              },
+            };
+          } else if (expr.includes('scrollIntoView')) {
+            result = { result: { value: { found: true, x: 320, y: 240, tag: 'button', desc: 'button "Найти"' } } };
+          } else if (expr.includes('document.title')) {
+            result = { result: { value: currentTitle } };
+          } else {
+            result = { result: { value: { ok: true, typedText } } };
+          }
+        }
+        sendWsText(socket, JSON.stringify({ id: msg.id, result }));
+      }
+    });
+  });
+
+  return {
+    cdpLog,
+    getTypedText: () => typedText,
+    async start() {
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      port = server.address().port;
+      return port;
+    },
+    async stop() {
+      for (const s of openSockets) s.destroy();
+      await new Promise((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+describe('Full Browser Control (CDP WebSocket, HTTP Fallback, Protocol & Web API)', () => {
+  it('parses <browser> tags, normalizes browser aliases, detects web action intents & enforces browser permissions', async () => {
+    // 1. StreamingToolParser parses self-closing, block eval, and unclosed browser tags across 1-char chunks
+    const calls = [];
+    const p = new StreamingToolParser({ onToolCall: (c) => calls.push(c) });
+    const stream =
+      'Открываю сайт: <browser action="open" url="https://example.com" /> ' +
+      '<browser action="eval">return document.title;</browser> ' +
+      '<browser action="search" query="курс доллара">';
+    for (const ch of stream) p.push(ch);
+    p.flush();
+
+    assert.equal(calls.length, 3);
+    assert.equal(calls[0].name, 'browser');
+    assert.equal(calls[0].arguments.action, 'open');
+    assert.equal(calls[0].arguments.url, 'https://example.com');
+    assert.equal(calls[1].arguments.action, 'eval');
+    assert.equal(calls[1].arguments.code, 'return document.title;');
+    assert.equal(calls[2].arguments.action, 'search');
+    assert.equal(calls[2].arguments.query, 'курс доллара');
+
+    // 2. Alias normalization for small models inventing open_url / web_search / browser_click
+    const norm = normalizeNativeToolCalls([
+      { function: { name: 'open_url', arguments: { site: 'youtube.com' } } },
+      { function: { name: 'web_search', arguments: { q: 'новости' } } },
+      { function: { name: 'browser_click', arguments: { element: '[5]' } } },
+    ]);
+    assert.equal(norm[0].name, 'browser');
+    assert.equal(norm[0].arguments.action, 'open');
+    assert.equal(norm[0].arguments.url, 'youtube.com');
+    assert.equal(norm[1].name, 'browser');
+    assert.equal(norm[1].arguments.action, 'search');
+    assert.equal(norm[1].arguments.query, 'новости');
+    assert.equal(norm[2].name, 'browser');
+    assert.equal(norm[2].arguments.action, 'click');
+    assert.equal(norm[2].arguments.ref, 5);
+
+    // 3. URL & search helpers + intent detection
+    assert.equal(normalizeUrl('github.com'), 'https://github.com');
+    assert.ok(buildSearchUrl('музыка', 'youtube').includes('youtube.com/results'));
+    assert.equal(detectActionIntent('зайди на youtube.com и найди музыку'), true);
+    assert.equal(detectActionIntent('погугли курс доллара сегодня'), true);
+    assert.equal(detectActionIntent('что такое замыкание в js?'), false);
+
+    // 4. Permission modes for browser_read vs browser_act
+    const tmp = await makeTempDir();
+    try {
+      const pm = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.FULL_COMPUTER });
+      assert.equal(pm.evaluate('browser_read').decision, 'allow');
+      assert.equal(pm.evaluate('browser_act').decision, 'allow');
+
+      pm.setMode(PERMISSION_MODES.READ_ONLY);
+      assert.equal(pm.evaluate('browser_read').decision, 'allow');
+      assert.equal(pm.evaluate('browser_act').decision, 'deny');
+
+      pm.setMode(PERMISSION_MODES.WORKSPACE_AUTO);
+      assert.equal(pm.evaluate('browser_read').decision, 'allow');
+      assert.equal(pm.evaluate('browser_act').decision, 'ask');
+      pm.grantSessionPermission('browser_act', true);
+      assert.equal(pm.evaluate('browser_act').decision, 'allow');
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('controls a browser end-to-end over real CDP WebSocket (open, click, Cyrillic type, eval, screenshot, tabs, cookies)', async () => {
+    const tmp = await makeTempDir();
+    const pngBuf = buildMinimalPng(320, 200);
+    const mockCdp = createMockCdpServer(pngBuf);
+    const cdpPort = await mockCdp.start();
+
+    const br = new BrowserController({
+      cdpPort,
+      shotsDir: path.join(tmp, 'shots'),
+      downloadsDir: path.join(tmp, 'downloads'),
+    });
+
+    try {
+      // 1. Open site -> receives numbered snapshot
+      const openRes = await br.execute('open', { url: 'example.com' });
+      assert.equal(openRes.ok, true);
+      assert.equal(openRes.url, 'https://example.com');
+      assert.ok(openRes.output.includes('[1] input[text]'));
+      assert.ok(openRes.output.includes('[2] button "Найти"'));
+
+      // 2. Type Russian Cyrillic text via real Input.insertText + submit Enter
+      const typeRes = await br.execute('type', { ref: 1, value: 'Привет мир', submit: true });
+      assert.equal(typeRes.ok, true);
+      assert.equal(mockCdp.getTypedText(), 'Привет мир');
+      assert.ok(mockCdp.cdpLog.some((c) => c.method === 'Input.insertText' && c.params.text === 'Привет мир'));
+
+      // 3. Click element [2] via real Input.dispatchMouseEvent
+      const clickRes = await br.execute('click', { ref: 2 });
+      assert.equal(clickRes.ok, true);
+      assert.ok(mockCdp.cdpLog.some((c) => c.method === 'Input.dispatchMouseEvent' && c.params.type === 'mousePressed'));
+
+      // 4. Execute arbitrary JavaScript
+      const evalRes = await br.execute('eval', { code: 'document.title' });
+      assert.equal(evalRes.ok, true);
+      assert.ok(evalRes.output.includes('Страница: https://example.com'));
+
+      // 5. Capture real PNG screenshot to disk
+      const shotRes = await br.execute('screenshot', {});
+      assert.equal(shotRes.ok, true);
+      assert.ok(shotRes.screenshotId);
+      assert.equal(fs.existsSync(shotRes.path), true);
+      assert.equal((await fsp.readFile(shotRes.path)).equals(pngBuf), true);
+
+      // 6. Manage tabs (new_tab, tabs, switch_tab, close_tab) & cookies
+      const nt = await br.execute('new_tab', { url: 'https://github.com' });
+      assert.equal(nt.ok, true);
+      const list = await br.execute('tabs', {});
+      assert.equal(list.tabs.length, 2);
+      const sw = await br.execute('switch_tab', { tab: 0 });
+      assert.equal(sw.ok, true);
+      const cl = await br.execute('close_tab', { tab: 1 });
+      assert.equal(cl.ok, true);
+      const ck = await br.execute('cookies', {});
+      assert.equal(ck.ok, true);
+      assert.ok(ck.output.includes('sid=demo123'));
+    } finally {
+      await br.close();
+      await mockCdp.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('gracefully falls back to HTTP mode when no browser binary exists (open, follow link, back, download)', async () => {
+    const tmp = await makeTempDir();
+    const site = http.createServer((req, res) => {
+      if (req.url === '/') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<html><head><title>Главная</title></head><body><h1>Привет!</h1><a href="/page2">Вторая страница</a></body></html>');
+      } else if (req.url === '/page2') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<html><head><title>Страница 2</title></head><body><p>Успешно перешли по ссылке!</p></body></html>');
+      } else if (req.url === '/file.txt') {
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Содержимое скачанного файла');
+      } else {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+    await new Promise((r) => site.listen(0, '127.0.0.1', r));
+    const sitePort = site.address().port;
+
+    const br = new BrowserController({
+      browserPath: path.join(tmp, 'non-existent-browser-bin'),
+      downloadsDir: path.join(tmp, 'dl'),
+    });
+    // Force HTTP fallback deterministically regardless of host-installed Chrome
+    br.ensureReady = async () => {
+      br.mode = 'http-fallback';
+      return 'http-fallback';
+    };
+
+    try {
+      const r1 = await br.execute('open', { url: `http://127.0.0.1:${sitePort}/` });
+      assert.equal(r1.ok, true);
+      assert.equal(r1.title, 'Главная');
+      assert.ok(r1.output.includes('Вторая страница'));
+
+      const r2 = await br.execute('click', { ref: 1 });
+      assert.equal(r2.ok, true);
+      assert.equal(r2.title, 'Страница 2');
+      assert.ok(r2.output.includes('Успешно перешли по ссылке!'));
+
+      const rBack = await br.execute('back', {});
+      assert.equal(rBack.ok, true);
+      assert.equal(rBack.title, 'Главная');
+
+      const rDl = await br.execute('download', { url: `http://127.0.0.1:${sitePort}/file.txt` });
+      assert.equal(rDl.ok, true);
+      assert.equal(await fsp.readFile(rDl.path, 'utf8'), 'Содержимое скачанного файла');
+    } finally {
+      await br.close();
+      await new Promise((r) => site.close(r));
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('exposes /api/browser/* endpoints, serves live screenshots, attaches screenshots & runs browser tool in SSE chat', async () => {
+    const tmp = await makeTempDir();
+    const pngBuf = buildMinimalPng(240, 160);
+    const mockCdp = createMockCdpServer(pngBuf);
+    const cdpPort = await mockCdp.start();
+
+    const br = new BrowserController({ cdpPort, shotsDir: path.join(tmp, 'shots') });
+    let chatTurn = 0;
+    const mock = createMockOllamaServer({
+      customChatHandler: () => {
+        chatTurn++;
+        if (chatTurn === 1) {
+          return {
+            content: '',
+            tool_calls: [{ function: { name: 'browser', arguments: { action: 'screenshot' } } }],
+          };
+        }
+        return { content: 'Скриншот сайта готов!' };
+      },
+    });
+    const mockUrl = await mock.start();
+    const web = await startWebServer({
+      workspaceDir: tmp,
+      explicitHost: mockUrl,
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      port: 0,
+      browser: br,
+    });
+
+    try {
+      const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+
+      // 1. Direct drawer action: open website + auto-screenshot
+      const actRes = await fetch(`${web.url}/api/browser/action`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'open', url: 'https://example.com' }),
+      });
+      const actJson = await actRes.json();
+      assert.equal(actJson.ok, true);
+      assert.equal(actJson.browser.running, true);
+      assert.ok(actJson.browser.lastScreenshot?.imageUrl);
+
+      // 2. Fetch live screenshot image via /api/browser/shot/:id?token=...
+      const imgRes = await fetch(`${web.url}${actJson.browser.lastScreenshot.imageUrl}`);
+      assert.equal(imgRes.status, 200);
+      assert.equal(imgRes.headers.get('content-type'), 'image/png');
+      assert.equal(Buffer.from(await imgRes.arrayBuffer()).equals(pngBuf), true);
+
+      // 3. Attach live browser screenshot into chat composer
+      const attRes = await fetch(`${web.url}/api/browser/attach-shot`, {
+        method: 'POST',
+        headers,
+        body: '{}',
+      });
+      const attJson = await attRes.json();
+      assert.equal(attJson.ok, true);
+      assert.equal(attJson.attachment.kind, 'image');
+      assert.equal(attJson.attachment.width, 240);
+
+      // 4. AI executes browser screenshot via SSE /api/chat and returns screenshotUrl in tool_result!
+      const chatRes = await fetch(`${web.url}/api/chat`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ message: 'сделай скриншот сайта' }),
+      });
+      const sse = await chatRes.text();
+      assert.ok(sse.includes('event: tool_result'));
+      assert.ok(sse.includes('/api/browser/shot/'));
+      const streamedText = sse
+        .split('\n\n')
+        .filter((blk) => blk.startsWith('event: text'))
+        .map((blk) => {
+          const d = blk.split('\n').find((l) => l.startsWith('data:'));
+          return d ? JSON.parse(d.slice(5)).chunk || '' : '';
+        })
+        .join('');
+      assert.ok(streamedText.includes('Скриншот сайта готов!'), `Got streamedText: ${streamedText}`);
+    } finally {
+      await web.close();
+      await mock.stop();
+      await mockCdp.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+

@@ -51,29 +51,62 @@ const THINKING_MODEL_PATTERNS = [
   /thinking/i,
 ];
 
+const VISION_MODEL_PATTERNS = [
+  /llava/i,
+  /vision/i,
+  /-vl\b/i,
+  /2\.5vl/i,
+  /3-vl/i,
+  /^gemma3/i,
+  /minicpm-v/i,
+  /moondream/i,
+  /bakllava/i,
+  /pixtral/i,
+  /mistral-small3/i,
+  /granite3\.2-vision/i,
+];
+
 export const RECOMMENDED_MODELS = [
   {
     name: 'qwen2.5-coder:7b',
     params: '7B',
     vram: '~5 ГБ',
-    desc: 'Лучший выбор для кода (7B, быстрая, точные правки)',
+    vision: false,
+    desc: 'Лучший выбор для кода и файлов (7B, быстрая, точные правки)',
   },
   {
     name: 'qwen2.5-coder:3b',
     params: '3B',
     vram: '~2.5 ГБ',
-    desc: 'Сверхбыстрая модель для кода даже на слабом ПК / CPU',
+    vision: false,
+    desc: 'Сверхбыстрая модель даже на слабом ПК / CPU',
+  },
+  {
+    name: 'gemma3:4b',
+    params: '4B',
+    vram: '~3.3 ГБ',
+    vision: true,
+    desc: 'Понимает изображения и фото + быстрый чат (4B, Vision)',
+  },
+  {
+    name: 'qwen2.5vl:3b',
+    params: '3B',
+    vram: '~3.2 ГБ',
+    vision: true,
+    desc: 'Компактная Vision-модель для фото, скриншотов и документов',
   },
   {
     name: 'qwen3:8b',
     params: '8B',
     vram: '~5.5 ГБ',
-    desc: 'Универсальная 8B модель с поддержкой tools и think',
+    vision: false,
+    desc: 'Универсальная 8B модель с поддержкой tools и размышлений',
   },
   {
     name: 'llama3.2:3b',
     params: '3B',
     vram: '~2.2 ГБ',
+    vision: false,
     desc: 'Компактная и быстрая модель Meta для базовых задач',
   },
 ];
@@ -469,6 +502,10 @@ export class OllamaClient {
           capabilities.includes('thinking') ||
           THINKING_MODEL_PATTERNS.some((re) => re.test(name));
 
+        const supportsVision =
+          capabilities.includes('vision') ||
+          VISION_MODEL_PATTERNS.some((re) => re.test(name));
+
         const isOptimalSize = !isEmbedding && paramsB >= 2.5 && paramsB <= 10.5;
         const isCodingModel = !isEmbedding && CODING_MODEL_PATTERNS.some((re) => re.test(name));
 
@@ -486,6 +523,7 @@ export class OllamaClient {
           capabilities,
           supportsTools,
           supportsThinking,
+          supportsVision,
           maxContext,
           isEmbedding,
           isOptimalSize,
@@ -544,6 +582,7 @@ export class OllamaClient {
     signal = null,
     onToken = null,
     onThinking = null,
+    onProgress = null,
   }) {
     const body = {
       model,
@@ -561,7 +600,7 @@ export class OllamaClient {
     }
 
     try {
-      return await this._executeChatStream(body, { signal, onToken, onThinking });
+      return await this._executeChatStream(body, { signal, onToken, onThinking, onProgress });
     } catch (err) {
       // Auto-fallback for older Ollama versions that don't accept the `think` field
       if (
@@ -571,20 +610,45 @@ export class OllamaClient {
       ) {
         this.supportsThinkParam = false;
         delete body.think;
-        return await this._executeChatStream(body, { signal, onToken, onThinking });
+        return await this._executeChatStream(body, { signal, onToken, onThinking, onProgress });
       }
       throw err;
     }
   }
 
-  _executeChatStream(body, { signal, onToken, onThinking }) {
+  _executeChatStream(body, { signal, onToken, onThinking, onProgress }) {
     return new Promise((resolve, reject) => {
       const tStart = performance.now();
+      let tFirstToken = null;
       let ttftMs = null;
+      let streamedTokens = 0;
+      let lastProgressAt = 0;
       let content = '';
       let thinking = '';
       const toolCalls = [];
       let finalChunk = null;
+
+      const emitProgress = (phase, force = false) => {
+        if (!onProgress) return;
+        const now = performance.now();
+        if (!force && now - lastProgressAt < 55) return;
+        lastProgressAt = now;
+        const genMs = tFirstToken !== null ? Math.max(0, now - tFirstToken) : 0;
+        const tokPerSec =
+          streamedTokens >= 2 && genMs >= 30
+            ? Number(((streamedTokens - 1) / (genMs / 1000)).toFixed(1))
+            : streamedTokens > 0 && now - tStart > 0
+              ? Number((streamedTokens / ((now - tStart) / 1000)).toFixed(1))
+              : 0;
+        onProgress({
+          tokens: streamedTokens,
+          tokPerSec,
+          ttftMs: ttftMs ?? Math.round(now - tStart),
+          elapsedMs: Math.round(now - tStart),
+          genMs: Math.round(genMs),
+          phase,
+        });
+      };
 
       const payload = Buffer.from(JSON.stringify(body), 'utf8');
       const transport = this.isHttps ? https : http;
@@ -654,20 +718,35 @@ export class OllamaClient {
           const msg = obj.message;
           if (msg) {
             if (typeof msg.thinking === 'string' && msg.thinking.length > 0) {
-              if (ttftMs === null) ttftMs = Math.round(performance.now() - tStart);
+              if (tFirstToken === null) {
+                tFirstToken = performance.now();
+                ttftMs = Math.round(tFirstToken - tStart);
+              }
+              streamedTokens++;
               thinking += msg.thinking;
               if (onThinking) onThinking(msg.thinking);
+              emitProgress('thinking', streamedTokens === 1);
             }
             if (typeof msg.content === 'string' && msg.content.length > 0) {
-              if (ttftMs === null) ttftMs = Math.round(performance.now() - tStart);
+              if (tFirstToken === null) {
+                tFirstToken = performance.now();
+                ttftMs = Math.round(tFirstToken - tStart);
+              }
+              streamedTokens++;
               content += msg.content;
               if (onToken) onToken(msg.content);
+              emitProgress('generating', streamedTokens === 1);
             }
             if (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
-              if (ttftMs === null) ttftMs = Math.round(performance.now() - tStart);
+              if (tFirstToken === null) {
+                tFirstToken = performance.now();
+                ttftMs = Math.round(tFirstToken - tStart);
+              }
+              streamedTokens++;
               for (const tc of msg.tool_calls) {
                 toolCalls.push(tc);
               }
+              emitProgress('tool', true);
             }
           }
 
@@ -709,6 +788,17 @@ export class OllamaClient {
 
           if (body.options?.num_ctx) {
             this.warmedModels.set(body.model, body.options.num_ctx);
+          }
+
+          if (onProgress && (evalCount > 0 || streamedTokens > 0)) {
+            onProgress({
+              tokens: evalCount || streamedTokens,
+              tokPerSec,
+              ttftMs: ttftMs ?? totalMs,
+              elapsedMs: totalMs,
+              genMs: evalMs,
+              phase: 'done',
+            });
           }
 
           finish(null, {

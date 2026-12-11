@@ -3,9 +3,14 @@ import {
   StreamingToolParser,
   buildSystemPrompt,
   chooseProtocol,
+  detectActionIntent,
+  extractFallbackToolCalls,
   normalizeNativeToolCalls,
 } from './protocol.js';
-import { expandAtFileMentions } from './tools.js';
+import {
+  buildAttachmentPayload,
+  detectInlineFilesInMessage,
+} from './attachments.js';
 
 export class AgentEngine {
   constructor({
@@ -18,7 +23,7 @@ export class AgentEngine {
     requestedProtocol = 'auto', // 'auto' | 'tag' | 'native'
     think = false,
     numCtx = 8192,
-    maxSteps = 8,
+    maxSteps = 14,
   }) {
     this.client = client;
     this.permissions = permissions;
@@ -44,6 +49,7 @@ export class AgentEngine {
       protocol: this.activeProtocol,
       mode: this.mode,
       workspaceDir: this.permissions.workspaceDir,
+      systemPaths: this.permissions.getSystemPaths(),
     });
     this.context.setSystemPrompt(prompt);
     this.context.setNumCtx(this.numCtx);
@@ -85,14 +91,16 @@ export class AgentEngine {
   }
 
   /**
-   * Execute one full user turn (including multi-step tool execution if needed).
+   * Execute one full user turn (including multi-step tool execution & anti-idle verification).
    */
   async runTurn(userInput, callbacks = {}) {
     const {
+      attachments = [],
       signal = null,
       onFirstToken = () => {},
       onText = () => {},
       onThinking = () => {},
+      onProgress = () => {},
       onToolStart = () => {},
       onPermissionRequest = async () => 'deny',
       onToolResult = () => {},
@@ -105,11 +113,38 @@ export class AgentEngine {
       throw new Error('Модель Ollama не выбрана. Используйте /model.');
     }
 
-    // Expand @file references right into the message (saves an entire roundtrip!)
-    const expanded = expandAtFileMentions(userInput, this.permissions);
-    if (expanded.attached.length > 0) {
-      onNotice(`Прикреплено к запросу: ${expanded.attached.join(', ')}`);
+    const expectsAction = this.mode !== 'chat' && detectActionIntent(userInput);
+
+    // Combine explicitly uploaded/attached files with any inline @file or dragged paths in text
+    const inlineFiles = await detectInlineFilesInMessage(userInput, this.permissions);
+    const seenPaths = new Set(attachments.map((a) => a?.diskPath).filter(Boolean));
+    const allAttachments = [...attachments];
+    for (const f of inlineFiles) {
+      if (!f.diskPath || !seenPaths.has(f.diskPath)) {
+        allAttachments.push(f);
+        if (f.diskPath) seenPaths.add(f.diskPath);
+      }
     }
+
+    const payload = buildAttachmentPayload(allAttachments, {
+      supportsVision: Boolean(this.model.supportsVision),
+    });
+
+    if (inlineFiles.length > 0) {
+      onNotice(`Прикреплено к запросу: ${inlineFiles.map((f) => `${f.name} (${f.summary})`).join(', ')}`);
+    }
+
+    const shouldSendImages =
+      payload.images.length > 0 &&
+      (this.model.supportsVision || !Array.isArray(this.model.capabilities) || this.model.capabilities.length === 0);
+
+    if (payload.images.length > 0 && !this.model.supportsVision) {
+      onNotice(
+        `Модель ${this.model.name} не отмечена как Vision (для анализа фото выберите gemma3:4b, qwen2.5vl:3b или llava). Путь и метаданные изображения всё равно переданы.`
+      );
+    }
+
+    const finalUserText = `${(userInput || '').trim() || (allAttachments.length > 0 ? 'Проанализируй прикреплённые файлы.' : '')}${payload.promptAppendix}`;
 
     // Compact ONLY when >75% full to preserve Ollama KV cache across normal turns
     const compactRes = this.context.maybeAutoCompact();
@@ -117,7 +152,7 @@ export class AgentEngine {
       onCompacted(compactRes);
     }
 
-    this.context.appendUser(expanded.text);
+    this.context.appendUser(finalUserText, shouldSendImages ? payload.images : null);
 
     const lastCallSignatures = new Set();
     let totalEvalCount = 0;
@@ -126,6 +161,7 @@ export class AgentEngine {
     let lastMetrics = null;
     let stepsRun = 0;
     let toolExecutions = 0;
+    let retriedForIdle = false;
 
     for (let step = 1; step <= this.maxSteps; step++) {
       if (signal?.aborted) {
@@ -170,7 +206,7 @@ export class AgentEngine {
           tools: toolsParam,
           options: {
             num_ctx: this.numCtx,
-            temperature: this.mode === 'chat' ? 0.6 : 0.25,
+            temperature: this.mode === 'chat' ? 0.6 : 0.2,
             top_p: 0.9,
             repeat_penalty: 1.05,
           },
@@ -184,8 +220,26 @@ export class AgentEngine {
           onToken: (chunk) => {
             parser.push(chunk);
           },
+          onProgress: (prog) => {
+            onProgress(prog);
+          },
         });
       } catch (err) {
+        // Automatic fallback: if model rejects images, strip images from last user message and retry cleanly
+        if (
+          err.statusCode === 400 &&
+          /image|vision|multimodal|projector/i.test(err.message || '')
+        ) {
+          this.model.supportsVision = false;
+          for (const m of this.context.history) {
+            if (m.images) delete m.images;
+          }
+          onNotice(
+            `Модель ${this.model.name} не поддерживает изображения — продолжаю с метаданными и путём к файлу. Для фото выберите vision-модель (gemma3:4b, qwen2.5vl:3b, llava).`
+          );
+          step--;
+          continue;
+        }
         // Automatic fallback: if model rejects native tools, switch to fast Tag Protocol seamlessly!
         if (
           toolsParam &&
@@ -198,7 +252,7 @@ export class AgentEngine {
           onNotice(
             `Модель ${this.model.name} не поддерживает native tools — автоматически переключено на быстрый Tag-протокол.`
           );
-          step--; // retry this step immediately with tag protocol
+          step--;
           continue;
         }
         throw err;
@@ -210,9 +264,15 @@ export class AgentEngine {
       totalEvalCount += res.metrics.evalCount || 0;
       totalEvalMs += res.metrics.evalMs || 0;
 
-      // Combine native tool calls and parsed inline tag tool calls
+      // Combine native tool calls, parsed XML/tool_call tags, and fallback JSON tool calls
       const nativeCalls = normalizeNativeToolCalls(res.toolCalls);
-      const allCalls = [...nativeCalls, ...parser.toolCalls];
+      let allCalls = [...nativeCalls, ...parser.toolCalls];
+      if (allCalls.length === 0 && this.mode !== 'chat') {
+        const fallbackCalls = extractFallbackToolCalls(res.content);
+        if (fallbackCalls.length > 0) {
+          allCalls = fallbackCalls;
+        }
+      }
 
       this.context.appendAssistant(
         res.content,
@@ -234,15 +294,37 @@ export class AgentEngine {
           onNotice(
             `Внимание: тег <${parser.truncatedTag.tag}> не был завершён (возможно, модель остановилась раньше конца). Попросите продолжить.`
           );
+          break;
+        }
+
+        // ANTI-IDLE GUARD: Catch small models pretending "Готово, создал!" or "У меня нет интернета" without calling any tool!
+        if (expectsAction && toolExecutions === 0 && !retriedForIdle && step < this.maxSteps) {
+          retriedForIdle = true;
+          onNotice('Модель ответила текстом без реального действия — требую вызов инструмента...');
+          const nudge =
+            this.activeProtocol === 'native'
+              ? 'ОШИБКА: Ты не вызвал ни одного инструмента — на ПК и в браузере НИЧЕГО не создано и не выполнено! У тебя ЕСТЬ полный доступ к ПК и реальному браузеру (инструмент browser). Прямо сейчас вызови нужный инструмент (browser, create_folder, write_file, edit_file, delete_file, move_file, copy_file, list_files, run_command) для выполнения запроса.'
+              : 'ОШИБКА: Ты не вывел ни одного тега — на ПК и в браузере НИЧЕГО не создано и не выполнено! У тебя ЕСТЬ полный доступ к ПК и браузеру. Прямо сейчас выведи только рабочий тег без ``` (например: <browser action="open" url="https://..." /> или <browser action="search" query="..." /> или <mkdir path="папка" /> или <write path="файл.txt">\nтекст\n</write>).';
+          this.context.appendUser(nudge);
+          continue;
+        }
+
+        if (expectsAction && toolExecutions === 0 && retriedForIdle) {
+          onNotice(
+            'Внимание: модель не вызвала ни одного инструмента — действие не выполнено. Попробуйте /protocol tag или другую модель через /model.'
+          );
         }
         break;
       }
 
       // Execute each requested tool call with permission checks
       let repeatedLoopDetected = false;
+      const REPEATABLE_BROWSER_ACTIONS = new Set(['scroll', 'wait', 'snapshot', 'back', 'forward', 'reload', 'press', 'click']);
       for (const call of allCalls) {
+        const isRepeatableBrowser =
+          call.name === 'browser' && REPEATABLE_BROWSER_ACTIONS.has(String(call.arguments?.action || '').toLowerCase());
         const sig = `${call.name}:${JSON.stringify(call.arguments)}`;
-        if (lastCallSignatures.has(sig)) {
+        if (!isRepeatableBrowser && lastCallSignatures.has(sig)) {
           repeatedLoopDetected = true;
           const loopMsg = `Инструмент ${call.name} с этими же аргументами уже выполнялся на этом шаге. Подведи итог для пользователя или выбери другое действие.`;
           this.context.appendToolResult({
@@ -259,7 +341,9 @@ export class AgentEngine {
         const preview = await this.tools.preview(call.name, call.arguments);
         const permEval = this.permissions.evaluate(preview.action, {
           targetPath: preview.targetPath,
+          secondaryPath: preview.secondaryPath,
           command: preview.command,
+          url: preview.url,
         });
 
         let permitted = false;
@@ -292,7 +376,6 @@ export class AgentEngine {
           });
           continue;
         } else {
-          // permEval.decision === 'ask'
           const decision = await onPermissionRequest({ call, preview, permEval });
           if (decision === 'always') {
             permitted = true;
@@ -348,6 +431,14 @@ export class AgentEngine {
           toolCallId: call.id,
           output: execResult.output,
         });
+
+        // If a Vision-capable model took a browser screenshot, attach the visual PNG so it can literally SEE the webpage!
+        if (call.name === 'browser' && execResult.ok && execResult.imageBase64 && this.model?.supportsVision) {
+          this.context.appendUser(
+            `[Скриншот страницы браузера ${execResult.browserUrl || ''} для визуального анализа]`,
+            [execResult.imageBase64]
+          );
+        }
       }
 
       if (repeatedLoopDetected && step >= this.maxSteps - 1) {
