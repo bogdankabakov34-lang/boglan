@@ -61,6 +61,7 @@ const SLASH_COMMANDS = [
   '/protocol',
   '/think',
   '/theme',
+  '/donate',
   '/bench',
   '/compact',
   '/clear',
@@ -212,6 +213,7 @@ function printSlashHelp() {
     `${paint.cyan('/compact')}                 Сжать историю диалога для освобождения контекста`,
     `${paint.cyan('/clear')} ${paint.gray('/ /cls')}            Очистить историю чата / очистить экран терминала`,
     `${paint.cyan('/status')}                  Диагностика Ollama, VRAM, контекста и прав`,
+    `${paint.cyan('/donate')}                  Поддержать автора (DonationAlerts)`,
     `${paint.cyan('/exit')}                    Выход из программы`,
     '',
     `${paint.bold('Советы для максимальной скорости на 3B–10B:')}`,
@@ -983,6 +985,13 @@ export async function runCli(argv = process.argv.slice(2)) {
               ? `${paint.green('✓')} Контекст сжат: ~${res.before} -> ~${res.after} токенов.`
               : `${paint.gray('Контекст уже компактный.')}`
           );
+          continue;
+        }
+
+        if (cmd === '/donate') {
+          const donateUrl = 'https://www.donationalerts.com/r/torgovec_ah';
+          console.log(`${paint.green('♥')} Поддержать автора: ${paint.cyan(donateUrl)}`);
+          openInBrowser(donateUrl, { appMode: false });
           continue;
         }
 

@@ -657,6 +657,33 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   }
   .theme-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; border: 1px solid rgba(255,255,255,0.22); }
 
+  .donate-btn {
+    text-decoration: none;
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--text);
+    font-weight: 600;
+  }
+  .donate-btn:hover {
+    background: var(--accent-soft);
+    filter: brightness(1.12);
+  }
+  .tb-donate-btn {
+    text-decoration: none;
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--text);
+  }
+  .tb-donate-btn:hover {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    filter: brightness(1.12);
+  }
+  .tb-donate-btn svg {
+    width: 13px; height: 13px; stroke: var(--menu-icon); fill: none; stroke-width: 2;
+    stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0;
+  }
+
   /* Yellow Context Memory Warning */
   .ctx-warn {
     display: none;
@@ -872,6 +899,11 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         <span id="permTopDot" style="color:var(--success)">●</span>
         <span class="lbl" id="permTopLbl">Полный доступ</span>
       </button>
+
+      <a class="tb-pill-btn tb-donate-btn" id="btnDonateTop" href="https://www.donationalerts.com/r/torgovec_ah" target="_blank" rel="noopener noreferrer" title="Поддержать автора на DonationAlerts">
+        <svg viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+        <span class="lbl">Поддержать</span>
+      </a>
 
       <button class="tb-icon" id="btnThemeTop" title="Переключить тему (Тёмная / Изумрудная / Светлая)">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
@@ -1090,6 +1122,14 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       </button>
     </div>
     <div id="drawerUndoList" style="font-size:12px;color:var(--text-muted);display:flex;flex-direction:column;gap:4px"></div>
+
+    <div class="pop-div"></div>
+    <div class="section-lbl"><span>Поддержка проекта</span></div>
+    <a class="btn donate-btn" id="dlDonate" href="https://www.donationalerts.com/r/torgovec_ah" target="_blank" rel="noopener noreferrer" title="Поддержать автора на DonationAlerts">
+      <svg class="menu-ico" viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+      <span>Поддержать автора</span>
+      <span class="pop-sub" style="margin-left:auto">DonationAlerts ↗</span>
+    </a>
   </div>
 </aside>
 
@@ -2642,6 +2682,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     { cmd: '/undo', desc: 'Откатить последнее изменение', run: () => runUndo() },
     { cmd: '/clear', desc: 'Очистить текущую сессию', run: () => clearCurrentSession() },
     { cmd: '/theme', desc: 'Переключить Тёмную / Изумрудную / Светлую тему', run: () => document.getElementById('btnThemeTop').click() },
+    { cmd: '/donate', desc: 'Поддержать автора (DonationAlerts)', run: () => window.open('https://www.donationalerts.com/r/torgovec_ah', '_blank', 'noopener,noreferrer') },
   ];
 
   function updateInlinePopovers() {

@@ -1732,10 +1732,14 @@ describe('Model Library (Abliterated), Local Image Gen, Context Warning & Emeral
     assert.ok(html.includes(`id="ctxWarnDrawer">${expectedWarn}</div>`));
     assert.ok(html.includes(`id="ctxWarnBottom">${expectedWarn}</div>`));
 
-    // 3. Searchable Model Library & Image Studio UI controls + valid JS
+    // 3. Searchable Model Library, Image Studio & Support Author (DonationAlerts) UI controls + valid JS
     assert.ok(html.includes('id="libSearchInp"'));
     assert.ok(html.includes('id="libCatBar"'));
     assert.ok(html.includes('id="drawerImagine"'));
+    assert.ok(html.includes('id="btnDonateTop"'));
+    assert.ok(html.includes('id="dlDonate"'));
+    assert.ok(html.includes('https://www.donationalerts.com/r/torgovec_ah'));
+    assert.ok(html.includes("cmd: '/donate'"));
     const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
     assert.ok(scriptMatch, 'Expected <script> block in HTML');
     assert.doesNotThrow(() => new Function(scriptMatch[1]));
