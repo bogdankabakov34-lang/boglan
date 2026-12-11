@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { BrowserController, normalizeBrowserAction, READ_ONLY_BROWSER_ACTIONS } from './browser.js';
 
 const IGNORED_DIRS = new Set([
   '.git',
@@ -414,15 +415,32 @@ export class UndoManager {
 }
 
 export class ToolExecutor {
-  constructor({ permissions, undoManager = new UndoManager() }) {
+  constructor({ permissions, undoManager = new UndoManager(), browser = null }) {
     this.permissions = permissions;
     this.undo = undoManager;
+    this.browser = browser;
+  }
+
+  getBrowser() {
+    if (!this.browser) {
+      const sys = this.permissions.getSystemPaths();
+      this.browser = new BrowserController({
+        downloadsDir: sys.downloads,
+      });
+    }
+    return this.browser;
+  }
+
+  async closeBrowser() {
+    if (this.browser) {
+      await this.browser.close().catch(() => {});
+    }
   }
 
   /**
    * Map tool name to permission action type.
    */
-  getPermissionAction(toolName) {
+  getPermissionAction(toolName, args = {}) {
     switch (toolName) {
       case 'read_file': return 'read';
       case 'list_files': return 'list';
@@ -434,6 +452,10 @@ export class ToolExecutor {
       case 'copy_file': return 'copy';
       case 'delete_file': return 'delete';
       case 'run_command': return 'run';
+      case 'browser': {
+        const sub = normalizeBrowserAction(args.action || 'snapshot');
+        return READ_ONLY_BROWSER_ACTIONS.has(sub) ? 'browser_read' : 'browser_act';
+      }
       default: return 'run';
     }
   }
@@ -442,12 +464,58 @@ export class ToolExecutor {
    * Build a dry-run preview (including diff) BEFORE asking user confirmation.
    */
   async preview(toolName, args = {}) {
-    const action = this.getPermissionAction(toolName);
+    const action = this.getPermissionAction(toolName, args);
     const primaryInput = args.path || args.from || args.source || '';
     const targetPath = primaryInput
       ? this.permissions.resolveTargetPath(primaryInput)
       : this.permissions.workspaceDir;
     const displayPath = this.permissions.formatDisplayPath(targetPath);
+
+    if (toolName === 'browser') {
+      const sub = normalizeBrowserAction(args.action || 'snapshot');
+      const targetDesc =
+        args.url ||
+        args.query ||
+        (args.ref !== undefined ? `[${args.ref}]` : '') ||
+        args.selector ||
+        args.text ||
+        args.key ||
+        args.direction ||
+        '';
+      const labelMap = {
+        open: `Открытие сайта ${targetDesc || ''}`.trim(),
+        search: `Поиск в интернете: «${args.query || args.text || ''}»`,
+        snapshot: 'Чтение текущей страницы браузера',
+        click: `Клик в браузере по ${targetDesc || 'элементу'}`,
+        hover: `Наведение курсора на ${targetDesc || 'элемент'}`,
+        type: `Ввод текста в браузере (${targetDesc || 'активное поле'})`,
+        press: `Нажатие клавиши ${args.key || 'Enter'} в браузере`,
+        select: `Выбор опции «${args.value || args.text || ''}» в браузере`,
+        upload: `Загрузка файла в форму: ${args.path || ''}`,
+        scroll: `Прокрутка страницы (${args.direction || 'down'})`,
+        back: 'Браузер: Назад',
+        forward: 'Браузер: Вперёд',
+        reload: 'Браузер: Обновить страницу',
+        wait: 'Браузер: Ожидание загрузки',
+        screenshot: 'Скриншот страницы браузера',
+        eval: `Выполнение JavaScript на странице`,
+        tabs: 'Список вкладок браузера',
+        new_tab: `Новая вкладка браузера ${args.url || ''}`.trim(),
+        switch_tab: `Переключение вкладки браузера (${args.tab ?? targetDesc})`,
+        close_tab: 'Закрытие вкладки браузера',
+        cookies: `Cookies браузера (${args.mode || 'get'})`,
+        download: `Скачивание файла ${args.url || ''}`.trim(),
+        close: 'Закрытие браузера',
+      };
+      return {
+        action,
+        targetPath: args.path ? targetPath : this.permissions.workspaceDir,
+        displayPath: targetDesc || sub,
+        url: args.url || this.browser?.currentUrl || '',
+        summary: labelMap[sub] || `Браузер: ${sub}`,
+        diff: null,
+      };
+    }
 
     if (toolName === 'create_folder') {
       return {
@@ -588,9 +656,36 @@ export class ToolExecutor {
       case 'list_files': return this._listFiles(args);
       case 'search_files': return this._searchFiles(args);
       case 'run_command': return this._runCommand(args, signal);
+      case 'browser': return this._browser(args);
       default:
         return { ok: false, output: `Неизвестный инструмент: ${toolName}` };
     }
+  }
+
+  async _browser(args) {
+    const browser = this.getBrowser();
+    const res = await browser.execute(args.action || 'snapshot', args, {
+      resolvePath: (p) => this.permissions.resolveTargetPath(p),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        browserAction: res.action,
+        displayPath: res.url || args.url || res.action,
+        output: `Ошибка браузера (${res.action}): ${res.error || 'не удалось выполнить действие'}`,
+      };
+    }
+    return {
+      ok: true,
+      browserAction: res.action,
+      browserUrl: res.url || browser.currentUrl || '',
+      browserTitle: res.title || browser.currentTitle || '',
+      screenshotId: res.screenshotId || null,
+      imageBase64: res.imageBase64 || null,
+      fullPath: res.path || null,
+      displayPath: res.summary || res.url || res.action,
+      output: res.output || res.summary || 'Готово',
+    };
   }
 
   async _readFile(args) {

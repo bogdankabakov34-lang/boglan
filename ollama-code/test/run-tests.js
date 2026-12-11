@@ -2,6 +2,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import http from 'node:http';
+import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -33,7 +35,9 @@ import {
   chooseProtocol,
   detectActionIntent,
   extractFallbackToolCalls,
+  normalizeNativeToolCalls,
 } from '../src/protocol.js';
+import { BrowserController, buildSearchUrl, normalizeUrl } from '../src/browser.js';
 import { ContextManager, estimateTokens } from '../src/context.js';
 import { AgentEngine } from '../src/agent.js';
 import {
@@ -1045,4 +1049,456 @@ describe('Visual Desktop Web UI & SSE Backend (startWebServer)', () => {
     }
   });
 });
+
+/**
+ * Tiny zero-dep RFC 6455 Mock Chrome DevTools Protocol (CDP) server so automated tests exercise
+ * real WebSocket JSON-RPC, Page.navigate, Runtime.evaluate, Input.dispatchMouseEvent, Input.insertText,
+ * Page.captureScreenshot, and tab management on every OS (Linux & Windows CI) without flakiness.
+ */
+function createMockCdpServer(pngBuf) {
+  let currentUrl = 'about:blank';
+  let currentTitle = 'Blank';
+  let typedText = '';
+  const cdpLog = [];
+  let tabs = [{ id: 'tab-1', type: 'page', title: 'Blank', url: 'about:blank' }];
+  let nextTabSeq = 2;
+  const openSockets = new Set();
+
+  function sendWsText(socket, text) {
+    const payload = Buffer.from(text, 'utf8');
+    let head;
+    if (payload.length < 126) {
+      head = Buffer.from([0x81, payload.length]);
+    } else if (payload.length < 65536) {
+      head = Buffer.alloc(4);
+      head[0] = 0x81;
+      head[1] = 126;
+      head.writeUInt16BE(payload.length, 2);
+    } else {
+      head = Buffer.alloc(10);
+      head[0] = 0x81;
+      head[1] = 127;
+      head.writeBigUInt64BE(BigInt(payload.length), 2);
+    }
+    socket.write(Buffer.concat([head, payload]));
+  }
+
+  let port = 0;
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url || '/', 'http://127.0.0.1');
+    if (u.pathname === '/json/list') {
+      const payload = tabs.map((t) => ({
+        ...t,
+        webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/page/${t.id}`,
+      }));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(payload));
+      return;
+    }
+    if (u.pathname.startsWith('/json/new')) {
+      const targetUrl = decodeURIComponent((u.search || '').replace(/^\?/, '')) || 'about:blank';
+      const id = `tab-${nextTabSeq++}`;
+      const nt = { id, type: 'page', title: targetUrl, url: targetUrl };
+      tabs.push(nt);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ...nt, webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/page/${id}` }));
+      return;
+    }
+    if (u.pathname.startsWith('/json/close/')) {
+      const id = u.pathname.slice('/json/close/'.length);
+      tabs = tabs.filter((t) => t.id !== id);
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end('Target is closing');
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  server.on('upgrade', (req, socket) => {
+    const key = req.headers['sec-websocket-key'];
+    const accept = crypto
+      .createHash('sha1')
+      .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+      .digest('base64');
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\n' +
+        'Upgrade: websocket\r\n' +
+        'Connection: Upgrade\r\n' +
+        `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
+    );
+    openSockets.add(socket);
+    socket.on('close', () => openSockets.delete(socket));
+
+    let buf = Buffer.alloc(0);
+    socket.on('data', (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      while (buf.length >= 2) {
+        const opcode = buf[0] & 0x0f;
+        const masked = (buf[1] & 0x80) !== 0;
+        let len = buf[1] & 0x7f;
+        let off = 2;
+        if (len === 126) {
+          if (buf.length < 4) return;
+          len = buf.readUInt16BE(2);
+          off = 4;
+        } else if (len === 127) {
+          if (buf.length < 10) return;
+          len = Number(buf.readBigUInt64BE(2));
+          off = 10;
+        }
+        const mLen = masked ? 4 : 0;
+        if (buf.length < off + mLen + len) return;
+        let payload = Buffer.from(buf.subarray(off + mLen, off + mLen + len));
+        if (masked) {
+          const mask = buf.subarray(off, off + 4);
+          for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i & 3];
+        }
+        buf = buf.subarray(off + mLen + len);
+        if (opcode === 0x8) {
+          socket.end();
+          return;
+        }
+        if (opcode !== 0x1) continue;
+
+        const msg = JSON.parse(payload.toString('utf8'));
+        cdpLog.push({ method: msg.method, params: msg.params });
+
+        let result = {};
+        if (msg.method === 'Page.navigate') {
+          currentUrl = msg.params.url;
+          currentTitle = `Страница: ${currentUrl}`;
+          if (tabs[0]) {
+            tabs[0].url = currentUrl;
+            tabs[0].title = currentTitle;
+          }
+          result = { frameId: 'f1' };
+          sendWsText(socket, JSON.stringify({ id: msg.id, result }));
+          sendWsText(socket, JSON.stringify({ method: 'Page.loadEventFired', params: { timestamp: Date.now() / 1000 } }));
+          continue;
+        }
+        if (msg.method === 'Input.insertText') {
+          typedText += msg.params.text || '';
+        } else if (msg.method === 'Page.captureScreenshot') {
+          result = { data: pngBuf.toString('base64') };
+        } else if (msg.method === 'Network.getCookies') {
+          result = { cookies: [{ name: 'sid', value: 'demo123', domain: 'example.com' }] };
+        } else if (msg.method === 'Runtime.evaluate') {
+          const expr = String(msg.params.expression || '');
+          if (expr.includes('data-oc-id') && expr.includes('scrollPct')) {
+            result = {
+              result: {
+                value: {
+                  url: currentUrl,
+                  title: currentTitle,
+                  scrollY: 0,
+                  scrollHeight: 1600,
+                  viewportHeight: 860,
+                  scrollPct: 0,
+                  elements: [
+                    { ref: 1, tag: 'input', type: 'text', label: 'Поиск', placeholder: 'Поиск...', value: typedText, inViewport: true },
+                    { ref: 2, tag: 'button', type: '', label: 'Найти', inViewport: true },
+                    { ref: 3, tag: 'a', type: '', label: 'Новости', href: 'https://example.com/news', inViewport: true },
+                  ],
+                  text: `Добро пожаловать на ${currentUrl}. Введено: ${typedText}`,
+                },
+              },
+            };
+          } else if (expr.includes('scrollIntoView')) {
+            result = { result: { value: { found: true, x: 320, y: 240, tag: 'button', desc: 'button "Найти"' } } };
+          } else if (expr.includes('document.title')) {
+            result = { result: { value: currentTitle } };
+          } else {
+            result = { result: { value: { ok: true, typedText } } };
+          }
+        }
+        sendWsText(socket, JSON.stringify({ id: msg.id, result }));
+      }
+    });
+  });
+
+  return {
+    cdpLog,
+    getTypedText: () => typedText,
+    async start() {
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      port = server.address().port;
+      return port;
+    },
+    async stop() {
+      for (const s of openSockets) s.destroy();
+      await new Promise((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+describe('Full Browser Control (CDP WebSocket, HTTP Fallback, Protocol & Web API)', () => {
+  it('parses <browser> tags, normalizes browser aliases, detects web action intents & enforces browser permissions', async () => {
+    // 1. StreamingToolParser parses self-closing, block eval, and unclosed browser tags across 1-char chunks
+    const calls = [];
+    const p = new StreamingToolParser({ onToolCall: (c) => calls.push(c) });
+    const stream =
+      'Открываю сайт: <browser action="open" url="https://example.com" /> ' +
+      '<browser action="eval">return document.title;</browser> ' +
+      '<browser action="search" query="курс доллара">';
+    for (const ch of stream) p.push(ch);
+    p.flush();
+
+    assert.equal(calls.length, 3);
+    assert.equal(calls[0].name, 'browser');
+    assert.equal(calls[0].arguments.action, 'open');
+    assert.equal(calls[0].arguments.url, 'https://example.com');
+    assert.equal(calls[1].arguments.action, 'eval');
+    assert.equal(calls[1].arguments.code, 'return document.title;');
+    assert.equal(calls[2].arguments.action, 'search');
+    assert.equal(calls[2].arguments.query, 'курс доллара');
+
+    // 2. Alias normalization for small models inventing open_url / web_search / browser_click
+    const norm = normalizeNativeToolCalls([
+      { function: { name: 'open_url', arguments: { site: 'youtube.com' } } },
+      { function: { name: 'web_search', arguments: { q: 'новости' } } },
+      { function: { name: 'browser_click', arguments: { element: '[5]' } } },
+    ]);
+    assert.equal(norm[0].name, 'browser');
+    assert.equal(norm[0].arguments.action, 'open');
+    assert.equal(norm[0].arguments.url, 'youtube.com');
+    assert.equal(norm[1].name, 'browser');
+    assert.equal(norm[1].arguments.action, 'search');
+    assert.equal(norm[1].arguments.query, 'новости');
+    assert.equal(norm[2].name, 'browser');
+    assert.equal(norm[2].arguments.action, 'click');
+    assert.equal(norm[2].arguments.ref, 5);
+
+    // 3. URL & search helpers + intent detection
+    assert.equal(normalizeUrl('github.com'), 'https://github.com');
+    assert.ok(buildSearchUrl('музыка', 'youtube').includes('youtube.com/results'));
+    assert.equal(detectActionIntent('зайди на youtube.com и найди музыку'), true);
+    assert.equal(detectActionIntent('погугли курс доллара сегодня'), true);
+    assert.equal(detectActionIntent('что такое замыкание в js?'), false);
+
+    // 4. Permission modes for browser_read vs browser_act
+    const tmp = await makeTempDir();
+    try {
+      const pm = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.FULL_COMPUTER });
+      assert.equal(pm.evaluate('browser_read').decision, 'allow');
+      assert.equal(pm.evaluate('browser_act').decision, 'allow');
+
+      pm.setMode(PERMISSION_MODES.READ_ONLY);
+      assert.equal(pm.evaluate('browser_read').decision, 'allow');
+      assert.equal(pm.evaluate('browser_act').decision, 'deny');
+
+      pm.setMode(PERMISSION_MODES.WORKSPACE_AUTO);
+      assert.equal(pm.evaluate('browser_read').decision, 'allow');
+      assert.equal(pm.evaluate('browser_act').decision, 'ask');
+      pm.grantSessionPermission('browser_act', true);
+      assert.equal(pm.evaluate('browser_act').decision, 'allow');
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('controls a browser end-to-end over real CDP WebSocket (open, click, Cyrillic type, eval, screenshot, tabs, cookies)', async () => {
+    const tmp = await makeTempDir();
+    const pngBuf = buildMinimalPng(320, 200);
+    const mockCdp = createMockCdpServer(pngBuf);
+    const cdpPort = await mockCdp.start();
+
+    const br = new BrowserController({
+      cdpPort,
+      shotsDir: path.join(tmp, 'shots'),
+      downloadsDir: path.join(tmp, 'downloads'),
+    });
+
+    try {
+      // 1. Open site -> receives numbered snapshot
+      const openRes = await br.execute('open', { url: 'example.com' });
+      assert.equal(openRes.ok, true);
+      assert.equal(openRes.url, 'https://example.com');
+      assert.ok(openRes.output.includes('[1] input[text]'));
+      assert.ok(openRes.output.includes('[2] button "Найти"'));
+
+      // 2. Type Russian Cyrillic text via real Input.insertText + submit Enter
+      const typeRes = await br.execute('type', { ref: 1, value: 'Привет мир', submit: true });
+      assert.equal(typeRes.ok, true);
+      assert.equal(mockCdp.getTypedText(), 'Привет мир');
+      assert.ok(mockCdp.cdpLog.some((c) => c.method === 'Input.insertText' && c.params.text === 'Привет мир'));
+
+      // 3. Click element [2] via real Input.dispatchMouseEvent
+      const clickRes = await br.execute('click', { ref: 2 });
+      assert.equal(clickRes.ok, true);
+      assert.ok(mockCdp.cdpLog.some((c) => c.method === 'Input.dispatchMouseEvent' && c.params.type === 'mousePressed'));
+
+      // 4. Execute arbitrary JavaScript
+      const evalRes = await br.execute('eval', { code: 'document.title' });
+      assert.equal(evalRes.ok, true);
+      assert.ok(evalRes.output.includes('Страница: https://example.com'));
+
+      // 5. Capture real PNG screenshot to disk
+      const shotRes = await br.execute('screenshot', {});
+      assert.equal(shotRes.ok, true);
+      assert.ok(shotRes.screenshotId);
+      assert.equal(fs.existsSync(shotRes.path), true);
+      assert.equal((await fsp.readFile(shotRes.path)).equals(pngBuf), true);
+
+      // 6. Manage tabs (new_tab, tabs, switch_tab, close_tab) & cookies
+      const nt = await br.execute('new_tab', { url: 'https://github.com' });
+      assert.equal(nt.ok, true);
+      const list = await br.execute('tabs', {});
+      assert.equal(list.tabs.length, 2);
+      const sw = await br.execute('switch_tab', { tab: 0 });
+      assert.equal(sw.ok, true);
+      const cl = await br.execute('close_tab', { tab: 1 });
+      assert.equal(cl.ok, true);
+      const ck = await br.execute('cookies', {});
+      assert.equal(ck.ok, true);
+      assert.ok(ck.output.includes('sid=demo123'));
+    } finally {
+      await br.close();
+      await mockCdp.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('gracefully falls back to HTTP mode when no browser binary exists (open, follow link, back, download)', async () => {
+    const tmp = await makeTempDir();
+    const site = http.createServer((req, res) => {
+      if (req.url === '/') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<html><head><title>Главная</title></head><body><h1>Привет!</h1><a href="/page2">Вторая страница</a></body></html>');
+      } else if (req.url === '/page2') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<html><head><title>Страница 2</title></head><body><p>Успешно перешли по ссылке!</p></body></html>');
+      } else if (req.url === '/file.txt') {
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Содержимое скачанного файла');
+      } else {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+    await new Promise((r) => site.listen(0, '127.0.0.1', r));
+    const sitePort = site.address().port;
+
+    const br = new BrowserController({
+      browserPath: path.join(tmp, 'non-existent-browser-bin'),
+      downloadsDir: path.join(tmp, 'dl'),
+    });
+    // Force HTTP fallback deterministically regardless of host-installed Chrome
+    br.ensureReady = async () => {
+      br.mode = 'http-fallback';
+      return 'http-fallback';
+    };
+
+    try {
+      const r1 = await br.execute('open', { url: `http://127.0.0.1:${sitePort}/` });
+      assert.equal(r1.ok, true);
+      assert.equal(r1.title, 'Главная');
+      assert.ok(r1.output.includes('Вторая страница'));
+
+      const r2 = await br.execute('click', { ref: 1 });
+      assert.equal(r2.ok, true);
+      assert.equal(r2.title, 'Страница 2');
+      assert.ok(r2.output.includes('Успешно перешли по ссылке!'));
+
+      const rBack = await br.execute('back', {});
+      assert.equal(rBack.ok, true);
+      assert.equal(rBack.title, 'Главная');
+
+      const rDl = await br.execute('download', { url: `http://127.0.0.1:${sitePort}/file.txt` });
+      assert.equal(rDl.ok, true);
+      assert.equal(await fsp.readFile(rDl.path, 'utf8'), 'Содержимое скачанного файла');
+    } finally {
+      await br.close();
+      await new Promise((r) => site.close(r));
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('exposes /api/browser/* endpoints, serves live screenshots, attaches screenshots & runs browser tool in SSE chat', async () => {
+    const tmp = await makeTempDir();
+    const pngBuf = buildMinimalPng(240, 160);
+    const mockCdp = createMockCdpServer(pngBuf);
+    const cdpPort = await mockCdp.start();
+
+    const br = new BrowserController({ cdpPort, shotsDir: path.join(tmp, 'shots') });
+    let chatTurn = 0;
+    const mock = createMockOllamaServer({
+      customChatHandler: () => {
+        chatTurn++;
+        if (chatTurn === 1) {
+          return {
+            content: '',
+            tool_calls: [{ function: { name: 'browser', arguments: { action: 'screenshot' } } }],
+          };
+        }
+        return { content: 'Скриншот сайта готов!' };
+      },
+    });
+    const mockUrl = await mock.start();
+    const web = await startWebServer({
+      workspaceDir: tmp,
+      explicitHost: mockUrl,
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      port: 0,
+      browser: br,
+    });
+
+    try {
+      const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+
+      // 1. Direct drawer action: open website + auto-screenshot
+      const actRes = await fetch(`${web.url}/api/browser/action`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'open', url: 'https://example.com' }),
+      });
+      const actJson = await actRes.json();
+      assert.equal(actJson.ok, true);
+      assert.equal(actJson.browser.running, true);
+      assert.ok(actJson.browser.lastScreenshot?.imageUrl);
+
+      // 2. Fetch live screenshot image via /api/browser/shot/:id?token=...
+      const imgRes = await fetch(`${web.url}${actJson.browser.lastScreenshot.imageUrl}`);
+      assert.equal(imgRes.status, 200);
+      assert.equal(imgRes.headers.get('content-type'), 'image/png');
+      assert.equal(Buffer.from(await imgRes.arrayBuffer()).equals(pngBuf), true);
+
+      // 3. Attach live browser screenshot into chat composer
+      const attRes = await fetch(`${web.url}/api/browser/attach-shot`, {
+        method: 'POST',
+        headers,
+        body: '{}',
+      });
+      const attJson = await attRes.json();
+      assert.equal(attJson.ok, true);
+      assert.equal(attJson.attachment.kind, 'image');
+      assert.equal(attJson.attachment.width, 240);
+
+      // 4. AI executes browser screenshot via SSE /api/chat and returns screenshotUrl in tool_result!
+      const chatRes = await fetch(`${web.url}/api/chat`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ message: 'сделай скриншот сайта' }),
+      });
+      const sse = await chatRes.text();
+      assert.ok(sse.includes('event: tool_result'));
+      assert.ok(sse.includes('/api/browser/shot/'));
+      const streamedText = sse
+        .split('\n\n')
+        .filter((blk) => blk.startsWith('event: text'))
+        .map((blk) => {
+          const d = blk.split('\n').find((l) => l.startsWith('data:'));
+          return d ? JSON.parse(d.slice(5)).chunk || '' : '';
+        })
+        .join('');
+      assert.ok(streamedText.includes('Скриншот сайта готов!'), `Got streamedText: ${streamedText}`);
+    } finally {
+      await web.close();
+      await mock.stop();
+      await mockCdp.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
 

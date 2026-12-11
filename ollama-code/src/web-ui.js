@@ -651,6 +651,36 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 
   .lightbox img { max-width: 92vw; max-height: 86vh; border-radius: 12px; box-shadow: var(--shadow); }
 
+  /* Browser Control Panel & Inline Screenshot Cards */
+  .tb-icon.has-live { position: relative; }
+  .tb-icon.has-live::after {
+    content: ""; position: absolute; right: 4px; top: 4px;
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--success); box-shadow: 0 0 6px var(--success);
+  }
+  .browser-shot-box {
+    border: 1px solid var(--border); border-radius: 10px; overflow: hidden;
+    background: var(--bg); position: relative; min-height: 120px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .browser-shot-box img {
+    width: 100%; max-height: 220px; object-fit: cover; object-position: top;
+    display: block; cursor: zoom-in;
+  }
+  .tool-shot-img {
+    margin-top: 8px; width: 100%; max-width: 420px; max-height: 220px;
+    object-fit: cover; object-position: top; border-radius: 8px;
+    border: 1px solid var(--border); cursor: zoom-in; display: block;
+  }
+  .browser-tab-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding: 6px 8px; border-radius: 7px; border: 1px solid transparent;
+    cursor: pointer; font-size: 12px; color: var(--text-muted);
+  }
+  .browser-tab-row:hover { background: var(--surface-2); color: var(--text); }
+  .browser-tab-row.active { background: var(--surface-2); border-color: var(--border-strong); color: var(--text); }
+  .browser-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+
   @media (max-width: 680px) {
     .speed-pill .spark, .speed-pill .sp-tok { display: none; }
     .tb-pill-btn span.lbl { display: none; }
@@ -667,6 +697,9 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       </button>
       <button class="tb-icon" id="btnDrawerFiles" title="Файлы и папки компьютера (⊞)">
         <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><path d="M17.5 14v7M14 17.5h7"/></svg>
+      </button>
+      <button class="tb-icon" id="btnDrawerBrowser" title="Управление браузером и сайтами (🌐)">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
       </button>
       <button class="tb-icon" id="btnPalette" title="Быстрый поиск и команды (Ctrl+K)">
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.5" y2="16.5"/></svg>
@@ -771,6 +804,9 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
           <button class="pop-item" data-q="Создай на рабочем столе папку Проект и внутри файл заметки.txt с текстом Привет!">
             <span>📁 Создать папку и файл</span>
           </button>
+          <button class="pop-item" data-q="Зайди в браузер, найди свежие новости технологий и кратко расскажи главное">
+            <span>🌐 Найти информацию в браузере</span>
+          </button>
           <button class="pop-item" data-q="Покажи список файлов и папок в текущей рабочей папке">
             <span>📋 Показать файлы в папке</span>
           </button>
@@ -830,6 +866,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     <div class="pop-div"></div>
     <div class="section-lbl"><span>Управление и скорость</span></div>
     <button class="btn" id="dlBench">⚡ Тест скорости модели (Консоль vs Агент)</button>
+    <button class="btn" id="dlBrowser">🌐 Управление браузером</button>
     <button class="btn" id="dlPull">↓ Скачать модель Ollama / Vision</button>
     <button class="btn" id="dlPerm">🛡 Права доступа к компьютеру</button>
     <button class="btn" id="dlRefresh">↻ Переподключиться к Ollama</button>
@@ -886,6 +923,54 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     </div>
     <button class="btn btn-sm btn-primary" id="feSetWorkspace">✓ Сделать текущей рабочей папкой</button>
     <div id="feList" style="display:flex;flex-direction:column;gap:2px"></div>
+  </div>
+</aside>
+
+<!-- RIGHT DRAWER (🌐 Live Browser Controller & Screenshot Preview) -->
+<aside class="drawer right" id="drawerBrowser" style="width:390px">
+  <div class="drawer-head">
+    <span>🌐 Управление браузером</span>
+    <button class="tb-icon" id="closeBrowser">✕</button>
+  </div>
+  <div class="drawer-body">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <span class="pill" id="brStatusPill">Не запущен</span>
+      <div style="display:flex;align-items:center;gap:6px">
+        <label style="font-size:11.5px;color:var(--text-muted);display:flex;align-items:center;gap:4px;cursor:pointer" title="Запускать без видимого окна">
+          <input type="checkbox" id="brHeadlessChk" /> Фон
+        </label>
+        <button class="btn btn-sm btn-danger" id="brCloseBtn" style="display:none">Закрыть</button>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:5px">
+      <input class="input" id="brUrlInput" placeholder="https://example.com или запрос..." />
+      <button class="btn btn-sm btn-primary" id="brGoBtn">→</button>
+    </div>
+
+    <div style="display:flex;gap:5px;flex-wrap:wrap">
+      <button class="btn btn-sm" id="brBackBtn" title="Назад">←</button>
+      <button class="btn btn-sm" id="brFwdBtn" title="Вперёд">→</button>
+      <button class="btn btn-sm" id="brReloadBtn" title="Обновить">↻</button>
+      <button class="btn btn-sm" id="brShotBtn" title="Сделать скриншот страницы">📸 Скриншот</button>
+      <button class="btn btn-sm" id="brAttachShotBtn" title="Прикрепить скриншот браузера в чат">📎 В чат</button>
+    </div>
+
+    <div class="browser-shot-box" id="brShotBox">
+      <div style="font-size:12px;color:var(--text-soft);padding:18px;text-align:center">
+        Откройте любой сайт или попросите ИИ в чате — например: «зайди на github.com и найди популярные проекты»
+      </div>
+    </div>
+
+    <div class="section-lbl">
+      <span>Вкладки браузера</span>
+      <button class="btn btn-sm" id="brNewTabBtn">+ Вкладка</button>
+    </div>
+    <div id="brTabsList" style="display:flex;flex-direction:column;gap:3px"></div>
+
+    <div style="font-size:11px;color:var(--text-soft);line-height:1.45;border-top:1px solid var(--border);padding-top:10px">
+      ИИ умеет сам открывать сайты, искать в интернете, кликать, вводить текст, прокручивать страницы, переключать вкладки, загружать/скачивать файлы, выполнять JavaScript и делать скриншоты.
+    </div>
   </div>
 </aside>
 
@@ -1169,13 +1254,16 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   const closeDrawers = () => {
     document.getElementById('drawerLeft').classList.remove('open');
     document.getElementById('drawerFiles').classList.remove('open');
+    document.getElementById('drawerBrowser').classList.remove('open');
     document.getElementById('drawerBackdrop').classList.remove('show');
     document.getElementById('btnDrawerLeft').classList.remove('active');
     document.getElementById('btnDrawerFiles').classList.remove('active');
+    document.getElementById('btnDrawerBrowser').classList.remove('active');
   };
   document.getElementById('drawerBackdrop').addEventListener('click', closeDrawers);
   document.getElementById('closeLeft').addEventListener('click', closeDrawers);
   document.getElementById('closeFiles').addEventListener('click', closeDrawers);
+  document.getElementById('closeBrowser').addEventListener('click', closeDrawers);
 
   document.getElementById('btnDrawerLeft').addEventListener('click', () => {
     const isOpen = document.getElementById('drawerLeft').classList.contains('open');
@@ -1199,6 +1287,135 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   }
   document.getElementById('btnDrawerFiles').addEventListener('click', () => openFileExplorer());
   document.getElementById('btnPathTrigger').addEventListener('click', () => openFileExplorer(S.workspaceDir));
+
+  function openBrowserDrawer() {
+    const isOpen = document.getElementById('drawerBrowser').classList.contains('open');
+    closeDrawers();
+    if (!isOpen) {
+      document.getElementById('drawerBrowser').classList.add('open');
+      document.getElementById('drawerBackdrop').classList.add('show');
+      document.getElementById('btnDrawerBrowser').classList.add('active');
+      loadBrowserStatus();
+    }
+  }
+  document.getElementById('btnDrawerBrowser').addEventListener('click', openBrowserDrawer);
+  document.getElementById('dlBrowser').addEventListener('click', () => { closeDrawers(); openBrowserDrawer(); });
+
+  function renderBrowserDrawer(br) {
+    S.browser = br || { running: false };
+    document.getElementById('btnDrawerBrowser').classList.toggle('has-live', Boolean(S.browser.running));
+
+    const pill = document.getElementById('brStatusPill');
+    const closeBtn = document.getElementById('brCloseBtn');
+    const urlInp = document.getElementById('brUrlInput');
+    const hdChk = document.getElementById('brHeadlessChk');
+    const shotBox = document.getElementById('brShotBox');
+    const tabsBox = document.getElementById('brTabsList');
+
+    if (br?.running) {
+      pill.className = 'pill green';
+      pill.textContent = br.mode === 'cdp' ? '● Chrome/Edge активен' : '● HTTP-режим';
+      closeBtn.style.display = 'inline-flex';
+    } else {
+      pill.className = 'pill';
+      pill.textContent = 'Не запущен';
+      closeBtn.style.display = 'none';
+    }
+    if (typeof br?.headless === 'boolean') hdChk.checked = br.headless;
+    if (br?.url && document.activeElement !== urlInp) urlInp.value = br.url;
+
+    if (br?.lastScreenshot?.imageUrl) {
+      const imgUrl = br.lastScreenshot.imageUrl + '&t=' + (br.lastScreenshot.ts || Date.now());
+      shotBox.innerHTML = '<img src="' + esc(imgUrl) + '" alt="Скриншот браузера" title="Нажмите, чтобы увеличить" />';
+      shotBox.querySelector('img').addEventListener('click', () => openLightbox(imgUrl));
+    } else {
+      shotBox.innerHTML =
+        '<div style="font-size:12px;color:var(--text-soft);padding:18px;text-align:center">' +
+        (br?.running
+          ? 'Нажмите «📸 Скриншот», чтобы увидеть текущую страницу.'
+          : 'Введите адрес сайта выше или попросите ИИ в чате — например: «зайди на github.com и найди популярные проекты»') +
+        '</div>';
+    }
+
+    tabsBox.innerHTML = '';
+    const tabs = br?.tabs || [];
+    if (tabs.length === 0) {
+      tabsBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">Нет открытых вкладок</div>';
+    } else {
+      for (const t of tabs) {
+        const row = document.createElement('div');
+        row.className = 'browser-tab-row' + (t.active ? ' active' : '');
+        row.innerHTML =
+          '<span class="browser-tab-title" title="' + esc(t.url) + '">' + esc(t.title || t.url || 'Вкладка') + '</span>' +
+          '<button class="tab-close" title="Закрыть вкладку" style="opacity:.7">×</button>';
+        row.addEventListener('click', (e) => {
+          if (e.target.closest('.tab-close')) return;
+          runBrowserUiAction('switch_tab', { tab: t.index });
+        });
+        row.querySelector('.tab-close').addEventListener('click', (e) => {
+          e.stopPropagation();
+          runBrowserUiAction('close_tab', { tab: t.index });
+        });
+        tabsBox.appendChild(row);
+      }
+    }
+  }
+
+  async function loadBrowserStatus() {
+    try {
+      const res = await api('/api/browser/status');
+      renderBrowserDrawer(res.browser);
+    } catch {}
+  }
+
+  async function runBrowserUiAction(action, extra = {}) {
+    const pill = document.getElementById('brStatusPill');
+    pill.textContent = 'Выполняю...';
+    try {
+      const res = await api('/api/browser/action', { method: 'POST', body: { action, ...extra } });
+      renderBrowserDrawer(res.browser);
+      if (!res.ok && res.result?.error) {
+        alert(res.result.error);
+      }
+    } catch (err) {
+      alert('Ошибка браузера: ' + err.message);
+      await loadBrowserStatus();
+    }
+  }
+
+  document.getElementById('brGoBtn').addEventListener('click', () => {
+    const v = document.getElementById('brUrlInput').value.trim();
+    if (v) runBrowserUiAction('open', { url: v });
+  });
+  document.getElementById('brUrlInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const v = e.target.value.trim();
+      if (v) runBrowserUiAction('open', { url: v });
+    }
+  });
+  document.getElementById('brBackBtn').addEventListener('click', () => runBrowserUiAction('back'));
+  document.getElementById('brFwdBtn').addEventListener('click', () => runBrowserUiAction('forward'));
+  document.getElementById('brReloadBtn').addEventListener('click', () => runBrowserUiAction('reload'));
+  document.getElementById('brShotBtn').addEventListener('click', () => runBrowserUiAction('screenshot'));
+  document.getElementById('brNewTabBtn').addEventListener('click', () => runBrowserUiAction('new_tab', { url: 'about:blank' }));
+  document.getElementById('brCloseBtn').addEventListener('click', () => runBrowserUiAction('close'));
+  document.getElementById('brHeadlessChk').addEventListener('change', (e) => {
+    runBrowserUiAction('set_headless', { headless: e.target.checked });
+  });
+  document.getElementById('brAttachShotBtn').addEventListener('click', async () => {
+    try {
+      const res = await api('/api/browser/attach-shot', { method: 'POST', body: {} });
+      if (res.attachment) {
+        S.pendingAttachments.push(res.attachment);
+        renderPendingAtts();
+        closeDrawers();
+        msgInput.focus();
+      }
+    } catch (err) {
+      alert('Не удалось прикрепить скриншот: ' + err.message);
+    }
+  });
 
   // --- Tabs rendering ---
   function renderTabs() {
@@ -1283,6 +1500,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     S.sessions = s.sessions || [];
     S.activeSessionId = s.activeSessionId;
     S.activeMessages = s.activeMessages || [];
+    S.browser = s.browser || { running: false };
 
     renderChrome();
     renderTabs();
@@ -1296,6 +1514,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   }
 
   function renderChrome() {
+    document.getElementById('btnDrawerBrowser').classList.toggle('has-live', Boolean(S.browser?.running));
     // Bottom-left model badge
     const mName = !S.connected
       ? 'Ollama не запущена'
@@ -1654,16 +1873,30 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     const icons = {
       create_folder: '📁', write_file: '📄', edit_file: '✏️', move_file: '➜',
       copy_file: '❐', delete_file: '🗑', read_file: '📖', list_files: '📂',
-      search_files: '🔎', run_command: '💻',
+      search_files: '🔎', run_command: '💻', browser: '🌐',
     };
     const names = {
       create_folder: 'Папка создана', write_file: 'Файл записан', edit_file: 'Файл изменён',
       move_file: 'Перемещено', copy_file: 'Скопировано', delete_file: 'Удалено',
       read_file: 'Прочитан файл', list_files: 'Список файлов', search_files: 'Поиск', run_command: 'Команда ПК',
+      browser: 'Браузер',
+    };
+    const brActionIcons = {
+      open: '🌐', search: '🔎', snapshot: '📄', click: '🖱', hover: '👆', type: '⌨',
+      press: '⌨', select: '☑', upload: '📤', scroll: '📜', back: '←', forward: '→',
+      reload: '↻', wait: '⏳', screenshot: '📸', eval: '⚡', tabs: '📑', new_tab: '📑',
+      switch_tab: '📑', close_tab: '📑', cookies: '🍪', download: '⬇', close: '✕',
     };
     const card = document.createElement('div');
     card.className = 'tool-card' + (result.denied ? ' warn' : !result.ok ? ' err' : '');
-    const p = result.fullPath || preview?.targetPath || preview?.displayPath || '';
+    const isBr = call.name === 'browser';
+    const brSub = result.browserAction || call.arguments?.action || '';
+    const icon = isBr ? (brActionIcons[brSub] || '🌐') : (icons[call.name] || '🛠');
+    const title = isBr ? (preview?.summary || result.displayPath || 'Браузер') : (names[call.name] || call.name);
+    const badge = isBr ? ('browser:' + (brSub || 'act')) : call.name;
+    const p = isBr
+      ? (result.browserUrl || preview?.url || result.fullPath || '')
+      : (result.fullPath || preview?.targetPath || preview?.displayPath || '');
     const out = call.name === 'run_command' ? (result.output || '') : String(result.output || '').split('\\n')[0];
 
     let diffHtml = '';
@@ -1676,14 +1909,21 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       diffHtml += '</div>';
     }
 
+    const shotHtml = result.screenshotUrl
+      ? '<img class="tool-shot-img" src="' + esc(result.screenshotUrl) + '" alt="Скриншот страницы" title="Нажмите, чтобы увеличить" />'
+      : '';
+
     card.innerHTML =
       '<div class="tool-card-top">' +
-        '<div class="tool-card-left"><span class="tool-dot"></span><span>' + (icons[call.name] || '🛠') + ' ' + esc(names[call.name] || call.name) + '</span></div>' +
-        '<span class="pill">' + esc(call.name) + '</span>' +
+        '<div class="tool-card-left"><span class="tool-dot"></span><span>' + icon + ' ' + esc(title) + '</span></div>' +
+        '<span class="pill">' + esc(badge) + '</span>' +
       '</div>' +
       (p ? '<div class="tool-path">' + esc(p) + '</div>' : '') +
       (out ? '<div class="tool-out">' + esc(out) + '</div>' : '') +
+      shotHtml +
       diffHtml;
+    const shotImg = card.querySelector('.tool-shot-img');
+    if (shotImg) shotImg.addEventListener('click', () => openLightbox(result.screenshotUrl));
     return card;
   }
 
@@ -1769,6 +2009,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   // --- Interactive / Commands & @ Context Popovers ---
   const SLASH_CMDS = [
     { cmd: '/new', desc: 'Новая сессия чата', run: () => createNewSession() },
+    { cmd: '/browser', desc: 'Открыть панель управления браузером (🌐)', run: () => openBrowserDrawer() },
     { cmd: '/files', desc: 'Открыть проводник файлов ПК', run: () => openFileExplorer(S.workspaceDir) },
     { cmd: '/attach', desc: 'Прикрепить фото или любые файлы', run: () => fileInput.click() },
     { cmd: '/model', desc: 'Выбрать модель Ollama', run: () => openModelPopover() },
@@ -1941,6 +2182,9 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         } else if (ev === 'tool_result') {
           document.getElementById('composerStatus').textContent = '';
           a.tools.appendChild(buildToolCardEl(d.call, d.preview, d.result));
+          if (d.call?.name === 'browser') {
+            document.getElementById('btnDrawerBrowser').classList.add('has-live');
+          }
           scrollBottom();
         } else if (ev === 'notice') {
           const n = document.createElement('div');
@@ -1953,6 +2197,11 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
           const m = d.metrics || {};
           setSpeedHud({ tokPerSec: m.tokPerSec || 0, tokens: m.evalCount || 0, live: false });
           if (Array.isArray(d.sessions)) { S.sessions = d.sessions; renderTabs(); }
+          if (d.browser) {
+            S.browser = d.browser;
+            document.getElementById('btnDrawerBrowser').classList.toggle('has-live', Boolean(d.browser.running));
+            if (document.getElementById('drawerBrowser').classList.contains('open')) loadBrowserStatus();
+          }
           if (typeof d.undoCount === 'number') { S.undoCount = d.undoCount; renderChrome(); }
           const parts = [
             '<span class="sp-hi">⚡ ' + (Number(m.tokPerSec) || 0).toFixed(1) + ' ток/с</span>',

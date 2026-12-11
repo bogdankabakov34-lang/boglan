@@ -44,6 +44,7 @@ const VERSION = '1.0.0';
 const SLASH_COMMANDS = [
   '/help',
   '/web',
+  '/browser',
   '/attach',
   '/file',
   '/img',
@@ -192,7 +193,8 @@ OllamaCode v${VERSION} — быстрый локальный AI-агент по 
 
 function printSlashHelp() {
   const lines = [
-    `${paint.cyan('/web')}                     Открыть понятный визуальный интерфейс в браузере`,
+    `${paint.cyan('/web')}                     Открыть десктопный визуальный интерфейс`,
+    `${paint.cyan('/browser')} ${paint.gray('[url|close|headless|visible]')} Управление встроенным браузером`,
     `${paint.cyan('/attach')} ${paint.gray('<путь|clear>')}     Прикрепить фото, PDF, Word, Excel, ZIP или любой файл (также /img, /file)`,
     `${paint.cyan('/model')} ${paint.gray('[имя]')}             Выбрать модель Ollama (стрелки ↑/↓ + автопрогрев)`,
     `${paint.cyan('/pull')} ${paint.gray('<модель>')}           Скачать модель из Ollama (напр.: /pull qwen2.5-coder:7b)`,
@@ -625,6 +627,7 @@ async function runWebLauncher(opts) {
           : `${paint.gray('•')} Скопируйте ссылку выше и откройте её в любом браузере`,
         '',
         `  ${paint.green('●')} Минималистичный десктопный интерфейс в стиле OpenCode (вкладки, Тёмная / Светлая темы)`,
+        `  ${paint.green('●')} Полное управление реальным браузером (🌐 сайты, поиск, клики, ввод, вкладки, JS, скриншоты)`,
         `  ${paint.green('●')} Визуальный проводник файлов (⊞), команды / и контекст @, палитра Ctrl+K`,
         `  ${paint.green('●')} Скорость токенов в реальном времени (ток/с + живой график) и фото/файлы (Ctrl+V / +)`,
         `  ${paint.green('●')} Полное управление папками, файлами и командами компьютера`,
@@ -883,6 +886,42 @@ export async function runCli(argv = process.argv.slice(2)) {
           }
           openInBrowser(webHandle.url);
           console.log(`${paint.green('✓')} Визуальный интерфейс открыт: ${paint.bold(paint.cyan(webHandle.url))}`);
+          continue;
+        }
+
+        if (cmd === '/browser') {
+          const br = tools.getBrowser();
+          const sub = argStr.trim();
+          if (!sub || sub.toLowerCase() === 'status') {
+            const st = await br.getStatus();
+            console.log(
+              st.running
+                ? `${paint.green('✓')} Браузер активен (${st.mode}, ${st.headless ? 'фон' : 'окно'}): ${paint.cyan(st.url || 'about:blank')} | вкладок: ${st.tabs.length}`
+                : `${paint.gray('•')} Браузер пока не запущен (${st.executable ? `найден: ${st.executable}` : 'HTTP-режим'}). Напишите например: ${paint.cyan('/browser https://example.com')} или просто попросите ИИ зайти на любой сайт.`
+            );
+            continue;
+          }
+          if (sub.toLowerCase() === 'close' || sub.toLowerCase() === 'stop') {
+            await br.close();
+            console.log(`${paint.green('✓')} Браузер закрыт.`);
+            continue;
+          }
+          if (sub.toLowerCase() === 'headless') {
+            await br.setHeadless(true);
+            console.log(`${paint.green('✓')} Включён фоновый режим браузера (headless).`);
+            continue;
+          }
+          if (sub.toLowerCase() === 'visible' || sub.toLowerCase() === 'show') {
+            await br.setHeadless(false);
+            console.log(`${paint.green('✓')} Включён видимый режим окна браузера.`);
+            continue;
+          }
+          const res = await br.execute('open', { url: sub });
+          console.log(
+            res.ok
+              ? `${paint.green('✓')} ${res.summary} (${res.title || ''})`
+              : `${paint.red('✗')} ${res.error || 'Не удалось открыть страницу'}`
+          );
           continue;
         }
 
@@ -1410,6 +1449,7 @@ export async function runCli(argv = process.argv.slice(2)) {
     }
   } finally {
     if (webHandle) await webHandle.close().catch(() => {});
+    await tools.closeBrowser().catch(() => {});
     prompt.close();
     client.destroy();
   }

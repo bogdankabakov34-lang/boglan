@@ -260,11 +260,13 @@ export class PermissionManager {
   /**
    * Evaluate whether an operation is 'allow', 'ask', or 'deny'.
    *
-   * @param {'read'|'list'|'search'|'write'|'edit'|'mkdir'|'move'|'copy'|'delete'|'run'} action
-   * @param {{ targetPath?: string, secondaryPath?: string, command?: string }} context
+   * @param {'read'|'list'|'search'|'write'|'edit'|'mkdir'|'move'|'copy'|'delete'|'run'|'browser_read'|'browser_act'} action
+   * @param {{ targetPath?: string, secondaryPath?: string, command?: string, url?: string }} context
    */
   evaluate(action, context = {}) {
     const isReadOp = action === 'read' || action === 'list' || action === 'search';
+    const isBrowserRead = action === 'browser_read';
+    const isBrowserAct = action === 'browser_act';
     const isMutatingFileOp =
       action === 'write' || action === 'edit' || action === 'mkdir' || action === 'move' || action === 'copy';
     const isDeleteOp = action === 'delete';
@@ -294,6 +296,56 @@ export class PermissionManager {
         dangerous: true,
         insideWorkspace,
         resolvedPath: targetPath,
+      };
+    }
+
+    // Browser operations across permission modes
+    if (isBrowserRead || isBrowserAct) {
+      if (this.mode === PERMISSION_MODES.FULL_COMPUTER) {
+        return {
+          decision: 'allow',
+          reason: 'Полный доступ: управление браузером разрешено',
+          insideWorkspace: true,
+          resolvedPath: context.url || targetPath,
+        };
+      }
+      if (this.mode === PERMISSION_MODES.READ_ONLY) {
+        if (isBrowserRead) {
+          return {
+            decision: 'allow',
+            reason: 'Просмотр страниц в браузере разрешён',
+            insideWorkspace: true,
+            resolvedPath: context.url || targetPath,
+          };
+        }
+        return {
+          decision: 'deny',
+          reason: 'Режим «Только чтение»: интерактивные действия в браузере (клики, ввод, JS) отключены. Включите через /perm.',
+          insideWorkspace: true,
+          resolvedPath: context.url || targetPath,
+        };
+      }
+      if (isBrowserRead) {
+        return {
+          decision: 'allow',
+          reason: 'Просмотр и чтение страницы в браузере',
+          insideWorkspace: true,
+          resolvedPath: context.url || targetPath,
+        };
+      }
+      if (this.alwaysAllowedOps.has('browser_act')) {
+        return {
+          decision: 'allow',
+          reason: 'Управление браузером разрешено на сессию',
+          insideWorkspace: true,
+          resolvedPath: context.url || targetPath,
+        };
+      }
+      return {
+        decision: 'ask',
+        reason: 'Действие в браузере (клик, ввод текста, скрипт или загрузка)',
+        insideWorkspace: true,
+        resolvedPath: context.url || targetPath,
       };
     }
 

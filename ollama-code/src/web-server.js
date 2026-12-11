@@ -151,6 +151,7 @@ export async function startWebServer({
   think = false,
   port = 3456,
   version = '1.0.0',
+  browser = null,
 } = {}) {
   const sessionToken = crypto.randomBytes(24).toString('hex');
   const htmlPage = Buffer.from(buildWebUiHtml({ sessionToken, version }), 'utf8');
@@ -162,7 +163,7 @@ export async function startWebServer({
   let permissionConfirmed = Boolean(permMode);
 
   const undo = new UndoManager();
-  const tools = new ToolExecutor({ permissions, undoManager: undo });
+  const tools = new ToolExecutor({ permissions, undoManager: undo, browser });
 
   let discovery = await discoverOllama({ explicitHost });
   let client = discovery.client;
@@ -300,9 +301,9 @@ export async function startWebServer({
       return;
     }
 
-    // All /api/* endpoints require per-session token header
+    // All /api/* endpoints require per-session token header (or query token for <img> screenshot loads)
     if (pathname.startsWith('/api/')) {
-      const token = req.headers['x-ollamacode-token'];
+      const token = req.headers['x-ollamacode-token'] || (pathname.startsWith('/api/browser/shot/') ? parsed.searchParams.get('token') : null);
       if (token !== sessionToken) {
         sendJson(res, 401, { error: 'Недействительный токен сессии.' });
         return;
@@ -310,8 +311,100 @@ export async function startWebServer({
     }
 
     try {
+      // GET /api/browser/shot/:id — serve browser screenshot PNG safely
+      if (req.method === 'GET' && pathname.startsWith('/api/browser/shot/')) {
+        const shotId = decodeURIComponent(pathname.slice('/api/browser/shot/'.length));
+        const shotPath = tools.browser?.getShotPath(shotId);
+        if (!shotPath || !fs.existsSync(shotPath)) {
+          sendJson(res, 404, { error: 'Скриншот не найден.' });
+          return;
+        }
+        const buf = await fsp.readFile(shotPath);
+        res.writeHead(200, {
+          'Content-Type': 'image/png',
+          'Content-Length': buf.length,
+          'Cache-Control': 'private, max-age=300',
+        });
+        res.end(buf);
+        return;
+      }
+
+      // GET /api/browser/status
+      if (req.method === 'GET' && pathname === '/api/browser/status') {
+        const st = await tools.getBrowser().getStatus();
+        if (st.lastScreenshot?.id) {
+          st.lastScreenshot.imageUrl = `/api/browser/shot/${encodeURIComponent(st.lastScreenshot.id)}?token=${sessionToken}`;
+        }
+        sendJson(res, 200, { ok: true, browser: st });
+        return;
+      }
+
+      // POST /api/browser/action — direct controls from Browser Drawer
+      if (req.method === 'POST' && pathname === '/api/browser/action') {
+        const body = await readJsonBody(req);
+        const br = tools.getBrowser();
+        if (body.action === 'set_headless') {
+          await br.setHeadless(Boolean(body.headless));
+          const st = await br.getStatus();
+          if (st.lastScreenshot?.id) {
+            st.lastScreenshot.imageUrl = `/api/browser/shot/${encodeURIComponent(st.lastScreenshot.id)}?token=${sessionToken}`;
+          }
+          sendJson(res, 200, { ok: true, browser: st });
+          return;
+        }
+        const execRes = await br.execute(body.action || 'snapshot', body, {
+          resolvePath: (p) => permissions.resolveTargetPath(p),
+        });
+        // Auto-refresh screenshot preview in CDP mode after user-triggered navigation from drawer
+        if (execRes.ok && br.mode === 'cdp' && ['open', 'search', 'back', 'forward', 'reload', 'new_tab', 'switch_tab'].includes(execRes.action)) {
+          await br.execute('screenshot', {}).catch(() => {});
+        }
+        const st = await br.getStatus();
+        if (st.lastScreenshot?.id) {
+          st.lastScreenshot.imageUrl = `/api/browser/shot/${encodeURIComponent(st.lastScreenshot.id)}?token=${sessionToken}`;
+        }
+        const { imageBase64: _img, ...cleanRes } = execRes;
+        sendJson(res, 200, { ok: execRes.ok, result: cleanRes, browser: st });
+        return;
+      }
+
+      // POST /api/browser/attach-shot — capture/attach current browser screenshot directly to chat composer
+      if (req.method === 'POST' && pathname === '/api/browser/attach-shot') {
+        const br = tools.getBrowser();
+        let shotPath = br.lastScreenshot?.path || null;
+        if (!shotPath || !fs.existsSync(shotPath)) {
+          const cap = await br.execute('screenshot', {});
+          if (!cap.ok || !cap.path) {
+            sendJson(res, 400, { error: cap.error || 'Не удалось сделать скриншот браузера.' });
+            return;
+          }
+          shotPath = cap.path;
+        }
+        const processed = await processDiskFile(shotPath);
+        const clientView = storeAttachment(processed);
+        sendJson(res, 200, {
+          ok: true,
+          attachment: {
+            ...clientView,
+            previewDataUrl:
+              processed.kind === 'image' && processed.base64
+                ? `data:${processed.mimeType || 'image/png'};base64,${processed.base64}`
+                : null,
+          },
+        });
+        return;
+      }
+
       // GET /api/state
       if (req.method === 'GET' && pathname === '/api/state') {
+        const br = tools.browser;
+        const browserSummary = {
+          running: Boolean(br && br.isRunning()),
+          mode: br ? br.mode : 'idle',
+          headless: br ? br.headless : false,
+          url: br ? br.currentUrl : '',
+          title: br ? br.currentTitle : '',
+        };
         sendJson(res, 200, {
           version,
           connected: Boolean(discovery.connected),
@@ -340,6 +433,7 @@ export async function startWebServer({
           sessions: serializeSessions(),
           activeSessionId: activeSession.id,
           activeMessages: activeSession.messages,
+          browser: browserSummary,
         });
         return;
       }
@@ -698,8 +792,12 @@ export async function startWebServer({
               });
             },
             onToolResult: ({ call, preview, result: toolRes }) => {
-              assistantRecord.tools.push({ call, preview, result: toolRes });
-              sendSse(res, 'tool_result', { call, preview, result: toolRes });
+              const { imageBase64: _rawB64, ...safeRes } = toolRes || {};
+              if (safeRes.screenshotId) {
+                safeRes.screenshotUrl = `/api/browser/shot/${encodeURIComponent(safeRes.screenshotId)}?token=${sessionToken}`;
+              }
+              assistantRecord.tools.push({ call, preview, result: safeRes });
+              sendSse(res, 'tool_result', { call, preview, result: safeRes });
             },
             onNotice: (msg) => {
               assistantRecord.notices.push(msg);
@@ -713,12 +811,19 @@ export async function startWebServer({
           });
 
           assistantRecord.metrics = result.metrics;
+          const brAfter = tools.browser;
           sendSse(res, 'done', {
             metrics: result.metrics,
             contextUsage: result.contextUsage,
             toolExecutions: result.toolExecutions,
             undoCount: undo.getHistory().length,
             sessions: serializeSessions(),
+            browser: {
+              running: Boolean(brAfter && brAfter.isRunning()),
+              mode: brAfter ? brAfter.mode : 'idle',
+              url: brAfter ? brAfter.currentUrl : '',
+              title: brAfter ? brAfter.currentTitle : '',
+            },
           });
         } catch (err) {
           if (err.name === 'AbortError') {
@@ -876,7 +981,9 @@ export async function startWebServer({
       return new Promise((resolve) => {
         if (activeAbortController) activeAbortController.abort();
         if (client) client.destroy();
-        server.close(() => resolve());
+        tools.closeBrowser().finally(() => {
+          server.close(() => resolve());
+        });
       });
     },
   };

@@ -23,7 +23,7 @@ export class AgentEngine {
     requestedProtocol = 'auto', // 'auto' | 'tag' | 'native'
     think = false,
     numCtx = 8192,
-    maxSteps = 8,
+    maxSteps = 14,
   }) {
     this.client = client;
     this.permissions = permissions;
@@ -297,21 +297,21 @@ export class AgentEngine {
           break;
         }
 
-        // ANTI-IDLE GUARD: Catch small models pretending "Готово, создал!" without calling any tool!
+        // ANTI-IDLE GUARD: Catch small models pretending "Готово, создал!" or "У меня нет интернета" without calling any tool!
         if (expectsAction && toolExecutions === 0 && !retriedForIdle && step < this.maxSteps) {
           retriedForIdle = true;
-          onNotice('Модель ответила текстом без реального действия — требую вызов инструмента на диске...');
+          onNotice('Модель ответила текстом без реального действия — требую вызов инструмента...');
           const nudge =
             this.activeProtocol === 'native'
-              ? 'ОШИБКА: Ты не вызвал ни одного инструмента — на диске НИЧЕГО не создано и не изменено! Не описывай словами, а прямо сейчас вызови реальный инструмент (create_folder, write_file, edit_file, delete_file, move_file, copy_file, list_files, run_command) для выполнения запроса пользователя.'
-              : 'ОШИБКА: Ты не вывел ни одного тега — на диске НИЧЕГО не создано и не изменено! Прямо сейчас выведи только рабочий тег без ``` (например: <mkdir path="папка" /> или <write path="файл.txt">\nтекст\n</write> или <run>команда</run>).';
+              ? 'ОШИБКА: Ты не вызвал ни одного инструмента — на ПК и в браузере НИЧЕГО не создано и не выполнено! У тебя ЕСТЬ полный доступ к ПК и реальному браузеру (инструмент browser). Прямо сейчас вызови нужный инструмент (browser, create_folder, write_file, edit_file, delete_file, move_file, copy_file, list_files, run_command) для выполнения запроса.'
+              : 'ОШИБКА: Ты не вывел ни одного тега — на ПК и в браузере НИЧЕГО не создано и не выполнено! У тебя ЕСТЬ полный доступ к ПК и браузеру. Прямо сейчас выведи только рабочий тег без ``` (например: <browser action="open" url="https://..." /> или <browser action="search" query="..." /> или <mkdir path="папка" /> или <write path="файл.txt">\nтекст\n</write>).';
           this.context.appendUser(nudge);
           continue;
         }
 
         if (expectsAction && toolExecutions === 0 && retriedForIdle) {
           onNotice(
-            'Внимание: модель не вызвала ни одного инструмента — файлы и папки на диске НЕ изменены. Попробуйте /protocol tag или другую модель через /model.'
+            'Внимание: модель не вызвала ни одного инструмента — действие не выполнено. Попробуйте /protocol tag или другую модель через /model.'
           );
         }
         break;
@@ -319,9 +319,12 @@ export class AgentEngine {
 
       // Execute each requested tool call with permission checks
       let repeatedLoopDetected = false;
+      const REPEATABLE_BROWSER_ACTIONS = new Set(['scroll', 'wait', 'snapshot', 'back', 'forward', 'reload', 'press', 'click']);
       for (const call of allCalls) {
+        const isRepeatableBrowser =
+          call.name === 'browser' && REPEATABLE_BROWSER_ACTIONS.has(String(call.arguments?.action || '').toLowerCase());
         const sig = `${call.name}:${JSON.stringify(call.arguments)}`;
-        if (lastCallSignatures.has(sig)) {
+        if (!isRepeatableBrowser && lastCallSignatures.has(sig)) {
           repeatedLoopDetected = true;
           const loopMsg = `Инструмент ${call.name} с этими же аргументами уже выполнялся на этом шаге. Подведи итог для пользователя или выбери другое действие.`;
           this.context.appendToolResult({
@@ -340,6 +343,7 @@ export class AgentEngine {
           targetPath: preview.targetPath,
           secondaryPath: preview.secondaryPath,
           command: preview.command,
+          url: preview.url,
         });
 
         let permitted = false;
@@ -427,6 +431,14 @@ export class AgentEngine {
           toolCallId: call.id,
           output: execResult.output,
         });
+
+        // If a Vision-capable model took a browser screenshot, attach the visual PNG so it can literally SEE the webpage!
+        if (call.name === 'browser' && execResult.ok && execResult.imageBase64 && this.model?.supportsVision) {
+          this.context.appendUser(
+            `[Скриншот страницы браузера ${execResult.browserUrl || ''} для визуального анализа]`,
+            [execResult.imageBase64]
+          );
+        }
       }
 
       if (repeatedLoopDetected && step >= this.maxSteps - 1) {

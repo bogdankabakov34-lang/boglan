@@ -396,10 +396,12 @@ export function renderToolStatusLine({ call, preview, result }) {
     search_files: c.secondary,
     delete_file: c.danger,
     run_command: c.warning,
+    browser: c.secondary,
   };
   const toolColor = toolColors[call.name] || c.primary;
   const firstLine = (result.output || '').split('\n')[0];
-  const badge = paint.badge(call.name, toolColor);
+  const badgeName = call.name === 'browser' && result.browserAction ? `browser:${result.browserAction}` : call.name;
+  const badge = paint.badge(badgeName, toolColor);
   const shownPath = result.fullPath || preview.displayPath || '';
   const target = shownPath ? ` ${paint.bold(paint.text(shownPath))}` : '';
   return `  ${icon} ${badge}${target} ${c.border}—${c.reset} ${paint.gray(firstLine)}`;

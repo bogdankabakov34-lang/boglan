@@ -150,6 +150,64 @@ export const NATIVE_TOOLS = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'browser',
+      description:
+        'Control real web browser to visit any site and perform any web action: open, search, snapshot, click, type, press, hover, select, upload, scroll, back, forward, reload, wait, screenshot, eval (JS), tabs, new_tab, switch_tab, close_tab, cookies, download, close',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: [
+              'open',
+              'search',
+              'snapshot',
+              'click',
+              'type',
+              'press',
+              'hover',
+              'select',
+              'upload',
+              'scroll',
+              'back',
+              'forward',
+              'reload',
+              'wait',
+              'screenshot',
+              'eval',
+              'tabs',
+              'new_tab',
+              'switch_tab',
+              'close_tab',
+              'cookies',
+              'download',
+              'close',
+            ],
+          },
+          url: { type: 'string' },
+          query: { type: 'string' },
+          engine: { type: 'string' },
+          ref: { type: 'integer' },
+          selector: { type: 'string' },
+          text: { type: 'string' },
+          value: { type: 'string' },
+          key: { type: 'string' },
+          direction: { type: 'string' },
+          amount: { type: 'integer' },
+          code: { type: 'string' },
+          path: { type: 'string' },
+          tab: { type: 'integer' },
+          submit: { type: 'boolean' },
+          full_page: { type: 'boolean' },
+          ms: { type: 'integer' },
+        },
+        required: ['action'],
+      },
+    },
+  },
 ];
 
 const KNOWN_TOOL_NAMES = new Set(NATIVE_TOOLS.map((t) => t.function.name));
@@ -169,34 +227,28 @@ export function buildSystemPrompt({ protocol = 'native', mode = 'agent', workspa
 
   if (protocol === 'native') {
     return [
-      'Ты — локальный AI-агент с полным доступом к файлам, папкам и системе ПК. Отвечай кратко на языке пользователя.',
+      'Ты — локальный AI-агент с полным доступом к ПК и реальному браузеру. Отвечай кратко на языке пользователя.',
       envLine,
       'ПРАВИЛА:',
-      '- Для любых действий с файлами, папками и командами ОС ОБЯЗАТЕЛЬНО вызывай инструменты (tools).',
-      '- НИКОГДА не пиши «готово / создал / сделал», если не вызвал инструмент и не получил результат!',
-      '- На обычные вопросы отвечай текстом. Перед edit_file сначала вызывай read_file.',
+      '- Для файлов, папок, команд ОС и сайтов/поиска в браузере ОБЯЗАТЕЛЬНО вызывай инструменты (tools, включая browser).',
+      '- В браузере используй номера элементов [ref] из snapshot для click/type/hover/select или eval для JS.',
+      '- НИКОГДА не пиши «готово / создал / зашёл», если не вызвал инструмент и не получил результат! Перед edit_file вызывай read_file.',
     ].join('\n');
   }
 
-  // Fast Tag Protocol with 2 concrete examples so even 3B non-tool models ALWAYS emit real tags!
+  // Fast Tag Protocol with concrete examples so even 3B non-tool models ALWAYS emit real tags!
   return [
-    'Ты — локальный AI-агент с полным доступом к файлам, папкам и системе компьютера. Отвечай кратко на языке пользователя.',
+    'Ты — AI-агент с доступом к ПК и браузеру. Отвечай кратко на языке пользователя.',
     envLine,
-    'Для ЛЮБЫХ действий на ПК выводи теги напрямую (без ```):',
-    '<mkdir path="путь" />',
-    '<write path="файл">\nтекст файла\n</write>',
-    '<edit path="файл">\n<old>\nстарый текст\n</old>\n<new>\nновый текст\n</new>\n</edit>',
-    '<read path="файл" start="1" end="150" />',
-    '<move from="откуда" to="куда" />',
-    '<copy from="откуда" to="куда" />',
-    '<delete path="путь" />',
-    '<ls path="." />',
-    '<grep query="текст" path="." />',
+    'Для действий на ПК и в браузере выводи теги (без ```):',
+    '<mkdir path="путь" /> | <delete path="путь" /> | <ls path="." /> | <grep query="текст" path="." />',
+    '<move from="откуда" to="куда" /> | <copy from="откуда" to="куда" /> | <read path="файл" start="1" end="150" />',
+    '<write path="файл">\nтекст\n</write>',
+    '<edit path="файл">\n<old>\nстарый\n</old>\n<new>\nновый\n</new>\n</edit>',
     '<run>команда</run>',
-    'Примеры:',
-    'Запрос: создай папку test -> <mkdir path="test" />',
-    'Запрос: создай файл note.txt с текстом Привет -> <write path="note.txt">\nПривет\n</write>',
-    'ПРАВИЛО: НИКОГДА не говори «готово / создал», пока не вывел тег и не получил [Результат ...]. На обычные вопросы отвечай просто текстом.',
+    '<browser action="open|search|click|type|scroll|screenshot|eval|tabs|download" url="..." query="..." ref="1" value="..." />',
+    'Примеры: <mkdir path="test" /> | <browser action="search" query="новости" />',
+    'ПРАВИЛО: НЕ пиши «готово/нет интернета» без вызова тега и [Результат ...].',
   ].join('\n');
 }
 
@@ -226,6 +278,17 @@ export function detectActionIntent(userInput) {
   const text = userInput.trim().toLowerCase();
   if (!text || text.length > 600) return false;
 
+  // Direct web / browser action intents (URLs, domains, Russian/English browse/search/click verbs)
+  if (
+    /https?:\/\/\S+/i.test(text) ||
+    /(?:^|[\s,(])[\w-]+\.(?:com|ru|org|net|io|dev|ai|gg|tv|me|рф|su|ua|kz|by)(?:[\s/.,?!)]|$)/i.test(text) ||
+    /(?:^|[\s,.;:!?])(зайди\s+на|зайти\s+на|перейди\s+на|перейти\s+на|открой\s+сайт|открой\s+браузер|в\s+браузере|погугли|загугли|прогугли|найди\s+в\s+интернете|поищи\s+в\s+интернете|найди\s+на\s+сайте|сделай\s+скриншот|кликни|нажми\s+на\s+кнопк|прокрути\s+страниц|browse|visit\s+|open\s+website|search\s+online|google\s+|screenshot\s+)/i.test(
+      text
+    )
+  ) {
+    return true;
+  }
+
   // Exclude pure conceptual questions unless they also explicitly mention an action verb
   const explicitActionVerbs = [
     /(?:^|[\s,.;:!?])(создай|создать|сделай|сделать|запиши|записать|сохрани|сохранить|добавь|добавить|допиши|дописать|удали|удалить|убери|сотри|переименуй|переименовать|перемести|переместить|перенеси|скопируй|скопировать|измени|изменить|отредактируй|редактируй|поправь|исправь|перезапиши|прочитай|прочти|открой|открыть|запусти|запустить|выполни|выполнить|установи|скачай|очисти|покажи\s+(?:файлы|папк|содержимое|диск|процесс)|найди\s+(?:файл|папк))/i,
@@ -233,7 +296,7 @@ export function detectActionIntent(userInput) {
   ];
 
   const fileOrSystemNoun =
-    /(файл|папк|каталог|директор|текстов|документ|блокнот|рабоч\w*\s+стол|загрузк|диск|скрипт|код|програм|приложен|команд|терминал|консол|систем|процесс|проект|\.[a-z0-9]{1,5}\b|file|folder|dir|directory|desktop|txt|js|py|html|css|json|md|bat|sh)/i;
+    /(файл|папк|каталог|директор|текстов|документ|блокнот|рабоч\w*\s+стол|загрузк|диск|скрипт|код|програм|приложен|команд|терминал|консол|систем|процесс|проект|сайт|страниц|браузер|ссылк|\.[a-z0-9]{1,5}\b|file|folder|dir|directory|desktop|website|browser|page|txt|js|py|html|css|json|md|bat|sh)/i;
 
   const hasVerb = explicitActionVerbs.some((re) => re.test(text));
   if (!hasVerb) return false;
@@ -247,7 +310,7 @@ export function detectActionIntent(userInput) {
 }
 
 const EMPTY_TAGS = new Set(['read', 'ls', 'grep', 'delete', 'mkdir', 'move', 'copy']);
-const BLOCK_TAGS = new Set(['write', 'edit', 'run', 'tool', 'tool_call']);
+const BLOCK_TAGS = new Set(['write', 'edit', 'run', 'browser', 'tool', 'tool_call']);
 const ALL_TAGS = [...EMPTY_TAGS, ...BLOCK_TAGS];
 
 /**
@@ -349,6 +412,43 @@ function buildToolCallFromTag(tagName, attrs, body = '') {
           command: attrs.command || body.trim(),
         },
       };
+    case 'browser': {
+      const args = { ...attrs };
+      const bodyClean = stripOuterSingleNewlines(body).trim();
+      if (!args.action) {
+        if (args.url) args.action = 'open';
+        else if (args.query) args.action = 'search';
+        else if (args.code || bodyClean) args.action = 'eval';
+        else args.action = 'snapshot';
+      }
+      if (bodyClean) {
+        const act = String(args.action).toLowerCase();
+        if (act === 'eval' || act === 'js' || act === 'script') {
+          args.code = args.code || bodyClean;
+        } else if (act === 'type' || act === 'fill' || act === 'input') {
+          args.value = args.value ?? bodyClean;
+        } else if (act === 'open' || act === 'goto') {
+          args.url = args.url || bodyClean;
+        } else if (act === 'search') {
+          args.query = args.query || bodyClean;
+        }
+      }
+      if (args.ref !== undefined) args.ref = Number(String(args.ref).replace(/^\[|\]$/g, ''));
+      if (args.amount !== undefined) args.amount = Number(args.amount);
+      if (args.ms !== undefined) args.ms = Number(args.ms);
+      if (args.tab !== undefined) args.tab = Number(args.tab);
+      if (args.x !== undefined) args.x = Number(args.x);
+      if (args.y !== undefined) args.y = Number(args.y);
+      if (args.submit === 'true') args.submit = true;
+      if (args.full === 'true') args.full = true;
+      if (args.full_page === 'true') args.full_page = true;
+      if (args.double === 'true') args.double = true;
+      if (args.right === 'true') args.right = true;
+      return {
+        name: 'browser',
+        arguments: args,
+      };
+    }
     case 'edit': {
       const oldMatch = body.match(/<old>([\s\S]*?)<\/old>/i);
       const newMatch = body.match(/<new>([\s\S]*?)<\/new>/i);
@@ -408,8 +508,45 @@ function buildToolCallFromTag(tagName, attrs, body = '') {
   }
 }
 
+const BROWSER_ALIAS_DEFAULT_ACTION = {
+  browser: null,
+  web: 'open',
+  browse: 'open',
+  open_url: 'open',
+  open_website: 'open',
+  open_page: 'open',
+  visit: 'open',
+  navigate: 'open',
+  goto: 'open',
+  browser_open: 'open',
+  browser_goto: 'open',
+  browser_navigate: 'open',
+  web_search: 'search',
+  search_web: 'search',
+  google_search: 'search',
+  browser_search: 'search',
+  browser_snapshot: 'snapshot',
+  read_page: 'snapshot',
+  get_page: 'snapshot',
+  browser_click: 'click',
+  browser_type: 'type',
+  browser_fill: 'type',
+  browser_press: 'press',
+  browser_scroll: 'scroll',
+  browser_screenshot: 'screenshot',
+  take_screenshot: 'screenshot',
+  browser_eval: 'eval',
+  browser_js: 'eval',
+  browser_tabs: 'tabs',
+  browser_download: 'download',
+  browser_close: 'close',
+};
+
 export function normalizeToolAlias(name) {
   const n = String(name || '').trim().toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(BROWSER_ALIAS_DEFAULT_ACTION, n)) {
+    return 'browser';
+  }
   const aliases = {
     mkdir: 'create_folder',
     md: 'create_folder',
@@ -465,7 +602,7 @@ export function normalizeToolAlias(name) {
  * Normalize messy argument names that 3B-10B models often invent
  * (e.g. file_path/directory/folder/text/cmd/src/dst -> path/content/command/from/to).
  */
-export function normalizeToolArguments(toolName, rawArgs = {}) {
+export function normalizeToolArguments(toolName, rawArgs = {}, originalToolName = '') {
   const src = rawArgs && typeof rawArgs === 'object' ? { ...rawArgs } : {};
   const firstDefined = (...vals) => {
     for (const v of vals) {
@@ -527,6 +664,34 @@ export function normalizeToolArguments(toolName, rawArgs = {}) {
     if (cmd !== undefined) src.command = String(cmd);
   }
 
+  if (toolName === 'browser') {
+    const origLower = String(originalToolName || '').trim().toLowerCase();
+    const inferredAction = BROWSER_ALIAS_DEFAULT_ACTION[origLower];
+    if (!src.action && inferredAction) {
+      src.action = inferredAction;
+    }
+    const u = firstDefined(src.url, src.href, src.link, src.site, src.website, src.address);
+    if (u !== undefined) src.url = String(u);
+    const q = firstDefined(src.query, src.q, src.search);
+    if (q !== undefined) src.query = String(q);
+    const code = firstDefined(src.code, src.script, src.js, src.expression);
+    if (code !== undefined) src.code = String(code);
+    const refVal = firstDefined(src.ref, src.element, src.element_id, src.id, src.index);
+    if (refVal !== undefined && !Number.isNaN(Number(String(refVal).replace(/^\[|\]$/g, '')))) {
+      src.ref = Number(String(refVal).replace(/^\[|\]$/g, ''));
+    }
+    if (!src.action) {
+      if (src.url) src.action = 'open';
+      else if (src.query) src.action = 'search';
+      else if (src.code) src.action = 'eval';
+      else if (src.key) src.action = 'press';
+      else if (src.direction) src.action = 'scroll';
+      else if (src.value !== undefined && (src.ref !== undefined || src.selector)) src.action = 'type';
+      else if (src.ref !== undefined || src.selector) src.action = 'click';
+      else src.action = 'snapshot';
+    }
+  }
+
   return src;
 }
 
@@ -550,7 +715,7 @@ export function normalizeNativeToolCalls(nativeCalls = []) {
     normalized.push({
       id: tc.id || undefined,
       name: toolName,
-      arguments: normalizeToolArguments(toolName, args),
+      arguments: normalizeToolArguments(toolName, args, fn.name),
     });
   }
   return normalized;
@@ -590,7 +755,7 @@ export function extractFallbackToolCalls(rawText) {
       try { parsedArgs = JSON.parse(parsedArgs); } catch { parsedArgs = {}; }
     }
     if (parsedArgs && typeof parsedArgs === 'object') {
-      results.push({ name: normName, arguments: normalizeToolArguments(normName, parsedArgs) });
+      results.push({ name: normName, arguments: normalizeToolArguments(normName, parsedArgs, rawName) });
     }
   };
 
@@ -668,10 +833,14 @@ export class StreamingToolParser {
       this.state = 'TEXT';
       if (rest) this.onText(rest);
     } else if (this.state === 'BODY') {
-      this.truncatedTag = {
-        tag: this.currentTag,
-        attrs: this.currentAttrs,
-      };
+      if (this.currentTag === 'browser' && this.currentAttrs && (this.currentAttrs.action || this.currentAttrs.url || this.currentAttrs.query)) {
+        this._emitTagCall(this.currentTag, this.currentAttrs, this.currentBody + this.buf);
+      } else {
+        this.truncatedTag = {
+          tag: this.currentTag,
+          attrs: this.currentAttrs,
+        };
+      }
       this.buf = '';
       this.currentBody = '';
       this.state = 'TEXT';
