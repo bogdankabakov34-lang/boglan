@@ -1,6 +1,8 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
 import { spawn } from 'node:child_process';
 
 import {
@@ -16,7 +18,11 @@ import {
 import { ToolExecutor, UndoManager } from './tools.js';
 import { ContextManager } from './context.js';
 import { AgentEngine } from './agent.js';
-import { processAttachmentBuffer } from './attachments.js';
+import {
+  formatFileSize,
+  processAttachmentBuffer,
+  processDiskFile,
+} from './attachments.js';
 import { buildWebUiHtml } from './web-ui.js';
 
 const MAX_JSON_BODY = 75 * 1024 * 1024; // 75 MB (~50 MB file in base64)
@@ -68,20 +74,58 @@ function isAllowedHostHeader(hostHeader) {
   return /^127\.0\.0\.1(:\d+)?$/.test(clean) || /^localhost(:\d+)?$/.test(clean) || /^\[::1\](:\d+)?$/.test(clean);
 }
 
+function findWindowsAppBrowser() {
+  const candidates = [
+    path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
+  ];
+  for (const p of candidates) {
+    try {
+      if (p && fs.existsSync(p)) return p;
+    } catch {
+      // ignore
+    }
+  }
+  return null;
+}
+
 /**
- * Open a URL in the user's default system browser without blocking.
+ * Open the UI as a clean native-looking standalone Desktop App window (--app mode via Edge/Chrome),
+ * falling back seamlessly to the default system browser if no Chromium browser is found.
  */
 export function openInBrowser(url) {
   try {
     let child;
     if (process.platform === 'win32') {
-      child = spawn('cmd.exe', ['/c', 'start', '""', url], {
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-      });
+      const appBrowser = findWindowsAppBrowser();
+      if (appBrowser) {
+        child = spawn(
+          appBrowser,
+          [`--app=${url}`, '--window-size=1280,820', '--new-window'],
+          { detached: true, stdio: 'ignore', windowsHide: true }
+        );
+      } else {
+        child = spawn('cmd.exe', ['/c', 'start', '""', url], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+      }
     } else if (process.platform === 'darwin') {
-      child = spawn('open', [url], { detached: true, stdio: 'ignore' });
+      const macApps = [
+        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+        '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+      ];
+      const found = macApps.find((p) => fs.existsSync(p));
+      if (found) {
+        child = spawn(found, [`--app=${url}`, '--window-size=1280,820'], { detached: true, stdio: 'ignore' });
+      } else {
+        child = spawn('open', [url], { detached: true, stdio: 'ignore' });
+      }
     } else {
       child = spawn('xdg-open', [url], { detached: true, stdio: 'ignore' });
     }
@@ -94,7 +138,7 @@ export function openInBrowser(url) {
 }
 
 /**
- * Start the local loopback Web UI server powering OllamaCode's visual desktop interface.
+ * Start the local loopback Web UI server powering OllamaCode's native-style desktop interface.
  */
 export async function startWebServer({
   workspaceDir = process.cwd(),
@@ -119,7 +163,6 @@ export async function startWebServer({
 
   const undo = new UndoManager();
   const tools = new ToolExecutor({ permissions, undoManager: undo });
-  const context = new ContextManager({ numCtx: explicitCtx || 8192 });
 
   let discovery = await discoverOllama({ explicitHost });
   let client = discovery.client;
@@ -140,13 +183,32 @@ export async function startWebServer({
 
   activeModel = selectBestModel(explicitModel);
   const initialNumCtx = calculateOptimalNumCtx(activeModel, explicitCtx);
-  context.setNumCtx(initialNumCtx);
+
+  // Multi-session tabs registry! Each tab owns its own ContextManager & UI transcript.
+  const sessions = new Map();
+  let sessionSeq = 1;
+
+  const createSession = (title = null) => {
+    const id = `s_${crypto.randomBytes(5).toString('hex')}`;
+    const num = sessionSeq++;
+    const session = {
+      id,
+      title: title || (num === 1 ? 'Сессия' : `Сессия ${num}`),
+      createdAt: new Date().toISOString(),
+      context: new ContextManager({ numCtx: initialNumCtx }),
+      messages: [], // lightweight UI messages for seamless tab switching
+    };
+    sessions.set(id, session);
+    return session;
+  };
+
+  let activeSession = createSession('Сессия');
 
   const agent = new AgentEngine({
     client,
     permissions,
     tools,
-    context,
+    context: activeSession.context,
     model: activeModel,
     mode,
     requestedProtocol: protocol,
@@ -154,14 +216,41 @@ export async function startWebServer({
     numCtx: initialNumCtx,
   });
 
+  const switchToSession = (sessionId) => {
+    const target = sessions.get(sessionId);
+    if (!target) return null;
+    activeSession = target;
+    agent.context = activeSession.context;
+    agent.refreshWorkspacePrompt();
+    return activeSession;
+  };
+
+  const serializeSessions = () =>
+    Array.from(sessions.values()).map((s) => ({
+      id: s.id,
+      title: s.title,
+      createdAt: s.createdAt,
+      messageCount: s.messages.length,
+    }));
+
   // Warm up active model in VRAM immediately in background!
   if (discovery.connected && activeModel && client) {
     client.warmupModel(activeModel.name, initialNumCtx, '30m').catch(() => {});
   }
 
   const uploadedAttachments = new Map();
-  const pendingApprovals = new Map(); // requestId -> resolve(decision)
+  const pendingApprovals = new Map();
   let activeAbortController = null;
+
+  const storeAttachment = (processed) => {
+    uploadedAttachments.set(processed.id, processed);
+    while (uploadedAttachments.size > 60) {
+      const oldestKey = uploadedAttachments.keys().next().value;
+      uploadedAttachments.delete(oldestKey);
+    }
+    const { base64: _b, extractedText: _t, ...clientView } = processed;
+    return clientView;
+  };
 
   const refreshDiscovery = async ({ autoStart = false } = {}) => {
     if (client) client.destroy();
@@ -199,7 +288,7 @@ export async function startWebServer({
     const parsed = new URL(req.url || '/', 'http://127.0.0.1');
     const pathname = parsed.pathname;
 
-    // Serve single-page Web UI
+    // Serve single-page Desktop Web UI
     if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
@@ -211,7 +300,7 @@ export async function startWebServer({
       return;
     }
 
-    // All /api/* endpoints require per-session token header (blocks CSRF & cross-site access)
+    // All /api/* endpoints require per-session token header
     if (pathname.startsWith('/api/')) {
       const token = req.headers['x-ollamacode-token'];
       if (token !== sessionToken) {
@@ -241,8 +330,156 @@ export async function startWebServer({
           numCtx: agent.numCtx,
           think: agent.think,
           undoCount: undo.getHistory().length,
-          contextUsage: context.getUsageStats(),
+          undoHistory: undo.getHistory().slice(-15).reverse().map((u) => ({
+            id: u.id,
+            ts: u.ts,
+            action: u.action,
+            filePath: u.filePath,
+          })),
+          contextUsage: activeSession.context.getUsageStats(),
+          sessions: serializeSessions(),
+          activeSessionId: activeSession.id,
+          activeMessages: activeSession.messages,
         });
+        return;
+      }
+
+      // POST /api/sessions — create new session tab
+      if (req.method === 'POST' && pathname === '/api/sessions') {
+        const body = await readJsonBody(req);
+        const created = createSession(body.title || null);
+        switchToSession(created.id);
+        sendJson(res, 200, {
+          ok: true,
+          session: { id: created.id, title: created.title },
+          sessions: serializeSessions(),
+          activeSessionId: activeSession.id,
+          activeMessages: activeSession.messages,
+          contextUsage: activeSession.context.getUsageStats(),
+        });
+        return;
+      }
+
+      // POST /api/sessions/select — switch active session tab
+      if (req.method === 'POST' && pathname === '/api/sessions/select') {
+        const body = await readJsonBody(req);
+        const target = switchToSession(body.sessionId);
+        if (!target) {
+          sendJson(res, 404, { error: 'Сессия не найдена.' });
+          return;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          activeSessionId: activeSession.id,
+          activeMessages: activeSession.messages,
+          contextUsage: activeSession.context.getUsageStats(),
+          sessions: serializeSessions(),
+        });
+        return;
+      }
+
+      // POST /api/sessions/rename
+      if (req.method === 'POST' && pathname === '/api/sessions/rename') {
+        const body = await readJsonBody(req);
+        const s = sessions.get(body.sessionId);
+        if (s && typeof body.title === 'string' && body.title.trim()) {
+          s.title = body.title.trim().slice(0, 48);
+        }
+        sendJson(res, 200, { ok: true, sessions: serializeSessions() });
+        return;
+      }
+
+      // POST /api/sessions/delete — close a tab
+      if (req.method === 'POST' && pathname === '/api/sessions/delete') {
+        const body = await readJsonBody(req);
+        if (sessions.has(body.sessionId)) {
+          sessions.delete(body.sessionId);
+        }
+        if (sessions.size === 0) {
+          const fresh = createSession('Сессия');
+          switchToSession(fresh.id);
+        } else if (activeSession.id === body.sessionId) {
+          const next = Array.from(sessions.values())[sessions.size - 1];
+          switchToSession(next.id);
+        }
+        sendJson(res, 200, {
+          ok: true,
+          sessions: serializeSessions(),
+          activeSessionId: activeSession.id,
+          activeMessages: activeSession.messages,
+          contextUsage: activeSession.context.getUsageStats(),
+        });
+        return;
+      }
+
+      // GET /api/files?path=...&q=... — visual File Explorer & @context autocomplete
+      if (req.method === 'GET' && pathname === '/api/files') {
+        const rawPath = parsed.searchParams.get('path') || permissions.workspaceDir;
+        const query = (parsed.searchParams.get('q') || '').trim().toLowerCase();
+        const absDir = permissions.resolveTargetPath(rawPath);
+
+        let entries = [];
+        try {
+          const dirents = await fsp.readdir(absDir, { withFileTypes: true });
+          const filtered = dirents.filter((d) => {
+            if (d.name === 'node_modules' || d.name === '.git') return false;
+            if (query && !d.name.toLowerCase().includes(query)) return false;
+            return true;
+          });
+          filtered.sort((a, b) => {
+            if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1;
+            return a.name.localeCompare(b.name);
+          });
+
+          for (const d of filtered.slice(0, 120)) {
+            const full = path.join(absDir, d.name);
+            let sizeHuman = '';
+            if (!d.isDirectory()) {
+              try {
+                const st = await fsp.stat(full);
+                sizeHuman = formatFileSize(st.size);
+              } catch {
+                sizeHuman = '';
+              }
+            }
+            entries.push({
+              name: d.name,
+              path: full,
+              relPath: permissions.formatDisplayPath(full),
+              isDir: d.isDirectory(),
+              ext: d.isDirectory() ? '' : path.extname(d.name).toLowerCase(),
+              sizeHuman,
+            });
+          }
+        } catch (err) {
+          sendJson(res, 400, { error: `Не удалось открыть папку ${absDir}: ${err.message}` });
+          return;
+        }
+
+        const parentDir = path.dirname(absDir);
+        sendJson(res, 200, {
+          ok: true,
+          dir: absDir,
+          parent: parentDir !== absDir ? parentDir : null,
+          entries,
+        });
+        return;
+      }
+
+      // POST /api/attach-path — attach any file straight from disk (for @context & Visual File Explorer)
+      if (req.method === 'POST' && pathname === '/api/attach-path') {
+        const body = await readJsonBody(req);
+        if (!body.path || typeof body.path !== 'string') {
+          sendJson(res, 400, { error: 'Укажите путь к файлу.' });
+          return;
+        }
+        const abs = permissions.resolveTargetPath(body.path);
+        const processed = await processDiskFile(abs);
+        const clientView = storeAttachment(processed);
+        if (processed.kind === 'image' && processed.base64) {
+          clientView.previewDataUrl = `data:${processed.mimeType || 'image/png'};base64,${processed.base64}`;
+        }
+        sendJson(res, 200, { ok: true, attachment: clientView });
         return;
       }
 
@@ -319,7 +556,7 @@ export async function startWebServer({
         return;
       }
 
-      // POST /api/upload (Images, PDF, DOCX, XLSX, PPTX, ZIP, Code, Text, ANY Binary File!)
+      // POST /api/upload
       if (req.method === 'POST' && pathname === '/api/upload') {
         const body = await readJsonBody(req);
         if (!body.dataBase64 || typeof body.dataBase64 !== 'string') {
@@ -333,16 +570,7 @@ export async function startWebServer({
           mimeType: body.mimeType || '',
           persistUpload: true,
         });
-
-        uploadedAttachments.set(processed.id, processed);
-        // Keep map bounded to 50 most recent attachments
-        while (uploadedAttachments.size > 50) {
-          const oldestKey = uploadedAttachments.keys().next().value;
-          uploadedAttachments.delete(oldestKey);
-        }
-
-        // Return lightweight client descriptor (omit huge base64/extractedText echo)
-        const { base64: _b, extractedText: _t, ...clientView } = processed;
+        const clientView = storeAttachment(processed);
         sendJson(res, 200, { ok: true, attachment: clientView });
         return;
       }
@@ -350,8 +578,11 @@ export async function startWebServer({
       // POST /api/chat (SSE Streaming with Real-Time Token/Sec Speed!)
       if (req.method === 'POST' && pathname === '/api/chat') {
         const body = await readJsonBody(req);
+        if (body.sessionId && sessions.has(body.sessionId)) {
+          switchToSession(body.sessionId);
+        }
         if (!discovery.connected || !client) {
-          sendJson(res, 503, { error: 'Ollama не подключена. Запустите Ollama и нажмите ↻.' });
+          sendJson(res, 503, { error: 'Ollama не подключена. Запустите Ollama и нажмите обновить.' });
           return;
         }
         if (!agent.model) {
@@ -364,6 +595,42 @@ export async function startWebServer({
         const attachments = attachmentIds
           .map((id) => uploadedAttachments.get(id))
           .filter(Boolean);
+
+        // Auto-title first message of a default-named session!
+        if (activeSession.messages.length === 0 && /^Сессия(\s+\d+)?$/.test(activeSession.title) && messageText.trim()) {
+          const shortTitle = messageText.trim().replace(/\s+/g, ' ').slice(0, 28);
+          activeSession.title = shortTitle.length < messageText.trim().length ? `${shortTitle}…` : shortTitle;
+        }
+
+        const uiUserAtts = attachments.map((a) => ({
+          id: a.id,
+          kind: a.kind,
+          name: a.name,
+          ext: a.ext,
+          summary: a.summary,
+          sizeHuman: a.sizeHuman,
+          previewDataUrl:
+            a.kind === 'image' && a.base64 && a.base64.length < 4 * 1024 * 1024
+              ? `data:${a.mimeType || 'image/png'};base64,${a.base64}`
+              : null,
+        }));
+
+        activeSession.messages.push({
+          role: 'user',
+          text: messageText,
+          attachments: uiUserAtts,
+        });
+
+        const assistantRecord = {
+          role: 'assistant',
+          model: agent.model.name,
+          text: '',
+          thinking: '',
+          tools: [],
+          notices: [],
+          metrics: null,
+        };
+        activeSession.messages.push(assistantRecord);
 
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
@@ -382,7 +649,12 @@ export async function startWebServer({
           }
         });
 
-        sendSse(res, 'start', { model: agent.model.name, protocol: agent.activeProtocol });
+        sendSse(res, 'start', {
+          model: agent.model.name,
+          protocol: agent.activeProtocol,
+          sessionId: activeSession.id,
+          sessionTitle: activeSession.title,
+        });
 
         try {
           const result = await agent.runTurn(messageText, {
@@ -392,9 +664,11 @@ export async function startWebServer({
               sendSse(res, 'progress', prog);
             },
             onThinking: (chunk) => {
+              assistantRecord.thinking += chunk;
               sendSse(res, 'thinking', { chunk });
             },
             onText: (chunk) => {
+              assistantRecord.text += chunk;
               sendSse(res, 'text', { chunk });
             },
             onToolStart: (info) => {
@@ -424,34 +698,41 @@ export async function startWebServer({
               });
             },
             onToolResult: ({ call, preview, result: toolRes }) => {
+              assistantRecord.tools.push({ call, preview, result: toolRes });
               sendSse(res, 'tool_result', { call, preview, result: toolRes });
             },
             onNotice: (msg) => {
+              assistantRecord.notices.push(msg);
               sendSse(res, 'notice', { message: msg });
             },
             onCompacted: ({ before, after }) => {
-              sendSse(res, 'notice', {
-                message: `Автосжатие контекста для сохранения скорости: ~${before} → ~${after} токенов`,
-              });
+              const msg = `Автосжатие контекста для сохранения скорости: ~${before} → ~${after} токенов`;
+              assistantRecord.notices.push(msg);
+              sendSse(res, 'notice', { message: msg });
             },
           });
 
+          assistantRecord.metrics = result.metrics;
           sendSse(res, 'done', {
             metrics: result.metrics,
             contextUsage: result.contextUsage,
             toolExecutions: result.toolExecutions,
             undoCount: undo.getHistory().length,
+            sessions: serializeSessions(),
           });
         } catch (err) {
           if (err.name === 'AbortError') {
+            assistantRecord.notices.push('Генерация остановлена пользователем.');
             sendSse(res, 'notice', { message: 'Генерация остановлена пользователем.' });
             sendSse(res, 'done', {
               metrics: { tokPerSec: 0, evalCount: 0, ttftMs: 0 },
-              contextUsage: context.getUsageStats(),
+              contextUsage: activeSession.context.getUsageStats(),
               toolExecutions: 0,
               undoCount: undo.getHistory().length,
+              sessions: serializeSessions(),
             });
           } else {
+            assistantRecord.notices.push(err.message);
             sendSse(res, 'error', { message: err.message });
           }
         } finally {
@@ -463,9 +744,7 @@ export async function startWebServer({
 
       // POST /api/abort
       if (req.method === 'POST' && pathname === '/api/abort') {
-        if (activeAbortController) {
-          activeAbortController.abort();
-        }
+        if (activeAbortController) activeAbortController.abort();
         sendJson(res, 200, { ok: true });
         return;
       }
@@ -482,7 +761,7 @@ export async function startWebServer({
         return;
       }
 
-      // POST /api/pull (SSE model download with live progress!)
+      // POST /api/pull
       if (req.method === 'POST' && pathname === '/api/pull') {
         const body = await readJsonBody(req);
         if (!client) {
@@ -532,8 +811,9 @@ export async function startWebServer({
 
       // POST /api/clear
       if (req.method === 'POST' && pathname === '/api/clear') {
-        context.clear();
-        sendJson(res, 200, { ok: true });
+        activeSession.context.clear();
+        activeSession.messages = [];
+        sendJson(res, 200, { ok: true, sessions: serializeSessions() });
         return;
       }
 
@@ -546,7 +826,7 @@ export async function startWebServer({
         const bench = await client.runSpeedBenchmark({
           model: agent.model.name,
           numCtx: agent.numCtx,
-          systemPrompt: context.systemPrompt,
+          systemPrompt: activeSession.context.systemPrompt,
         });
         sendJson(res, 200, { ok: true, model: agent.model.name, bench });
         return;
@@ -558,7 +838,6 @@ export async function startWebServer({
     }
   });
 
-  // Bind strictly to 127.0.0.1; fall back to ephemeral port if preferred port is busy
   const listenOnPort = (p) =>
     new Promise((resolve, reject) => {
       const onError = (err) => {

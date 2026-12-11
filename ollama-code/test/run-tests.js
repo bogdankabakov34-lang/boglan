@@ -999,7 +999,41 @@ describe('Visual Desktop Web UI & SSE Backend (startWebServer)', () => {
       assert.ok(sseText.includes('event: done'));
       assert.equal(fs.existsSync(path.join(tmp, 'test-folder')), true);
 
-      // 5. Undo works via /api/undo
+      // 5. Multi-session tabs (create, switch, close) & Visual File Explorer + attach-path
+      const newSessRes = await fetch(`${web.url}/api/sessions`, { method: 'POST', headers, body: '{}' });
+      const newSessJson = await newSessRes.json();
+      assert.equal(newSessJson.ok, true);
+      assert.equal(newSessJson.sessions.length, 2);
+      assert.equal(newSessJson.activeMessages.length, 0);
+
+      // Switch back to first session and confirm messages persisted
+      const firstId = newSessJson.sessions[0].id;
+      const selRes = await fetch(`${web.url}/api/sessions/select`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ sessionId: firstId }),
+      });
+      const selJson = await selRes.json();
+      assert.ok(selJson.activeMessages.length >= 2);
+
+      // Visual file explorer sees test-folder + a real file we write
+      await fsp.writeFile(path.join(tmp, 'sample.txt'), 'Контекст из файла!', 'utf8');
+      const filesRes = await fetch(`${web.url}/api/files?path=${encodeURIComponent(tmp)}`, { headers });
+      const filesJson = await filesRes.json();
+      assert.equal(filesJson.ok, true);
+      assert.ok(filesJson.entries.some((e) => e.name === 'test-folder' && e.isDir));
+      assert.ok(filesJson.entries.some((e) => e.name === 'sample.txt' && !e.isDir));
+
+      const attPathRes = await fetch(`${web.url}/api/attach-path`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ path: path.join(tmp, 'sample.txt') }),
+      });
+      const attPathJson = await attPathRes.json();
+      assert.equal(attPathJson.ok, true);
+      assert.equal(attPathJson.attachment.name, 'sample.txt');
+
+      // 6. Undo works via /api/undo
       const undoRes = await fetch(`${web.url}/api/undo`, { method: 'POST', headers });
       const undoJson = await undoRes.json();
       assert.equal(undoJson.ok, true);
