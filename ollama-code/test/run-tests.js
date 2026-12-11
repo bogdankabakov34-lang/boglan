@@ -48,6 +48,17 @@ import {
 import { buildWebUiHtml } from '../src/web-ui.js';
 import { startWebServer } from '../src/web-server.js';
 import {
+  IMAGE_GEN_MODELS,
+  MODEL_CATEGORIES,
+  MODEL_LIBRARY,
+  shouldShowContextMemoryWarning,
+} from '../src/models-catalog.js';
+import {
+  ImageGenManager,
+  extractZipBufferToDir,
+  selectSdReleaseAsset,
+} from '../src/image-gen.js';
+import {
   StreamingMarkdownRenderer,
   THEMES,
   getTheme,
@@ -1500,5 +1511,289 @@ describe('Full Browser Control (CDP WebSocket, HTTP Fallback, Protocol & Web API
     }
   });
 });
+
+// Helper: build a real minimal ZIP buffer (method 0 stored + method 8 deflate) for testing extractZipBufferToDir
+function makeTestZipBuffer(entries) {
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+
+  for (const e of entries) {
+    const nameBuf = Buffer.from(e.name, 'utf8');
+    const rawBuf = Buffer.from(e.data || '');
+    const compMethod = e.deflate ? 8 : 0;
+    const compBuf = e.deflate ? zlib.deflateRawSync(rawBuf) : rawBuf;
+
+    // Local file header (30 bytes + name)
+    const lh = Buffer.alloc(30);
+    lh.writeUInt32LE(0x04034b50, 0);
+    lh.writeUInt16LE(20, 4);
+    lh.writeUInt16LE(0, 6);
+    lh.writeUInt16LE(compMethod, 8);
+    lh.writeUInt32LE(0, 14);
+    lh.writeUInt32LE(compBuf.length, 18);
+    lh.writeUInt32LE(rawBuf.length, 22);
+    lh.writeUInt16LE(nameBuf.length, 26);
+    lh.writeUInt16LE(0, 28);
+    localParts.push(lh, nameBuf, compBuf);
+
+    // Central directory header (46 bytes + name)
+    const ch = Buffer.alloc(46);
+    ch.writeUInt32LE(0x02014b50, 0);
+    ch.writeUInt16LE(20, 4);
+    ch.writeUInt16LE(20, 6);
+    ch.writeUInt16LE(0, 8);
+    ch.writeUInt16LE(compMethod, 10);
+    ch.writeUInt32LE(0, 16);
+    ch.writeUInt32LE(compBuf.length, 20);
+    ch.writeUInt32LE(rawBuf.length, 24);
+    ch.writeUInt16LE(nameBuf.length, 28);
+    ch.writeUInt16LE(0, 30);
+    ch.writeUInt16LE(0, 32);
+    ch.writeUInt32LE(offset, 42);
+    centralParts.push(ch, nameBuf);
+
+    offset += lh.length + nameBuf.length + compBuf.length;
+  }
+
+  const cdBuf = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+
+  return Buffer.concat([...localParts, cdBuf, eocd]);
+}
+
+describe('Model Library (Abliterated), Local Image Gen, Context Warning & Emerald Theme', () => {
+  it('provides a large verified model catalog with abliterated LLMs, uncensored image-gen models, and accurate 7B context memory warning', () => {
+    assert.ok(MODEL_LIBRARY.length >= 40, `Expected >=40 models, got ${MODEL_LIBRARY.length}`);
+    assert.ok(MODEL_CATEGORIES.some((c) => c.id === 'abliterated'));
+    assert.ok(MODEL_CATEGORIES.some((c) => c.id === 'image-gen'));
+
+    const abliterated = MODEL_LIBRARY.filter((m) => m.abliterated);
+    assert.ok(abliterated.length >= 20, `Expected >=20 abliterated/uncensored models, got ${abliterated.length}`);
+    assert.ok(abliterated.some((m) => m.name.includes('huihui_ai/qwen3.5-abliterated')));
+    assert.ok(abliterated.some((m) => m.name.includes('huihui_ai/qwen2.5-coder-abliterate')));
+    assert.ok(abliterated.some((m) => m.name.includes('dolphin')));
+
+    // Unique model names
+    const uniqueNames = new Set(MODEL_LIBRARY.map((m) => m.name));
+    assert.equal(uniqueNames.size, MODEL_LIBRARY.length);
+
+    // Uncensored image generation checkpoints
+    assert.ok(IMAGE_GEN_MODELS.length >= 8);
+    const unfilteredImg = IMAGE_GEN_MODELS.filter((m) => m.uncensored);
+    assert.ok(unfilteredImg.length >= 6);
+    for (const m of IMAGE_GEN_MODELS) {
+      assert.ok(m.url.startsWith('https://huggingface.co/'), `Invalid URL: ${m.url}`);
+      assert.ok(m.filename.endsWith('.safetensors'));
+    }
+
+    // Exact context warning rules for 7b+ models at 8192 / 16384
+    assert.equal(shouldShowContextMemoryWarning({ name: 'qwen2.5-coder:7b', parameterCountB: 7 }, 8192), true);
+    assert.equal(shouldShowContextMemoryWarning({ name: 'qwen2.5-coder:7b', parameterCountB: 7 }, 16384), true);
+    assert.equal(shouldShowContextMemoryWarning({ name: 'qwen2.5-coder:7b', parameterCountB: 7 }, 4096), false);
+    assert.equal(shouldShowContextMemoryWarning({ name: 'qwen2.5-coder:7b', parameterCountB: 7 }, 6144), false);
+    assert.equal(shouldShowContextMemoryWarning({ name: 'qwen2.5-coder:3b', parameterCountB: 3 }, 8192), false);
+    assert.equal(shouldShowContextMemoryWarning({ name: 'qwen2.5-coder:3b', parameterCountB: 3 }, 16384), false);
+    assert.equal(shouldShowContextMemoryWarning({ name: 'huihui_ai/qwen2.5-coder-abliterate:7b' }, 8192), true);
+    assert.equal(shouldShowContextMemoryWarning({ name: 'dolphin-llama3:8b' }, 16384), true);
+    assert.equal(shouldShowContextMemoryWarning(null, 16384), false);
+  });
+
+  it('extracts ZIP archives safely (stored + deflate + Zip-Slip guard) and selects platform stable-diffusion.cpp releases', async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-zip-test-'));
+    try {
+      const zipBuf = makeTestZipBuffer([
+        { name: 'bin/sd-cli.txt', data: 'stored-payload', deflate: false },
+        { name: 'readme.md', data: 'compressed-hello-'.repeat(40), deflate: true },
+        { name: '../zip-slip-evil.txt', data: 'blocked', deflate: false },
+      ]);
+      const extracted = await extractZipBufferToDir(zipBuf, tmp);
+      assert.equal(extracted.length, 2);
+      assert.equal(await fsp.readFile(path.join(tmp, 'bin', 'sd-cli.txt'), 'utf8'), 'stored-payload');
+      assert.equal(await fsp.readFile(path.join(tmp, 'readme.md'), 'utf8'), 'compressed-hello-'.repeat(40));
+      assert.equal(fs.existsSync(path.join(path.dirname(tmp), 'zip-slip-evil.txt')), false);
+
+      // Platform asset selector (matches real leejet/stable-diffusion.cpp release naming)
+      const assets = [
+        { name: 'cudart-sd-bin-win-cu12-x64.zip', browser_download_url: 'https://example/cudart.zip', size: 537e6 },
+        { name: 'sd-master-9e2415c-bin-win-vulkan-x64.zip', browser_download_url: 'https://example/win-vulkan.zip', size: 31e6 },
+        { name: 'sd-master-9e2415c-bin-win-cpu-x64.zip', browser_download_url: 'https://example/win-cpu.zip', size: 19e6 },
+        { name: 'sd-master-9e2415c-bin-win-cuda12-x64.zip', browser_download_url: 'https://example/win-cuda.zip', size: 421e6 },
+        { name: 'sd-master-9e2415c-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip', browser_download_url: 'https://example/lin-vulkan.zip', size: 43e6 },
+        { name: 'sd-master-9e2415c-bin-Linux-Ubuntu-24.04-x86_64.zip', browser_download_url: 'https://example/lin-cpu.zip', size: 33e6 },
+        { name: 'sd-master-9e2415c-bin-Darwin-macOS-15.7.4-arm64.zip', browser_download_url: 'https://example/mac-arm64.zip', size: 46e6 },
+      ];
+      assert.equal(selectSdReleaseAsset(assets, { platform: 'win32', arch: 'x64', variant: 'vulkan' })?.name, 'sd-master-9e2415c-bin-win-vulkan-x64.zip');
+      assert.equal(selectSdReleaseAsset(assets, { platform: 'win32', arch: 'x64', variant: 'cpu' })?.name, 'sd-master-9e2415c-bin-win-cpu-x64.zip');
+      assert.equal(selectSdReleaseAsset(assets, { platform: 'win32', arch: 'x64', variant: 'cuda' })?.name, 'sd-master-9e2415c-bin-win-cuda12-x64.zip');
+      assert.equal(selectSdReleaseAsset(assets, { platform: 'linux', arch: 'x64', variant: 'vulkan' })?.name, 'sd-master-9e2415c-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip');
+      assert.equal(selectSdReleaseAsset(assets, { platform: 'linux', arch: 'x64', variant: 'cpu' })?.name, 'sd-master-9e2415c-bin-Linux-Ubuntu-24.04-x86_64.zip');
+      assert.equal(selectSdReleaseAsset(assets, { platform: 'darwin', arch: 'arm64', variant: 'vulkan' })?.name, 'sd-master-9e2415c-bin-Darwin-macOS-15.7.4-arm64.zip');
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('downloads local image checkpoints via streaming HTTP, generates PNG via local API backend, and deletes models', async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-ig-test-'));
+    const fakeCheckpoint = Buffer.alloc(4096, 0x42);
+    const samplePng = Buffer.from(
+      '89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d240000000b49444154789c636000020000050001e226059b0000000049454e44ae426082',
+      'hex'
+    );
+
+    const mockServer = http.createServer((req, res) => {
+      if (req.url === '/test-model.safetensors') {
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': String(fakeCheckpoint.length),
+        });
+        res.end(fakeCheckpoint);
+        return;
+      }
+      if (req.url === '/sdapi/v1/sd-models') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify([{ title: 'test-model.safetensors' }]));
+        return;
+      }
+      if (req.url === '/sdapi/v1/txt2img' && req.method === 'POST') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ images: [samplePng.toString('base64')] }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise((resolve) => mockServer.listen(0, '127.0.0.1', resolve));
+    const port = mockServer.address().port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const ig = new ImageGenManager({ baseDir: tmp, a1111Url: baseUrl });
+      const progressEvents = [];
+      const dl = await ig.downloadModel({
+        url: `${baseUrl}/test-model.safetensors`,
+        filename: 'test-model.safetensors',
+        onProgress: (p) => progressEvents.push(p),
+      });
+      assert.equal(dl.ok, true);
+      assert.equal(dl.filename, 'test-model.safetensors');
+      assert.equal(dl.sizeBytes, fakeCheckpoint.length);
+      assert.ok(progressEvents.length >= 1);
+
+      const models = await ig.listInstalledModels();
+      assert.equal(models.length, 1);
+      assert.equal(models[0].filename, 'test-model.safetensors');
+
+      // Generate image via local Forge/A1111 fallback inside generateImage()
+      const gen = await ig.generateImage({
+        prompt: 'emerald neon cyberpunk cat',
+        width: 512,
+        height: 512,
+        steps: 8,
+      });
+      assert.equal(gen.ok, true);
+      assert.ok(fs.existsSync(gen.path));
+      assert.equal((await fsp.readFile(gen.path)).equals(samplePng), true);
+
+      const gallery = await ig.listGeneratedImages();
+      assert.equal(gallery.length, 1);
+      assert.equal(gallery[0].id, gen.id);
+      assert.equal(gallery[0].prompt, 'emerald neon cyberpunk cat');
+
+      // Delete downloaded checkpoint
+      const del = await ig.deleteModel('test-model.safetensors');
+      assert.equal(del.ok, true);
+      assert.equal((await ig.listInstalledModels()).length, 0);
+    } finally {
+      await new Promise((resolve) => mockServer.close(resolve));
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('serves Emerald theme + themed left-menu SVG icons, exact 7B context warning, Model Library & /api/imagegen/* routes in Web UI', async () => {
+    const html = buildWebUiHtml({ sessionToken: 'tok123', version: '1.0.0' });
+
+    // 1. Emerald theme + left-menu SVG icon recoloring CSS & UI controls
+    assert.ok(html.includes('[data-theme="emerald"]'));
+    assert.ok(html.includes('--menu-icon: #34d399'));
+    assert.ok(html.includes('class="menu-ico"'));
+    assert.ok(html.includes('data-theme-pick="emerald"'));
+    assert.ok(html.includes('Изумрудная'));
+
+    // 2. Exact yellow context warning text in both drawer and composer footer
+    const expectedWarn = '⚠️ Большой контекст может вызвать нехватку памяти на этом ПК';
+    assert.ok(html.includes(`id="ctxWarnDrawer">${expectedWarn}</div>`));
+    assert.ok(html.includes(`id="ctxWarnBottom">${expectedWarn}</div>`));
+
+    // 3. Searchable Model Library, Image Studio & Support Author (DonationAlerts) UI controls + valid JS
+    assert.ok(html.includes('id="libSearchInp"'));
+    assert.ok(html.includes('id="libCatBar"'));
+    assert.ok(html.includes('id="drawerImagine"'));
+    assert.ok(html.includes('id="btnDonateTop"'));
+    assert.ok(html.includes('id="dlDonate"'));
+    assert.ok(html.includes('https://www.donationalerts.com/r/torgovec_ah'));
+    assert.ok(html.includes("cmd: '/donate'"));
+    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch, 'Expected <script> block in HTML');
+    assert.doesNotThrow(() => new Function(scriptMatch[1]));
+
+    // 4. Live web-server endpoints (/api/state, /api/model contextMemoryWarning, /api/imagegen/status)
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-web-feat-'));
+    const mock = createMockOllamaServer();
+    const mockUrl = await mock.start();
+    const web = await startWebServer({
+      workspaceDir: tmp,
+      explicitHost: mockUrl,
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      port: 0,
+    });
+
+    try {
+      const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+      const stRes = await fetch(`${web.url}/api/state`, { headers });
+      const st = await stRes.json();
+      assert.ok(Array.isArray(st.modelCatalog) && st.modelCatalog.length >= 40);
+      assert.ok(Array.isArray(st.imageGenCatalog) && st.imageGenCatalog.length >= 8);
+      assert.ok(Array.isArray(st.modelCategories) && st.modelCategories.length >= 6);
+
+      // Switch 7b model context to 8192 -> warning true; 16384 -> true; 4096 -> false
+      const m8k = await (await fetch(`${web.url}/api/model`, {
+        method: 'POST', headers, body: JSON.stringify({ model: 'qwen2.5-coder:7b', numCtx: 8192 }),
+      })).json();
+      assert.equal(m8k.contextMemoryWarning, true);
+
+      const m16k = await (await fetch(`${web.url}/api/model`, {
+        method: 'POST', headers, body: JSON.stringify({ model: 'qwen2.5-coder:7b', numCtx: 16384 }),
+      })).json();
+      assert.equal(m16k.contextMemoryWarning, true);
+
+      const m4k = await (await fetch(`${web.url}/api/model`, {
+        method: 'POST', headers, body: JSON.stringify({ model: 'qwen2.5-coder:7b', numCtx: 4096 }),
+      })).json();
+      assert.equal(m4k.contextMemoryWarning, false);
+
+      // Image gen status API
+      const igRes = await fetch(`${web.url}/api/imagegen/status`, { headers });
+      const igJson = await igRes.json();
+      assert.equal(igJson.ok, true);
+      assert.ok(igJson.imageGen);
+      assert.ok(Array.isArray(igJson.imageGen.catalog) && igJson.imageGen.catalog.length >= 8);
+      assert.ok(Array.isArray(igJson.imageGen.installedModels));
+      assert.ok(Array.isArray(igJson.imageGen.gallery));
+    } finally {
+      await web.close();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
 
 

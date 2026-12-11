@@ -23,6 +23,13 @@ import {
   processAttachmentBuffer,
   processDiskFile,
 } from './attachments.js';
+import {
+  IMAGE_GEN_MODELS,
+  MODEL_CATEGORIES,
+  MODEL_LIBRARY,
+  shouldShowContextMemoryWarning,
+} from './models-catalog.js';
+import { ImageGenManager } from './image-gen.js';
 import { buildWebUiHtml } from './web-ui.js';
 
 const MAX_JSON_BODY = 75 * 1024 * 1024; // 75 MB (~50 MB file in base64)
@@ -152,6 +159,7 @@ export async function startWebServer({
   port = 3456,
   version = '1.0.0',
   browser = null,
+  imageGen = null,
 } = {}) {
   const sessionToken = crypto.randomBytes(24).toString('hex');
   const htmlPage = Buffer.from(buildWebUiHtml({ sessionToken, version }), 'utf8');
@@ -164,6 +172,7 @@ export async function startWebServer({
 
   const undo = new UndoManager();
   const tools = new ToolExecutor({ permissions, undoManager: undo, browser });
+  const imgGen = imageGen || new ImageGenManager();
 
   let discovery = await discoverOllama({ explicitHost });
   let client = discovery.client;
@@ -301,9 +310,11 @@ export async function startWebServer({
       return;
     }
 
-    // All /api/* endpoints require per-session token header (or query token for <img> screenshot loads)
+    // All /api/* endpoints require per-session token header (or query token for <img> screenshot/gallery loads)
     if (pathname.startsWith('/api/')) {
-      const token = req.headers['x-ollamacode-token'] || (pathname.startsWith('/api/browser/shot/') ? parsed.searchParams.get('token') : null);
+      const allowQueryToken =
+        pathname.startsWith('/api/browser/shot/') || pathname.startsWith('/api/imagegen/file/');
+      const token = req.headers['x-ollamacode-token'] || (allowQueryToken ? parsed.searchParams.get('token') : null);
       if (token !== sessionToken) {
         sendJson(res, 401, { error: 'Недействительный токен сессии.' });
         return;
@@ -311,6 +322,151 @@ export async function startWebServer({
     }
 
     try {
+      // GET /api/imagegen/file/:id — serve generated PNG safely
+      if (req.method === 'GET' && pathname.startsWith('/api/imagegen/file/')) {
+        const imgId = decodeURIComponent(pathname.slice('/api/imagegen/file/'.length));
+        const imgPath = imgGen.getGeneratedImagePath(imgId);
+        if (!imgPath || !fs.existsSync(imgPath)) {
+          sendJson(res, 404, { error: 'Изображение не найдено.' });
+          return;
+        }
+        const buf = await fsp.readFile(imgPath);
+        res.writeHead(200, {
+          'Content-Type': 'image/png',
+          'Content-Length': buf.length,
+          'Cache-Control': 'private, max-age=300',
+        });
+        res.end(buf);
+        return;
+      }
+
+      // GET /api/imagegen/status
+      if (req.method === 'GET' && pathname === '/api/imagegen/status') {
+        const st = await imgGen.getStatus();
+        st.gallery = (st.gallery || []).map((g) => ({
+          ...g,
+          imageUrl: `/api/imagegen/file/${encodeURIComponent(g.id)}?token=${sessionToken}`,
+        }));
+        sendJson(res, 200, { ok: true, imageGen: st });
+        return;
+      }
+
+      // POST /api/imagegen/install-engine — SSE download & extract stable-diffusion.cpp
+      if (req.method === 'POST' && pathname === '/api/imagegen/install-engine') {
+        const body = await readJsonBody(req);
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        });
+        const ctrl = new AbortController();
+        req.on('close', () => { if (!res.writableEnded) ctrl.abort(); });
+        try {
+          const out = await imgGen.installSdCppEngine({
+            variant: body.variant || body.backend || 'vulkan',
+            onProgress: (ev) => sendSse(res, 'progress', ev),
+            signal: ctrl.signal,
+          });
+          sendSse(res, 'done', out);
+        } catch (err) {
+          sendSse(res, 'error', { message: err.message });
+        } finally {
+          if (!res.writableEnded) res.end();
+        }
+        return;
+      }
+
+      // POST /api/imagegen/download-model — SSE download .safetensors / .ckpt / .gguf
+      if (req.method === 'POST' && pathname === '/api/imagegen/download-model') {
+        const body = await readJsonBody(req);
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        });
+        const ctrl = new AbortController();
+        req.on('close', () => { if (!res.writableEnded) ctrl.abort(); });
+        try {
+          const out = await imgGen.downloadModel({
+            id: body.id || null,
+            url: body.url || null,
+            filename: body.filename || null,
+            onProgress: (ev) => sendSse(res, 'progress', ev),
+            signal: ctrl.signal,
+          });
+          sendSse(res, 'done', out);
+        } catch (err) {
+          sendSse(res, 'error', { message: err.message });
+        } finally {
+          if (!res.writableEnded) res.end();
+        }
+        return;
+      }
+
+      // POST /api/imagegen/delete-model
+      if (req.method === 'POST' && pathname === '/api/imagegen/delete-model') {
+        const body = await readJsonBody(req);
+        const out = await imgGen.deleteModel(body.filename);
+        sendJson(res, 200, out);
+        return;
+      }
+
+      // POST /api/imagegen/generate — SSE local image generation
+      if (req.method === 'POST' && pathname === '/api/imagegen/generate') {
+        const body = await readJsonBody(req);
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        });
+        const ctrl = new AbortController();
+        req.on('close', () => { if (!res.writableEnded) ctrl.abort(); });
+        try {
+          const out = await imgGen.generateImage({
+            prompt: body.prompt,
+            negativePrompt: body.negativePrompt,
+            modelFile: body.modelFile || body.model || null,
+            width: body.width,
+            height: body.height,
+            steps: body.steps,
+            cfg: body.cfg ?? body.cfgScale,
+            seed: body.seed,
+            onProgress: (ev) => sendSse(res, 'progress', ev),
+            signal: ctrl.signal,
+          });
+          out.imageUrl = `/api/imagegen/file/${encodeURIComponent(out.id)}?token=${sessionToken}`;
+          sendSse(res, 'done', out);
+        } catch (err) {
+          sendSse(res, 'error', { message: err.message });
+        } finally {
+          if (!res.writableEnded) res.end();
+        }
+        return;
+      }
+
+      // POST /api/imagegen/attach — attach a generated image directly to chat composer
+      if (req.method === 'POST' && pathname === '/api/imagegen/attach') {
+        const body = await readJsonBody(req);
+        const imgPath = imgGen.getGeneratedImagePath(body.id);
+        if (!imgPath || !fs.existsSync(imgPath)) {
+          sendJson(res, 404, { error: 'Сгенерированное изображение не найдено.' });
+          return;
+        }
+        const processed = await processDiskFile(imgPath);
+        const clientView = storeAttachment(processed);
+        sendJson(res, 200, {
+          ok: true,
+          attachment: {
+            ...clientView,
+            previewDataUrl:
+              processed.kind === 'image' && processed.base64
+                ? `data:${processed.mimeType || 'image/png'};base64,${processed.base64}`
+                : null,
+          },
+        });
+        return;
+      }
+
       // GET /api/browser/shot/:id — serve browser screenshot PNG safely
       if (req.method === 'GET' && pathname.startsWith('/api/browser/shot/')) {
         const shotId = decodeURIComponent(pathname.slice('/api/browser/shot/'.length));
@@ -411,6 +567,9 @@ export async function startWebServer({
           ollamaUrl: discovery.url || null,
           models,
           recommendedModels: RECOMMENDED_MODELS,
+          modelCatalog: MODEL_LIBRARY,
+          modelCategories: MODEL_CATEGORIES,
+          imageGenCatalog: IMAGE_GEN_MODELS,
           activeModel: agent.model,
           permissionMode: permissions.mode,
           permissionMeta: permissions.getModeMeta(),
@@ -421,6 +580,7 @@ export async function startWebServer({
           activeProtocol: agent.activeProtocol,
           mode: agent.mode,
           numCtx: agent.numCtx,
+          contextMemoryWarning: shouldShowContextMemoryWarning(agent.model, agent.numCtx),
           think: agent.think,
           undoCount: undo.getHistory().length,
           undoHistory: undo.getHistory().slice(-15).reverse().map((u) => ({
@@ -632,6 +792,7 @@ export async function startWebServer({
           ok: true,
           activeModel: agent.model,
           numCtx: agent.numCtx,
+          contextMemoryWarning: shouldShowContextMemoryWarning(agent.model, agent.numCtx),
           activeProtocol: agent.activeProtocol,
         });
         return;
