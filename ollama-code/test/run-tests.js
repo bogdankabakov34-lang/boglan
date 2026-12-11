@@ -1,0 +1,546 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import {
+  OllamaClient,
+  calculateOptimalNumCtx,
+  discoverOllama,
+  normalizeOllamaHost,
+  parseParameterCountB,
+} from '../src/ollama.js';
+import {
+  PERMISSION_MODES,
+  PermissionManager,
+  isDangerousCommand,
+} from '../src/permissions.js';
+import {
+  ToolExecutor,
+  UndoManager,
+  applySmartEdit,
+  computeCompactDiff,
+  expandAtFileMentions,
+} from '../src/tools.js';
+import {
+  StreamingToolParser,
+  buildSystemPrompt,
+  chooseProtocol,
+} from '../src/protocol.js';
+import { ContextManager, estimateTokens } from '../src/context.js';
+import { AgentEngine } from '../src/agent.js';
+import { createMockOllamaServer } from './mock-ollama.js';
+
+async function makeTempDir(prefix = 'ollamacode-test-') {
+  return await fsp.mkdtemp(path.join(os.tmpdir(), prefix));
+}
+
+describe('Ollama discovery, 3B-10B ranking & streaming client', () => {
+  it('normalizes OLLAMA_HOST values cleanly', () => {
+    assert.equal(normalizeOllamaHost('127.0.0.1:11434'), 'http://127.0.0.1:11434');
+    assert.equal(normalizeOllamaHost('0.0.0.0:11434'), 'http://127.0.0.1:11434');
+    assert.equal(normalizeOllamaHost('http://192.168.1.50:11434/'), 'http://192.168.1.50:11434');
+    assert.equal(normalizeOllamaHost('localhost'), 'http://localhost:11434');
+  });
+
+  it('parses parameter counts accurately', () => {
+    assert.equal(parseParameterCountB('7.6B'), 7.6);
+    assert.equal(parseParameterCountB('3.2B'), 3.2);
+    assert.equal(parseParameterCountB('670M'), 0.67);
+    assert.ok(parseParameterCountB('', 4.5 * 1024 ** 3) > 5);
+  });
+
+  it('discovers mock Ollama, excludes embedding models, ranks 3B-10B loaded coding model #1', async () => {
+    const mock = createMockOllamaServer();
+    const baseUrl = await mock.start();
+    try {
+      const disc = await discoverOllama({ explicitHost: baseUrl });
+      assert.equal(disc.connected, true);
+      assert.equal(disc.models.length, 5);
+      // #1 must be qwen2.5-coder:7b (in VRAM + 3B-10B + coding model)
+      assert.equal(disc.recommendedModel.name, 'qwen2.5-coder:7b');
+      assert.equal(disc.recommendedModel.isLoaded, true);
+      assert.equal(disc.recommendedModel.isOptimalSize, true);
+      assert.equal(disc.recommendedModel.isCodingModel, true);
+
+      // Embedding model must be flagged and excluded from chatModels
+      const embed = disc.models.find((m) => m.name === 'nomic-embed-text:latest');
+      assert.equal(embed.isEmbedding, true);
+      assert.ok(!disc.chatModels.some((m) => m.name === 'nomic-embed-text:latest'));
+
+      // Smart num_ctx for 3B-10B stays fast (4096-8192, never 131072!)
+      const ctx7b = calculateOptimalNumCtx(disc.recommendedModel);
+      assert.ok(ctx7b >= 4096 && ctx7b <= 8192);
+
+      // Warmup + keep_alive check
+      const warm = await disc.client.warmupModel('qwen2.5-coder:7b', ctx7b, '30m');
+      assert.equal(warm.ok, true);
+      assert.equal(mock.state.warmups.length, 1);
+      assert.equal(mock.state.warmups[0].num_ctx, ctx7b);
+      assert.equal(mock.state.warmups[0].keep_alive, '30m');
+
+      // Pull model streaming progress
+      const events = [];
+      const pullRes = await disc.client.pullModel('qwen2.5-coder:3b', {
+        onProgress: (ev) => events.push(ev.status),
+      });
+      assert.equal(pullRes.ok, true);
+      assert.ok(events.includes('success'));
+
+      // Built-in speed benchmark
+      const bench = await disc.client.runSpeedBenchmark({
+        model: 'qwen2.5-coder:7b',
+        numCtx: ctx7b,
+        systemPrompt: buildSystemPrompt({ protocol: 'tag', mode: 'agent', workspaceDir: '/tmp/app' }),
+      });
+      assert.ok(bench.console.tokPerSec > 0);
+      assert.ok(bench.agentWarm.tokPerSec > 0);
+      // Warm KV cache prompt_eval_count should be smaller than cold turn!
+      assert.ok(bench.agentWarm.promptEvalCount < bench.agentCold.promptEvalCount);
+
+      disc.client.destroy();
+    } finally {
+      await mock.stop();
+    }
+  });
+
+  it('auto-falls back cleanly when older Ollama rejects think parameter', async () => {
+    const mock = createMockOllamaServer({ rejectThink: true });
+    const baseUrl = await mock.start();
+    const client = new OllamaClient(baseUrl);
+    try {
+      const res = await client.chatStream({
+        model: 'qwen3:8b',
+        messages: [{ role: 'user', content: 'привет' }],
+        think: false,
+        options: { num_ctx: 4096 },
+      });
+      assert.ok(res.content.length > 0);
+      assert.equal(client.supportsThinkParam, false);
+    } finally {
+      client.destroy();
+      await mock.stop();
+    }
+  });
+});
+
+describe('PermissionManager & filesystem safety', () => {
+  it('enforces all 4 permission modes and dangerous command checks', async () => {
+    const tmp = await makeTempDir();
+    const outsidePath = path.join(os.tmpdir(), 'outside-ollamacode-check.txt');
+    try {
+      const pm = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.WORKSPACE_AUTO });
+
+      // Workspace-auto: read/write/edit inside workspace allowed, delete/run & outside ask
+      assert.equal(pm.evaluate('read', { targetPath: 'a.js' }).decision, 'allow');
+      assert.equal(pm.evaluate('write', { targetPath: 'a.js' }).decision, 'allow');
+      assert.equal(pm.evaluate('edit', { targetPath: 'a.js' }).decision, 'allow');
+      assert.equal(pm.evaluate('delete', { targetPath: 'a.js' }).decision, 'ask');
+      assert.equal(pm.evaluate('run', { command: 'npm test' }).decision, 'ask');
+      assert.equal(pm.evaluate('write', { targetPath: outsidePath }).decision, 'ask');
+
+      // Session grant works
+      pm.grantSessionPermission('run', true);
+      assert.equal(pm.evaluate('run', { command: 'npm test' }).decision, 'allow');
+      // Dangerous command ALWAYS asks even with session grant or full-computer!
+      assert.equal(isDangerousCommand('rm -rf /'), true);
+      assert.equal(pm.evaluate('run', { command: 'rm -rf /' }).decision, 'ask');
+
+      // Ask-each: read allowed, write asks
+      pm.setMode(PERMISSION_MODES.ASK_EACH);
+      assert.equal(pm.evaluate('read', { targetPath: 'a.js' }).decision, 'allow');
+      assert.equal(pm.evaluate('write', { targetPath: 'a.js' }).decision, 'ask');
+
+      // Full-computer: outside writes and normal commands allowed; catastrophic still asks
+      pm.setMode(PERMISSION_MODES.FULL_COMPUTER);
+      assert.equal(pm.evaluate('write', { targetPath: outsidePath }).decision, 'allow');
+      assert.equal(pm.evaluate('run', { command: 'node -v' }).decision, 'allow');
+      assert.equal(pm.evaluate('run', { command: 'format C:' }).decision, 'ask');
+
+      // Read-only: denies all writes/edits/deletes/commands
+      pm.setMode(PERMISSION_MODES.READ_ONLY);
+      assert.equal(pm.evaluate('read', { targetPath: 'a.js' }).decision, 'allow');
+      assert.equal(pm.evaluate('write', { targetPath: 'a.js' }).decision, 'deny');
+      assert.equal(pm.evaluate('edit', { targetPath: 'a.js' }).decision, 'deny');
+      assert.equal(pm.evaluate('run', { command: 'echo hi' }).decision, 'deny');
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Tools, smart 3B-10B edits, diffs, @file & UndoManager', () => {
+  it('supports create, numbered read, exact/fuzzy/line-range edit, grep, ls, run, and full undo', async () => {
+    const tmp = await makeTempDir();
+    try {
+      const pm = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.WORKSPACE_AUTO });
+      const undo = new UndoManager();
+      const tools = new ToolExecutor({ permissions: pm, undoManager: undo });
+
+      // 1. write_file (nested dir creation)
+      const wRes = await tools.execute('write_file', {
+        path: 'src/math.js',
+        content: 'export function add(a, b) {\n  return a + b;\n}\n',
+      });
+      assert.equal(wRes.ok, true);
+      assert.equal(fs.existsSync(path.join(tmp, 'src/math.js')), true);
+
+      // 2. read_file (with line numbers)
+      const rRes = await tools.execute('read_file', { path: 'src/math.js' });
+      assert.equal(rRes.ok, true);
+      assert.match(rRes.output, /1\|export function add/);
+
+      // 3. edit_file with fuzzy indentation (classic 3B-8B 4-space vs 2-space slip!)
+      const eFuzzy = await tools.execute('edit_file', {
+        path: 'src/math.js',
+        old_text: 'export function add(a, b) {\n    return a + b;\n}', // 4 spaces instead of 2!
+        new_text: 'export function add(a, b) {\n  return Number(a) + Number(b);\n}',
+      });
+      assert.equal(eFuzzy.ok, true);
+      assert.equal(eFuzzy.strategy, 'fuzzy-indent');
+      const afterFuzzy = await fsp.readFile(path.join(tmp, 'src/math.js'), 'utf8');
+      assert.ok(afterFuzzy.includes('  return Number(a) + Number(b);'));
+
+      // 4. edit_file with line-range
+      const eLine = await tools.execute('edit_file', {
+        path: 'src/math.js',
+        start_line: 1,
+        end_line: 1,
+        new_text: 'export function sum(a, b) {',
+      });
+      assert.equal(eLine.ok, true);
+      assert.equal(eLine.strategy, 'line-range');
+
+      // 5. search_files & list_files
+      const sRes = await tools.execute('search_files', { query: 'Number\\(a\\)' });
+      assert.equal(sRes.ok, true);
+      assert.match(sRes.output, /src\/math\.js:2:/);
+
+      const lRes = await tools.execute('list_files', { path: '.' });
+      assert.equal(lRes.ok, true);
+      assert.match(lRes.output, /src\/math\.js/);
+
+      // 6. @file mention expansion
+      const exp = expandAtFileMentions('проверь @src/math.js пожалуйста', pm);
+      assert.deepEqual(exp.attached, ['src/math.js']);
+      assert.match(exp.text, /1\|export function sum/);
+
+      // 7. run_command
+      const runRes = await tools.execute('run_command', { command: 'node -e "console.log(2+2)"' });
+      assert.equal(runRes.ok, true);
+      assert.match(runRes.output, /4/);
+
+      // 8. delete_file + undo restores deleted file, then undo reverts edits & creation!
+      const delRes = await tools.execute('delete_file', { path: 'src/math.js' });
+      assert.equal(delRes.ok, true);
+      assert.equal(fs.existsSync(path.join(tmp, 'src/math.js')), false);
+
+      const u1 = await undo.undoLast(); // restore deleted
+      assert.equal(u1.ok, true);
+      assert.equal(fs.existsSync(path.join(tmp, 'src/math.js')), true);
+
+      await undo.undoLast(); // revert line-range edit
+      await undo.undoLast(); // revert fuzzy edit
+      const restoredOrig = await fsp.readFile(path.join(tmp, 'src/math.js'), 'utf8');
+      assert.equal(restoredOrig, 'export function add(a, b) {\n  return a + b;\n}\n');
+
+      await undo.undoLast(); // remove originally created file
+      assert.equal(fs.existsSync(path.join(tmp, 'src/math.js')), false);
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves CRLF line endings on Windows-style files', () => {
+    const winFile = 'line1\r\nline2\r\nline3\r\n';
+    const res = applySmartEdit(winFile, { old_text: 'line2', new_text: 'LINE_TWO' });
+    assert.equal(res.ok, true);
+    assert.equal(res.updated, 'line1\r\nLINE_TWO\r\nline3\r\n');
+    const diff = computeCompactDiff(winFile, res.updated);
+    assert.equal(diff.added, 1);
+    assert.equal(diff.removed, 1);
+  });
+});
+
+describe('StreamingToolParser (zero-lag & 1-char chunk stress test)', () => {
+  it('streams normal prose immediately and parses all tag types across 1-char chunks', () => {
+    const emittedText = [];
+    const calls = [];
+    const parser = new StreamingToolParser({
+      enabled: true,
+      onText: (t) => emittedText.push(t),
+      onToolCall: (c) => calls.push(c),
+    });
+
+    const sample =
+      'Привет! Проверю <div>HTML</div> и x < 5 и Array<string>.\n' +
+      '<ls path="src" depth="2" />\n' +
+      '<read path="app.js" start="1" end="50"></read>\n' +
+      '<write path="demo.js">\nconst msg = "Привет <мир>";\nconsole.log(msg);\n</write>\n' +
+      '<edit path="demo.js">\n<old>\nconsole.log(msg);\n</old>\n<new>\nconsole.info(msg);\n</new>\n</edit>\n' +
+      '<grep query="msg" path="." />\n' +
+      '<run>node demo.js</run>\n' +
+      '<delete path="tmp.txt" />\n' +
+      '<tool name="read_file">{"path":"package.json"}</tool>\n' +
+      'Готово!';
+
+    // Feed 1 character at a time!
+    for (const ch of sample) {
+      parser.push(ch);
+    }
+    parser.flush();
+
+    const joinedText = emittedText.join('');
+    assert.ok(joinedText.includes('Привет! Проверю <div>HTML</div> и x < 5 и Array<string>.'));
+    assert.ok(joinedText.includes('Готово!'));
+    assert.ok(!joinedText.includes('<write'));
+    assert.ok(!joinedText.includes('</edit>'));
+
+    assert.equal(calls.length, 8);
+    assert.deepEqual(calls[0], { name: 'list_files', arguments: { path: 'src', depth: 2 } });
+    assert.deepEqual(calls[1], { name: 'read_file', arguments: { path: 'app.js', start_line: 1, end_line: 50 } });
+    assert.equal(calls[2].name, 'write_file');
+    assert.equal(calls[2].arguments.path, 'demo.js');
+    assert.equal(calls[2].arguments.content, 'const msg = "Привет <мир>";\nconsole.log(msg);');
+    assert.equal(calls[3].name, 'edit_file');
+    assert.equal(calls[3].arguments.old_text, 'console.log(msg);');
+    assert.equal(calls[3].arguments.new_text, 'console.info(msg);');
+    assert.deepEqual(calls[4], { name: 'search_files', arguments: { query: 'msg', path: '.' } });
+    assert.deepEqual(calls[5], { name: 'run_command', arguments: { command: 'node demo.js' } });
+    assert.deepEqual(calls[6], { name: 'delete_file', arguments: { path: 'tmp.txt' } });
+    assert.deepEqual(calls[7], { name: 'read_file', arguments: { path: 'package.json' } });
+  });
+
+  it('keeps system prompt ultra-compact (<260 tokens for 3B-10B speed)', () => {
+    const tagPrompt = buildSystemPrompt({ protocol: 'tag', mode: 'agent', workspaceDir: '/app' });
+    const nativePrompt = buildSystemPrompt({ protocol: 'native', mode: 'agent', workspaceDir: '/app' });
+    const chatPrompt = buildSystemPrompt({ protocol: 'none', mode: 'chat', workspaceDir: '/app' });
+    assert.ok(estimateTokens(tagPrompt) < 260, `Tag prompt too big: ${estimateTokens(tagPrompt)}`);
+    assert.ok(estimateTokens(nativePrompt) < 180);
+    assert.ok(estimateTokens(chatPrompt) < 60);
+    assert.equal(chooseProtocol({ requested: 'auto', mode: 'agent', model: { paramsB: 7.6, supportsTools: true } }), 'tag');
+    assert.equal(chooseProtocol({ requested: 'native', mode: 'agent', model: { paramsB: 7.6, supportsTools: true } }), 'native');
+  });
+});
+
+describe('ContextManager KV-cache stability & compaction', () => {
+  it('stays strictly append-only until >75% num_ctx, then compacts cleanly', () => {
+    const ctx = new ContextManager({ systemPrompt: 'STATIC_SYS', numCtx: 2048 });
+    ctx.appendUser('Привет');
+    ctx.appendAssistant('Здравствуйте!');
+    const snap1 = ctx.buildMessages().map((m) => m.content);
+    ctx.appendUser('Создай файл');
+    const snap2 = ctx.buildMessages().map((m) => m.content);
+    // Exact byte-identical prefix!
+    assert.deepEqual(snap2.slice(0, snap1.length), snap1);
+    assert.equal(ctx.maybeAutoCompact().compacted, false);
+
+    // Fill >75% of 2048 tokens
+    for (let i = 0; i < 10; i++) {
+      ctx.appendUser(`Длинный вывод файла #${i}: ${'const x = 12345;\n'.repeat(40)}`);
+      ctx.appendAssistant(`Понял шаг ${i}`);
+    }
+    const comp = ctx.maybeAutoCompact();
+    assert.equal(comp.compacted, true);
+    assert.ok(comp.after < comp.before);
+    assert.equal(ctx.buildMessages()[0].content, 'STATIC_SYS');
+  });
+});
+
+describe('AgentEngine end-to-end workflows (Tag, Native fallback, Permissions, Anti-loop)', () => {
+  it('executes create + read + edit with high KV-cache reuse and fixed num_ctx', async () => {
+    const tmp = await makeTempDir();
+    const mock = createMockOllamaServer();
+    const baseUrl = await mock.start();
+    const client = new OllamaClient(baseUrl);
+
+    try {
+      const models = await client.listModels();
+      const model = models.find((m) => m.name === 'qwen2.5-coder:7b');
+      const pm = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.WORKSPACE_AUTO });
+      const undo = new UndoManager();
+      const tools = new ToolExecutor({ permissions: pm, undoManager: undo });
+      const context = new ContextManager({ numCtx: 4096 });
+      const agent = new AgentEngine({
+        client,
+        permissions: pm,
+        tools,
+        context,
+        model,
+        mode: 'agent',
+        numCtx: 4096,
+      });
+
+      // Turn 1: create hello.js
+      let streamed1 = '';
+      const r1 = await agent.runTurn('создай файл hello.js', {
+        onText: (t) => { streamed1 += t; },
+      });
+      assert.equal(r1.toolExecutions, 1);
+      assert.ok(streamed1.includes('Создаю файл hello.js'));
+      assert.equal(await fsp.readFile(path.join(tmp, 'hello.js'), 'utf8'), 'console.log("Hello");');
+
+      // Turn 2: read + edit hello.js
+      const r2 = await agent.runTurn('измени hello.js на русское приветствие');
+      assert.equal(r2.toolExecutions, 2); // read_file + edit_file
+      assert.equal(await fsp.readFile(path.join(tmp, 'hello.js'), 'utf8'), 'console.log("Привет, мир!");');
+
+      // Verify KV-cache prefix reuse on follow-up steps and fixed num_ctx on every request!
+      assert.ok(r2.metrics.kvCachePct !== null && r2.metrics.kvCachePct >= 50, `Expected KV cache hit, got ${r2.metrics.kvCachePct}`);
+      for (const req of mock.state.requests) {
+        assert.equal(req.options.num_ctx, 4096);
+      }
+    } finally {
+      client.destroy();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('auto-switches from native tools to Tag protocol if model rejects tools (HTTP 400)', async () => {
+    const tmp = await makeTempDir();
+    const mock = createMockOllamaServer({ rejectToolsForModels: ['qwen2.5-coder:7b'] });
+    const baseUrl = await mock.start();
+    const client = new OllamaClient(baseUrl);
+
+    try {
+      const models = await client.listModels();
+      const model = models.find((m) => m.name === 'qwen2.5-coder:7b');
+      const pm = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.WORKSPACE_AUTO });
+      const tools = new ToolExecutor({ permissions: pm });
+      const context = new ContextManager({ numCtx: 4096 });
+      const agent = new AgentEngine({
+        client,
+        permissions: pm,
+        tools,
+        context,
+        model,
+        requestedProtocol: 'native',
+        numCtx: 4096,
+      });
+
+      const notices = [];
+      const res = await agent.runTurn('создай файл hello.js', {
+        onNotice: (m) => notices.push(m),
+      });
+      assert.equal(res.toolExecutions, 1);
+      assert.equal(agent.activeProtocol, 'tag');
+      assert.ok(notices.some((n) => n.includes('Tag-протокол')));
+      assert.equal(fs.existsSync(path.join(tmp, 'hello.js')), true);
+    } finally {
+      client.destroy();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('handles native tool_calls, ask-each denials, and anti-loop guard', async () => {
+    const tmp = await makeTempDir();
+    let callCount = 0;
+    const mock = createMockOllamaServer({
+      customChatHandler: (body) => {
+        callCount++;
+        const last = body.messages[body.messages.length - 1];
+        if (last.role === 'tool' && last.content.includes('отклонил')) {
+          return { content: 'Хорошо, файл создавать не буду.' };
+        }
+        if (callCount === 1) {
+          // Native tool call with stringified JSON arguments (common in 7B-8B models)
+          return {
+            tool_calls: [
+              {
+                id: 'tc_1',
+                function: {
+                  name: 'write_file',
+                  arguments: JSON.stringify({ path: 'blocked.txt', content: 'secret' }),
+                },
+              },
+            ],
+          };
+        }
+        return { content: 'Завершено.' };
+      },
+    });
+    const baseUrl = await mock.start();
+    const client = new OllamaClient(baseUrl);
+
+    try {
+      const models = await client.listModels();
+      const model = models.find((m) => m.name === 'qwen3:8b');
+      const pm = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.ASK_EACH });
+      const tools = new ToolExecutor({ permissions: pm });
+      const context = new ContextManager({ numCtx: 4096 });
+      const agent = new AgentEngine({
+        client,
+        permissions: pm,
+        tools,
+        context,
+        model,
+        requestedProtocol: 'native',
+        numCtx: 4096,
+      });
+
+      let asked = false;
+      let finalText = '';
+      await agent.runTurn('создай blocked.txt', {
+        onText: (t) => { finalText += t; },
+        onPermissionRequest: async ({ preview }) => {
+          asked = true;
+          assert.equal(preview.displayPath, 'blocked.txt');
+          return 'deny';
+        },
+      });
+      assert.equal(asked, true);
+      assert.equal(fs.existsSync(path.join(tmp, 'blocked.txt')), false);
+      assert.ok(finalText.includes('не буду'));
+    } finally {
+      client.destroy();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('stops infinite repeated tool-call loops from small 3B models', async () => {
+    const tmp = await makeTempDir();
+    let step = 0;
+    const mock = createMockOllamaServer({
+      customChatHandler: (body) => {
+        step++;
+        const last = body.messages[body.messages.length - 1]?.content || '';
+        if (last.includes('уже выполнялся')) {
+          return { content: 'Понял, папка пуста.' };
+        }
+        // Small 3B model keeps repeating identical <ls path="." /> call
+        return { content: '<ls path="." />' };
+      },
+    });
+    const baseUrl = await mock.start();
+    const client = new OllamaClient(baseUrl);
+
+    try {
+      const models = await client.listModels();
+      const model = models.find((m) => m.name === 'llama3.2:3b');
+      const pm = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.WORKSPACE_AUTO });
+      const tools = new ToolExecutor({ permissions: pm });
+      const context = new ContextManager({ numCtx: 4096 });
+      const agent = new AgentEngine({ client, permissions: pm, tools, context, model, numCtx: 4096 });
+
+      const notices = [];
+      let text = '';
+      const res = await agent.runTurn('покажи файлы', {
+        onNotice: (n) => notices.push(n),
+        onText: (t) => { text += t; },
+      });
+
+      assert.equal(res.toolExecutions, 1); // Executed once, blocked on repeat!
+      assert.ok(notices.some((n) => n.includes('Защита от зацикливания')));
+      assert.ok(text.includes('папка пуста'));
+    } finally {
+      client.destroy();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});

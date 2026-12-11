@@ -1,0 +1,991 @@
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+
+const IGNORED_DIRS = new Set([
+  '.git',
+  'node_modules',
+  'dist',
+  'build',
+  'out',
+  '.next',
+  '.nuxt',
+  '.svelte-kit',
+  '__pycache__',
+  '.venv',
+  'venv',
+  '.pytest_cache',
+  '.mypy_cache',
+  '.ruff_cache',
+  '.cache',
+  'coverage',
+  'target',
+  '.idea',
+  '.vscode',
+]);
+
+const BINARY_EXTENSIONS = new Set([
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.bmp', '.svgz',
+  '.pdf', '.zip', '.tar', '.gz', '.7z', '.rar', '.exe', '.dll', '.so', '.dylib',
+  '.woff', '.woff2', '.ttf', '.eot', '.mp3', '.mp4', '.avi', '.mov', '.wav', '.ogg',
+  '.sqlite', '.db', '.bin', '.wasm', '.pyc', '.class', '.o', '.a',
+]);
+
+function isLikelyBinary(filePath, buffer = null) {
+  const ext = path.extname(filePath).toLowerCase();
+  if (BINARY_EXTENSIONS.has(ext)) return true;
+  if (buffer && buffer.length > 0) {
+    const sampleLen = Math.min(buffer.length, 4096);
+    for (let i = 0; i < sampleLen; i++) {
+      if (buffer[i] === 0) return true;
+    }
+  }
+  return false;
+}
+
+function detectEol(text) {
+  const crlf = (text.match(/\r\n/g) || []).length;
+  const lf = (text.match(/(?<!\r)\n/g) || []).length;
+  return crlf > lf ? '\r\n' : '\n';
+}
+
+function normalizeLf(text) {
+  return String(text ?? '').replace(/\r\n/g, '\n');
+}
+
+function pluralLinesRu(n) {
+  const abs = Math.abs(n) % 100;
+  const mod10 = abs % 10;
+  if (abs >= 11 && abs <= 19) return `${n} строк`;
+  if (mod10 === 1) return `${n} строка`;
+  if (mod10 >= 2 && mod10 <= 4) return `${n} строки`;
+  return `${n} строк`;
+}
+
+/**
+ * Compute a compact line-by-line diff with surrounding context (pure JS, fast).
+ */
+export function computeCompactDiff(oldText, newText, { contextLines = 2, maxLines = 80 } = {}) {
+  const a = oldText === null || oldText === undefined ? [] : normalizeLf(oldText).split('\n');
+  const b = newText === null || newText === undefined ? [] : normalizeLf(newText).split('\n');
+
+  if (oldText === null || oldText === undefined) {
+    const lines = b.slice(0, maxLines).map((l, idx) => ({ type: '+', newLine: idx + 1, text: l }));
+    return {
+      added: b.length,
+      removed: 0,
+      lines,
+      truncated: b.length > maxLines,
+    };
+  }
+
+  if (newText === null || newText === undefined) {
+    const lines = a.slice(0, maxLines).map((l, idx) => ({ type: '-', oldLine: idx + 1, text: l }));
+    return {
+      added: 0,
+      removed: a.length,
+      lines,
+      truncated: a.length > maxLines,
+    };
+  }
+
+  // Trim common prefix and suffix for O(D) speed on large files
+  let prefix = 0;
+  const minLen = Math.min(a.length, b.length);
+  while (prefix < minLen && a[prefix] === b[prefix]) prefix++;
+
+  let suffix = 0;
+  while (
+    suffix < minLen - prefix &&
+    a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+
+  const aMid = a.slice(prefix, a.length - suffix);
+  const bMid = b.slice(prefix, b.length - suffix);
+
+  const ops = [];
+  // Add leading context
+  const ctxStart = Math.max(0, prefix - contextLines);
+  for (let i = ctxStart; i < prefix; i++) {
+    ops.push({ type: ' ', oldLine: i + 1, newLine: i + 1, text: a[i] });
+  }
+
+  // Use LCS DP when middle segment is reasonably sized; otherwise compact replace block
+  if (aMid.length * bMid.length <= 250000) {
+    const m = aMid.length;
+    const n = bMid.length;
+    const dp = Array.from({ length: m + 1 }, () => new Uint32Array(n + 1));
+    for (let i = m - 1; i >= 0; i--) {
+      for (let j = n - 1; j >= 0; j--) {
+        if (aMid[i] === bMid[j]) dp[i][j] = dp[i + 1][j + 1] + 1;
+        else dp[i][j] = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1];
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < m && j < n) {
+      if (aMid[i] === bMid[j]) {
+        ops.push({ type: ' ', oldLine: prefix + i + 1, newLine: prefix + j + 1, text: aMid[i] });
+        i++;
+        j++;
+      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+        ops.push({ type: '-', oldLine: prefix + i + 1, text: aMid[i] });
+        i++;
+      } else {
+        ops.push({ type: '+', newLine: prefix + j + 1, text: bMid[j] });
+        j++;
+      }
+    }
+    while (i < m) {
+      ops.push({ type: '-', oldLine: prefix + i + 1, text: aMid[i] });
+      i++;
+    }
+    while (j < n) {
+      ops.push({ type: '+', newLine: prefix + j + 1, text: bMid[j] });
+      j++;
+    }
+  } else {
+    for (let i = 0; i < aMid.length; i++) {
+      ops.push({ type: '-', oldLine: prefix + i + 1, text: aMid[i] });
+    }
+    for (let j = 0; j < bMid.length; j++) {
+      ops.push({ type: '+', newLine: prefix + j + 1, text: bMid[j] });
+    }
+  }
+
+  // Add trailing context
+  const trailEnd = Math.min(suffix, contextLines);
+  for (let k = 0; k < trailEnd; k++) {
+    const oldIdx = a.length - suffix + k;
+    const newIdx = b.length - suffix + k;
+    ops.push({ type: ' ', oldLine: oldIdx + 1, newLine: newIdx + 1, text: a[oldIdx] });
+  }
+
+  // Filter long unchanged spans inside ops
+  const changedIndices = [];
+  for (let idx = 0; idx < ops.length; idx++) {
+    if (ops[idx].type !== ' ') changedIndices.push(idx);
+  }
+
+  let added = 0;
+  let removed = 0;
+  for (const op of ops) {
+    if (op.type === '+') added++;
+    else if (op.type === '-') removed++;
+  }
+
+  if (changedIndices.length === 0) {
+    return { added: 0, removed: 0, lines: [], truncated: false };
+  }
+
+  const visible = [];
+  let lastShown = -1;
+  for (let idx = 0; idx < ops.length; idx++) {
+    const nearChange = changedIndices.some((c) => Math.abs(c - idx) <= contextLines);
+    if (nearChange) {
+      if (lastShown !== -1 && idx - lastShown > 1) {
+        visible.push({ type: '...', text: '...' });
+      }
+      visible.push(ops[idx]);
+      lastShown = idx;
+    }
+  }
+
+  return {
+    added,
+    removed,
+    lines: visible.slice(0, maxLines),
+    truncated: visible.length > maxLines,
+  };
+}
+
+/**
+ * Smart multi-strategy edit engine tailored for 3B-10B models.
+ * Supports:
+ *   1. Line-range replacement (start_line..end_line)
+ *   2. Exact string match
+ *   3. LF/CRLF normalized match (preserving file's original EOL)
+ *   4. Indentation/whitespace-tolerant line-block match (when unique)
+ */
+export function applySmartEdit(originalContent, args) {
+  const eol = detectEol(originalContent);
+  const contentLf = normalizeLf(originalContent);
+
+  // Strategy 1: Line-range edit (super reliable for 3B models!)
+  const startLine = args.start_line ? Number(args.start_line) : null;
+  const endLine = args.end_line ? Number(args.end_line) : startLine;
+  if (startLine && Number.isInteger(startLine) && startLine >= 1 && !args.old_text) {
+    const lines = contentLf.split('\n');
+    const clampedEnd = Math.min(lines.length, Math.max(startLine, endLine || startLine));
+    if (startLine > lines.length + 1) {
+      return {
+        ok: false,
+        error: `Строка ${startLine} выходит за пределы файла (всего ${lines.length} строк).`,
+      };
+    }
+    const replacementLines =
+      args.new_text === '' ? [] : normalizeLf(args.new_text ?? '').split('\n');
+    lines.splice(startLine - 1, clampedEnd - startLine + 1, ...replacementLines);
+    const updated = lines.join('\n').replace(/\n/g, eol);
+    return { ok: true, updated, strategy: 'line-range' };
+  }
+
+  const oldRaw = args.old_text;
+  const newRaw = args.new_text ?? '';
+  if (typeof oldRaw !== 'string' || oldRaw.length === 0) {
+    return {
+      ok: false,
+      error: 'Укажите непустой old_text (или start_line/end_line) для edit_file.',
+    };
+  }
+
+  const oldLf = normalizeLf(oldRaw);
+  const newLf = normalizeLf(newRaw);
+  const replaceAll = Boolean(args.replace_all);
+
+  // Strategy 2 & 3: Exact / EOL-normalized match
+  let occurrences = 0;
+  let idx = contentLf.indexOf(oldLf);
+  while (idx !== -1) {
+    occurrences++;
+    idx = contentLf.indexOf(oldLf, idx + Math.max(1, oldLf.length));
+  }
+
+  if (occurrences === 1 || (occurrences > 1 && replaceAll)) {
+    const updatedLf = replaceAll
+      ? contentLf.split(oldLf).join(newLf)
+      : contentLf.replace(oldLf, () => newLf);
+    const updated = updatedLf.replace(/\n/g, eol);
+    return { ok: true, updated, strategy: 'exact', occurrences };
+  }
+
+  if (occurrences > 1) {
+    return {
+      ok: false,
+      error: `Фрагмент old_text найден ${occurrences} раз(а). Добавьте больше окружающих строк для уникального совпадения или передайте replace_all: true.`,
+    };
+  }
+
+  // Strategy 4: Whitespace-trimmed line-block fuzzy match (handles 3B-8B indentation slips)
+  const fileLines = contentLf.split('\n');
+  const oldLines = oldLf.split('\n');
+  // Strip single leading/trailing empty line caused by XML tag formatting
+  while (oldLines.length > 1 && oldLines[0].trim() === '') oldLines.shift();
+  while (oldLines.length > 1 && oldLines[oldLines.length - 1].trim() === '') oldLines.pop();
+
+  const targetTrimmed = oldLines.map((l) => l.trim());
+  if (targetTrimmed.length > 0 && targetTrimmed.some((l) => l.length > 0)) {
+    const matches = [];
+    for (let i = 0; i <= fileLines.length - targetTrimmed.length; i++) {
+      let matched = true;
+      for (let j = 0; j < targetTrimmed.length; j++) {
+        if (fileLines[i + j].trim() !== targetTrimmed[j]) {
+          matched = false;
+          break;
+        }
+      }
+      if (matched) matches.push(i);
+    }
+
+    if (matches.length === 1) {
+      const matchStart = matches[0];
+      // Preserve leading indentation shift from the original first non-empty line
+      const origIndent = (fileLines[matchStart].match(/^(\s*)/) || ['', ''])[1];
+      const oldIndent = (oldLines[0].match(/^(\s*)/) || ['', ''])[1];
+      let newLines = newLf.split('\n');
+      if (newLines.length > 1 && newLines[0] === '' && oldRaw.startsWith('\n')) newLines.shift();
+      if (newLines.length > 1 && newLines[newLines.length - 1] === '' && oldRaw.endsWith('\n')) newLines.pop();
+
+      if (origIndent !== oldIndent) {
+        newLines = newLines.map((line) => {
+          if (!line.trim()) return line;
+          if (oldIndent && line.startsWith(oldIndent)) {
+            return origIndent + line.slice(oldIndent.length);
+          }
+          if (!oldIndent && origIndent && !line.startsWith(origIndent)) {
+            return origIndent + line;
+          }
+          return line;
+        });
+      }
+
+      fileLines.splice(matchStart, targetTrimmed.length, ...newLines);
+      const updated = fileLines.join('\n').replace(/\n/g, eol);
+      return { ok: true, updated, strategy: 'fuzzy-indent', occurrences: 1 };
+    }
+  }
+
+  return {
+    ok: false,
+    error: 'Фрагмент old_text не найден в файле. Прочитайте нужные строки через read_file и повторите с точным фрагментом или номерами строк.',
+  };
+}
+
+/**
+ * Tracks all file mutations in memory so every change can be undone with /undo or inspected via /diff.
+ */
+export class UndoManager {
+  constructor() {
+    this.history = []; // stack of { id, ts, action, filePath, existedBefore, beforeContent, afterContent, diff }
+  }
+
+  record({ action, filePath, existedBefore, beforeContent, afterContent, diff }) {
+    const entry = {
+      id: this.history.length + 1,
+      ts: new Date().toISOString(),
+      action,
+      filePath,
+      existedBefore,
+      beforeContent,
+      afterContent,
+      diff,
+    };
+    this.history.push(entry);
+    return entry;
+  }
+
+  async undoLast() {
+    if (this.history.length === 0) {
+      return { ok: false, message: 'Нет изменений для отката.' };
+    }
+    const last = this.history.pop();
+    if (last.existedBefore) {
+      await fsp.mkdir(path.dirname(last.filePath), { recursive: true });
+      await fsp.writeFile(last.filePath, last.beforeContent ?? '', 'utf8');
+      return {
+        ok: true,
+        entry: last,
+        message: `Восстановлен файл: ${last.filePath}`,
+      };
+    } else {
+      try {
+        await fsp.unlink(last.filePath);
+      } catch (err) {
+        if (err.code !== 'ENOENT') throw err;
+      }
+      return {
+        ok: true,
+        entry: last,
+        message: `Удалён созданный ранее файл: ${last.filePath}`,
+      };
+    }
+  }
+
+  getHistory() {
+    return this.history.slice();
+  }
+
+  clear() {
+    this.history.length = 0;
+  }
+}
+
+export class ToolExecutor {
+  constructor({ permissions, undoManager = new UndoManager() }) {
+    this.permissions = permissions;
+    this.undo = undoManager;
+  }
+
+  /**
+   * Map tool name to permission action type.
+   */
+  getPermissionAction(toolName) {
+    switch (toolName) {
+      case 'read_file': return 'read';
+      case 'list_files': return 'list';
+      case 'search_files': return 'search';
+      case 'write_file': return 'write';
+      case 'edit_file': return 'edit';
+      case 'delete_file': return 'delete';
+      case 'run_command': return 'run';
+      default: return 'run';
+    }
+  }
+
+  /**
+   * Build a dry-run preview (including diff) BEFORE asking user confirmation.
+   */
+  async preview(toolName, args = {}) {
+    const action = this.getPermissionAction(toolName);
+    const targetPath = args.path ? this.permissions.resolveTargetPath(args.path) : this.permissions.workspaceDir;
+    const displayPath = this.permissions.formatDisplayPath(targetPath);
+
+    if (toolName === 'write_file') {
+      let existed = false;
+      let before = null;
+      try {
+        before = await fsp.readFile(targetPath, 'utf8');
+        existed = true;
+      } catch {
+        existed = false;
+      }
+      const next = String(args.content ?? '');
+      const diff = computeCompactDiff(before, next);
+      return {
+        action,
+        targetPath,
+        displayPath,
+        summary: existed ? `Перезапись файла ${displayPath}` : `Создание файла ${displayPath}`,
+        existed,
+        diff,
+      };
+    }
+
+    if (toolName === 'edit_file') {
+      try {
+        const before = await fsp.readFile(targetPath, 'utf8');
+        const res = applySmartEdit(before, args);
+        if (!res.ok) {
+          return {
+            action,
+            targetPath,
+            displayPath,
+            summary: `Редактирование ${displayPath}`,
+            previewError: res.error,
+            diff: null,
+          };
+        }
+        const diff = computeCompactDiff(before, res.updated);
+        return {
+          action,
+          targetPath,
+          displayPath,
+          summary: `Редактирование ${displayPath} (${res.strategy})`,
+          diff,
+        };
+      } catch (err) {
+        return {
+          action,
+          targetPath,
+          displayPath,
+          summary: `Редактирование ${displayPath}`,
+          previewError: `Файл не найден: ${displayPath} (${err.code || err.message})`,
+          diff: null,
+        };
+      }
+    }
+
+    if (toolName === 'delete_file') {
+      let before = null;
+      try {
+        before = await fsp.readFile(targetPath, 'utf8');
+      } catch {
+        before = null;
+      }
+      return {
+        action,
+        targetPath,
+        displayPath,
+        summary: `Удаление файла ${displayPath}`,
+        diff: before !== null ? computeCompactDiff(before, null, { maxLines: 25 }) : null,
+      };
+    }
+
+    if (toolName === 'run_command') {
+      return {
+        action,
+        targetPath: this.permissions.workspaceDir,
+        displayPath: this.permissions.workspaceDir,
+        summary: `Выполнение команды: ${args.command || ''}`,
+        command: args.command || '',
+        diff: null,
+      };
+    }
+
+    return {
+      action,
+      targetPath,
+      displayPath,
+      summary: `${toolName} ${displayPath}`,
+      diff: null,
+    };
+  }
+
+  /**
+   * Execute a validated & permitted tool call.
+   * Always returns compact, token-efficient output designed for 3B-10B context windows.
+   */
+  async execute(toolName, args = {}, { signal = null } = {}) {
+    switch (toolName) {
+      case 'read_file': return this._readFile(args);
+      case 'write_file': return this._writeFile(args);
+      case 'edit_file': return this._editFile(args);
+      case 'delete_file': return this._deleteFile(args);
+      case 'list_files': return this._listFiles(args);
+      case 'search_files': return this._searchFiles(args);
+      case 'run_command': return this._runCommand(args, signal);
+      default:
+        return { ok: false, output: `Неизвестный инструмент: ${toolName}` };
+    }
+  }
+
+  async _readFile(args) {
+    if (!args.path) return { ok: false, output: 'Ошибка: не указан path.' };
+    const absPath = this.permissions.resolveTargetPath(args.path);
+    const display = this.permissions.formatDisplayPath(absPath);
+
+    let stat;
+    try {
+      stat = await fsp.stat(absPath);
+    } catch {
+      return { ok: false, output: `Файл не найден: ${display}` };
+    }
+
+    if (stat.isDirectory()) {
+      return this._listFiles({ path: args.path });
+    }
+
+    const buf = await fsp.readFile(absPath);
+    if (isLikelyBinary(absPath, buf)) {
+      return {
+        ok: false,
+        output: `Файл ${display} бинарный (${stat.size} байт), чтение как текст невозможно.`,
+      };
+    }
+
+    const text = buf.toString('utf8');
+    const lines = normalizeLf(text).split('\n');
+    const totalLines = lines.length;
+    const start = Math.max(1, Number(args.start_line || args.start) || 1);
+    const defaultWindow = 150;
+    const maxWindow = 250;
+    const requestedEnd = Number(args.end_line || args.end);
+    const end = requestedEnd
+      ? Math.min(totalLines, Math.max(start, Math.min(requestedEnd, start + maxWindow - 1)))
+      : Math.min(totalLines, start + defaultWindow - 1);
+
+    const outLines = [];
+    let charCount = 0;
+    const maxChars = 7500;
+    let actualEnd = start - 1;
+
+    for (let i = start; i <= end; i++) {
+      const lineStr = `${i}|${lines[i - 1]}`;
+      if (charCount + lineStr.length > maxChars && outLines.length > 0) {
+        break;
+      }
+      outLines.push(lineStr);
+      charCount += lineStr.length + 1;
+      actualEnd = i;
+    }
+
+    let header = `[${display}: строки ${start}-${actualEnd} из ${totalLines}]`;
+    if (actualEnd < totalLines) {
+      header += ` (для чтения дальше укажите start_line=${actualEnd + 1})`;
+    }
+
+    return {
+      ok: true,
+      displayPath: display,
+      output: `${header}\n${outLines.join('\n')}`,
+    };
+  }
+
+  async _writeFile(args) {
+    if (!args.path) return { ok: false, output: 'Ошибка: не указан path.' };
+    const absPath = this.permissions.resolveTargetPath(args.path);
+    const display = this.permissions.formatDisplayPath(absPath);
+
+    let existedBefore = false;
+    let beforeContent = null;
+    try {
+      beforeContent = await fsp.readFile(absPath, 'utf8');
+      existedBefore = true;
+    } catch {
+      existedBefore = false;
+    }
+
+    const content = String(args.content ?? '');
+    await fsp.mkdir(path.dirname(absPath), { recursive: true });
+    await fsp.writeFile(absPath, content, 'utf8');
+
+    const diff = computeCompactDiff(beforeContent, content);
+    this.undo.record({
+      action: existedBefore ? 'overwrite' : 'create',
+      filePath: absPath,
+      existedBefore,
+      beforeContent,
+      afterContent: content,
+      diff,
+    });
+
+    const lineCount = content === '' ? 0 : normalizeLf(content).split('\n').length;
+    return {
+      ok: true,
+      displayPath: display,
+      diff,
+      output: existedBefore
+        ? `Файл обновлён: ${display} (+${diff.added}/-${diff.removed}, всего ${pluralLinesRu(lineCount)})`
+        : `Файл создан: ${display} (${pluralLinesRu(lineCount)})`,
+    };
+  }
+
+  async _editFile(args) {
+    if (!args.path) return { ok: false, output: 'Ошибка: не указан path.' };
+    const absPath = this.permissions.resolveTargetPath(args.path);
+    const display = this.permissions.formatDisplayPath(absPath);
+
+    let beforeContent;
+    try {
+      beforeContent = await fsp.readFile(absPath, 'utf8');
+    } catch {
+      return { ok: false, output: `Файл не найден: ${display}` };
+    }
+
+    const res = applySmartEdit(beforeContent, args);
+    if (!res.ok) {
+      return { ok: false, displayPath: display, output: `Ошибка edit_file (${display}): ${res.error}` };
+    }
+
+    if (res.updated === beforeContent) {
+      return { ok: true, displayPath: display, output: `Файл ${display} уже содержит нужный текст (без изменений).` };
+    }
+
+    await fsp.writeFile(absPath, res.updated, 'utf8');
+    const diff = computeCompactDiff(beforeContent, res.updated);
+    this.undo.record({
+      action: 'edit',
+      filePath: absPath,
+      existedBefore: true,
+      beforeContent,
+      afterContent: res.updated,
+      diff,
+    });
+
+    return {
+      ok: true,
+      displayPath: display,
+      diff,
+      strategy: res.strategy,
+      output: `Файл изменён: ${display} (+${diff.added}/-${diff.removed})`,
+    };
+  }
+
+  async _deleteFile(args) {
+    if (!args.path) return { ok: false, output: 'Ошибка: не указан path.' };
+    const absPath = this.permissions.resolveTargetPath(args.path);
+    const display = this.permissions.formatDisplayPath(absPath);
+
+    let stat;
+    try {
+      stat = await fsp.stat(absPath);
+    } catch {
+      return { ok: false, output: `Файл не найден: ${display}` };
+    }
+
+    if (stat.isDirectory()) {
+      const entries = await fsp.readdir(absPath);
+      if (entries.length > 0) {
+        return { ok: false, output: `Папка ${display} не пуста (${entries.length} элементов).` };
+      }
+      await fsp.rmdir(absPath);
+      return { ok: true, displayPath: display, output: `Пустая папка удалена: ${display}` };
+    }
+
+    const beforeBuf = await fsp.readFile(absPath);
+    const beforeContent = isLikelyBinary(absPath, beforeBuf) ? null : beforeBuf.toString('utf8');
+    await fsp.unlink(absPath);
+
+    if (beforeContent !== null) {
+      const diff = computeCompactDiff(beforeContent, null, { maxLines: 25 });
+      this.undo.record({
+        action: 'delete',
+        filePath: absPath,
+        existedBefore: true,
+        beforeContent,
+        afterContent: null,
+        diff,
+      });
+    }
+
+    return { ok: true, displayPath: display, output: `Файл удалён: ${display}` };
+  }
+
+  async _listFiles(args) {
+    const absDir = this.permissions.resolveTargetPath(args.path || '.');
+    const display = this.permissions.formatDisplayPath(absDir);
+    const maxDepth = Math.min(5, Math.max(1, Number(args.depth) || 3));
+    const maxEntries = 80;
+    const results = [];
+    let truncated = false;
+
+    const walk = async (dir, depth) => {
+      if (results.length >= maxEntries) {
+        truncated = true;
+        return;
+      }
+      let entries;
+      try {
+        entries = await fsp.readdir(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      entries.sort((a, b) => {
+        if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+      for (const entry of entries) {
+        if (results.length >= maxEntries) {
+          truncated = true;
+          return;
+        }
+        if (entry.isDirectory() && IGNORED_DIRS.has(entry.name)) continue;
+        const full = path.join(dir, entry.name);
+        const rel = path.relative(absDir, full).replace(/\\/g, '/');
+        if (entry.isDirectory()) {
+          results.push(`${rel}/`);
+          if (depth < maxDepth) {
+            await walk(full, depth + 1);
+          }
+        } else {
+          results.push(rel);
+        }
+      }
+    };
+
+    try {
+      const st = await fsp.stat(absDir);
+      if (!st.isDirectory()) {
+        return { ok: false, output: `${display} не является папкой.` };
+      }
+    } catch {
+      return { ok: false, output: `Папка не найдена: ${display}` };
+    }
+
+    await walk(absDir, 1);
+    if (results.length === 0) {
+      return { ok: true, displayPath: display, output: `[${display}: папка пуста]` };
+    }
+
+    const footer = truncated ? `\n... (показаны первые ${maxEntries} элементов)` : '';
+    return {
+      ok: true,
+      displayPath: display,
+      output: `[Файлы в ${display}]\n${results.join('\n')}${footer}`,
+    };
+  }
+
+  async _searchFiles(args) {
+    const query = String(args.query || args.pattern || '').trim();
+    if (!query) return { ok: false, output: 'Ошибка: не указан query для поиска.' };
+    const absDir = this.permissions.resolveTargetPath(args.path || '.');
+    const display = this.permissions.formatDisplayPath(absDir);
+
+    let regex = null;
+    try {
+      regex = new RegExp(query, 'i');
+    } catch {
+      regex = null;
+    }
+    const lowerQuery = query.toLowerCase();
+
+    const matches = [];
+    const maxMatches = 30;
+    let filesScanned = 0;
+    const maxFiles = 400;
+
+    const scanFile = async (filePath) => {
+      if (matches.length >= maxMatches || filesScanned >= maxFiles) return;
+      if (isLikelyBinary(filePath)) return;
+      filesScanned++;
+      let st;
+      try {
+        st = await fsp.stat(filePath);
+        if (st.size > 512 * 1024) return; // skip huge files >512KB
+      } catch {
+        return;
+      }
+      let buf;
+      try {
+        buf = await fsp.readFile(filePath);
+      } catch {
+        return;
+      }
+      if (isLikelyBinary(filePath, buf)) return;
+      const lines = normalizeLf(buf.toString('utf8')).split('\n');
+      const rel = this.permissions.formatDisplayPath(filePath).replace(/\\/g, '/');
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const hit = regex ? regex.test(line) : line.toLowerCase().includes(lowerQuery);
+        if (hit) {
+          const clipped = line.trim().slice(0, 140);
+          matches.push(`${rel}:${i + 1}: ${clipped}`);
+          if (matches.length >= maxMatches) return;
+        }
+      }
+    };
+
+    const walk = async (dir) => {
+      if (matches.length >= maxMatches || filesScanned >= maxFiles) return;
+      let entries;
+      try {
+        entries = await fsp.readdir(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (matches.length >= maxMatches || filesScanned >= maxFiles) return;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (!IGNORED_DIRS.has(entry.name)) await walk(full);
+        } else {
+          await scanFile(full);
+        }
+      }
+    };
+
+    try {
+      const st = await fsp.stat(absDir);
+      if (st.isFile()) await scanFile(absDir);
+      else await walk(absDir);
+    } catch {
+      return { ok: false, output: `Путь не найден: ${display}` };
+    }
+
+    if (matches.length === 0) {
+      return { ok: true, displayPath: display, output: `Совпадений для "${query}" в ${display} не найдено.` };
+    }
+
+    return {
+      ok: true,
+      displayPath: display,
+      output: `[Найдено ${matches.length} совпадений для "${query}"]\n${matches.join('\n')}`,
+    };
+  }
+
+  _runCommand(args, signal) {
+    const command = String(args.command || '').trim();
+    if (!command) return Promise.resolve({ ok: false, output: 'Ошибка: пустая команда.' });
+    const timeoutMs = Math.min(60000, Math.max(1000, Number(args.timeout_ms) || 20000));
+
+    return new Promise((resolve) => {
+      const isWin = process.platform === 'win32';
+      const shell = isWin ? (process.env.COMSPEC || 'cmd.exe') : (process.env.SHELL || '/bin/sh');
+      const shellArgs = isWin ? ['/d', '/s', '/c', command] : ['-c', command];
+
+      let stdout = '';
+      let stderr = '';
+      let killedByTimeout = false;
+      const maxBuf = 24000;
+
+      const child = spawn(shell, shellArgs, {
+        cwd: this.permissions.workspaceDir,
+        env: process.env,
+        windowsHide: true,
+      });
+
+      const timer = setTimeout(() => {
+        killedByTimeout = true;
+        try {
+          child.kill('SIGTERM');
+          setTimeout(() => {
+            try { child.kill('SIGKILL'); } catch { /* ignore */ }
+          }, 1000).unref();
+        } catch {
+          // ignore
+        }
+      }, timeoutMs);
+
+      const onAbort = () => {
+        try { child.kill('SIGTERM'); } catch { /* ignore */ }
+      };
+      if (signal) {
+        if (signal.aborted) onAbort();
+        else signal.addEventListener('abort', onAbort, { once: true });
+      }
+
+      child.stdout?.on('data', (d) => {
+        if (stdout.length < maxBuf) stdout += d.toString('utf8');
+      });
+      child.stderr?.on('data', (d) => {
+        if (stderr.length < maxBuf) stderr += d.toString('utf8');
+      });
+
+      child.on('error', (err) => {
+        clearTimeout(timer);
+        if (signal) signal.removeEventListener('abort', onAbort);
+        resolve({ ok: false, output: `Не удалось запустить команду: ${err.message}` });
+      });
+
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        if (signal) signal.removeEventListener('abort', onAbort);
+
+        const capOutput = (s, maxLen = 2800) => {
+          const clean = s.trim();
+          if (clean.length <= maxLen) return clean;
+          const head = clean.slice(0, Math.floor(maxLen * 0.6));
+          const tail = clean.slice(-Math.floor(maxLen * 0.35));
+          return `${head}\n... [обрезано ${clean.length - maxLen} символов для экономии контекста] ...\n${tail}`;
+        };
+
+        const parts = [];
+        parts.push(`[exit=${code}${killedByTimeout ? ', timeout' : ''}]`);
+        const outCap = capOutput(stdout);
+        const errCap = capOutput(stderr, 1200);
+        if (outCap) parts.push(outCap);
+        if (errCap) parts.push(`stderr:\n${errCap}`);
+        if (!outCap && !errCap) parts.push('(вывод пуст)');
+
+        resolve({
+          ok: code === 0 && !killedByTimeout,
+          exitCode: code,
+          output: parts.join('\n'),
+        });
+      });
+    });
+  }
+}
+
+/**
+ * Helper: read @file references in user messages so 3B-10B models get the file
+ * immediately without wasting an extra tool-calling roundtrip!
+ */
+export function expandAtFileMentions(inputText, permissions) {
+  const attached = [];
+  // Matches @path/to/file.ext (ignores email addresses like user@domain.com by requiring start or whitespace before @)
+  const regex = /(^|\s)@([^\s,;'"`()[\]{}]+)/g;
+  const seen = new Set();
+
+  let match;
+  while ((match = regex.exec(inputText)) !== null) {
+    const rawRef = match[2].replace(/[.,!?:]+$/, '');
+    if (!rawRef || seen.has(rawRef)) continue;
+    seen.add(rawRef);
+
+    const absPath = permissions.resolveTargetPath(rawRef);
+    const evalPerm = permissions.evaluate('read', { targetPath: absPath });
+    if (evalPerm.decision !== 'allow') continue;
+
+    try {
+      const st = fs.statSync(absPath);
+      if (!st.isFile() || st.size > 128 * 1024) continue;
+      const buf = fs.readFileSync(absPath);
+      if (isLikelyBinary(absPath, buf)) continue;
+      const lines = normalizeLf(buf.toString('utf8')).split('\n');
+      const capped = lines.slice(0, 150);
+      const numbered = capped.map((l, i) => `${i + 1}|${l}`).join('\n');
+      const display = permissions.formatDisplayPath(absPath);
+      const note = lines.length > 150 ? ` (показаны первые 150 из ${lines.length} строк)` : '';
+      attached.push({
+        displayPath: display,
+        content: `[Файл ${display}${note}]\n${numbered}`,
+      });
+    } catch {
+      // Not an existing file; leave untouched
+    }
+  }
+
+  if (attached.length === 0) {
+    return { text: inputText, attached: [] };
+  }
+
+  const contextBlock = attached.map((a) => a.content).join('\n\n');
+  return {
+    text: `${inputText}\n\n${contextBlock}`,
+    attached: attached.map((a) => a.displayPath),
+  };
+}
