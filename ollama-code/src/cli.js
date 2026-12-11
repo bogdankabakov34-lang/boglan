@@ -8,7 +8,6 @@ import {
 } from './ollama.js';
 import {
   PERMISSION_MODES,
-  PERMISSION_MODE_META,
   PermissionManager,
 } from './permissions.js';
 import { ToolExecutor, UndoManager } from './tools.js';
@@ -17,16 +16,24 @@ import { AgentEngine } from './agent.js';
 import {
   LinePrompt,
   Spinner,
+  StreamingMarkdownRenderer,
+  THEMES,
   c,
+  getTheme,
   hr,
   paint,
+  renderAssistantHeader,
   renderBanner,
   renderBenchmarkTable,
+  renderContextGauge,
   renderDiff,
   renderModelsList,
   renderPanel,
   renderPermissionDialog,
+  renderPromptFrame,
   renderTelemetry,
+  renderToolStatusLine,
+  setTheme,
 } from './ui.js';
 
 const VERSION = '1.0.0';
@@ -44,9 +51,11 @@ const SLASH_COMMANDS = [
   '/mode',
   '/protocol',
   '/think',
+  '/theme',
   '/bench',
   '/compact',
   '/clear',
+  '/cls',
   '/status',
   '/exit',
 ];
@@ -60,6 +69,7 @@ export function parseCliArgs(argv) {
     mode: 'agent',
     protocol: 'auto',
     perm: null,
+    theme: 'opencode',
     think: false,
     help: false,
     version: false,
@@ -100,6 +110,9 @@ export function parseCliArgs(argv) {
         break;
       case '--perm':
         if (next) { opts.perm = next; i++; }
+        break;
+      case '--theme':
+        if (next) { opts.theme = next; i++; }
         break;
       case '--think':
         opts.think = true;
@@ -143,6 +156,7 @@ OllamaCode v${VERSION} — быстрый локальный AI-кодер по 
   --mode <agent|fast|chat>  Режим работы (по умолчанию agent)
   --protocol <auto|tag|native> Протокол инструментов (по умолчанию auto -> быстрый tag для 3B–10B)
   --perm <workspace|ask|full|readonly> Предустановить уровень доступа к компьютеру
+  --theme <opencode|emerald|amber> Цветовая тема интерфейса (по умолчанию opencode)
   --think                   Включить режим размышлений для thinking-моделей (qwen3, deepseek-r1)
   -h, --help                Показать справку
   -v, --version             Показать версию
@@ -151,28 +165,29 @@ OllamaCode v${VERSION} — быстрый локальный AI-кодер по 
 
 function printSlashHelp() {
   const lines = [
-    `${paint.cyan('/model')} ${paint.gray('[имя]')}          Показать найденные модели Ollama и переключить модель`,
-    `${paint.cyan('/pull')} ${paint.gray('<модель>')}        Скачать модель из Ollama (например: /pull qwen2.5-coder:7b)`,
-    `${paint.cyan('/perm')} ${paint.gray('[режим]')}         Изменить права доступа к ПК (workspace | ask | full | readonly)`,
-    `${paint.cyan('/dir')} ${paint.gray('<путь>')}           Сменить рабочую папку`,
-    `${paint.cyan('/undo')} ${paint.gray('[list]')}          Откатить последнее изменение файла (или список правок)`,
-    `${paint.cyan('/diff')}                 Показать цветные diff всех изменений за сессию`,
-    `${paint.cyan('/bench')}                Сравнить скорость чистой консоли (ollama run) vs OllamaCode`,
-    `${paint.cyan('/ctx')} ${paint.gray('<размер>')}         Установить num_ctx (2048, 4096, 8192, 16384)`,
-    `${paint.cyan('/mode')} ${paint.gray('<agent|fast|chat>')} Переключить режим скорости и инструментов`,
+    `${paint.cyan('/model')} ${paint.gray('[имя]')}             Выбрать модель Ollama (стрелки ↑/↓ + автопрогрев)`,
+    `${paint.cyan('/pull')} ${paint.gray('<модель>')}           Скачать модель из Ollama (напр.: /pull qwen2.5-coder:7b)`,
+    `${paint.cyan('/perm')} ${paint.gray('[режим]')}            Настроить права доступа к ПК (workspace | ask | full | readonly)`,
+    `${paint.cyan('/dir')} ${paint.gray('<путь>')}              Сменить рабочую папку`,
+    `${paint.cyan('/undo')} ${paint.gray('[list]')}             Откатить последнее изменение файла (или история правок)`,
+    `${paint.cyan('/diff')}                    Показать цветные diff всех изменений за сессию`,
+    `${paint.cyan('/bench')}                   Сравнить скорость чистой консоли (ollama run) vs OllamaCode`,
+    `${paint.cyan('/theme')} ${paint.gray('[имя]')}             Переключить тему оформления (opencode | emerald | amber)`,
+    `${paint.cyan('/ctx')} ${paint.gray('<размер>')}            Установить num_ctx (2048, 4096, 8192, 16384)`,
+    `${paint.cyan('/mode')} ${paint.gray('<agent|fast|chat>')}  Переключить режим скорости и инструментов`,
     `${paint.cyan('/protocol')} ${paint.gray('<auto|tag|native>')} Переключить протокол вызова инструментов`,
-    `${paint.cyan('/think')} ${paint.gray('<on|off>')}       Вкл/выкл скрытые размышления (для qwen3, deepseek-r1)`,
-    `${paint.cyan('/compact')}              Сжать историю диалога для освобождения контекста`,
-    `${paint.cyan('/clear')}                Очистить историю чата`,
-    `${paint.cyan('/status')}               Показать состояние Ollama, VRAM, контекста и прав`,
-    `${paint.cyan('/exit')}                 Выход из программы`,
+    `${paint.cyan('/think')} ${paint.gray('<on|off>')}          Вкл/выкл размышления (для qwen3, deepseek-r1)`,
+    `${paint.cyan('/compact')}                 Сжать историю диалога для освобождения контекста`,
+    `${paint.cyan('/clear')} ${paint.gray('/ /cls')}            Очистить историю чата / очистить экран терминала`,
+    `${paint.cyan('/status')}                  Диагностика Ollama, VRAM, контекста и прав`,
+    `${paint.cyan('/exit')}                    Выход из программы`,
     '',
     `${paint.bold('Советы для максимальной скорости на 3B–10B:')}`,
-    `  ${paint.green('•')} Упоминайте файлы через ${paint.cyan('@путь/файл.js')} — файл сразу прикрепится без лишнего шага!`,
-    `  ${paint.green('•')} В конце строки ${paint.cyan('\\')} позволяет ввести многострочный запрос.`,
-    `  ${paint.green('•')} ${paint.cyan('Ctrl+C')} во время ответа мгновенно останавливает генерацию без выхода.`,
+    `  ${paint.green('●')} Пишите ${paint.cyan('@путь/файл.js')} в запросе — файл мгновенно прикрепится без лишнего шага!`,
+    `  ${paint.green('●')} Символ ${paint.cyan('\\')} в конце строки позволяет ввести многострочный запрос.`,
+    `  ${paint.green('●')} ${paint.cyan('Ctrl+C')} во время генерации мгновенно останавливает ответ без выхода.`,
   ];
-  console.log(renderPanel('КОМАНДЫ OLLAMACODE', lines, c.brightCyan));
+  console.log(renderPanel('КОМАНДЫ OLLAMACODE', lines, c.primary));
 }
 
 function buildCompleter(permissions) {
@@ -203,16 +218,78 @@ function buildCompleter(permissions) {
 }
 
 /**
- * Ask user for computer access permissions right at startup (or via /perm).
+ * Interactive startup permission dialog requesting computer access.
+ * Supports ↑/↓ arrow navigation + Enter + hotkeys (1-4, d) in TTY,
+ * and clean numbered prompt in non-TTY environments.
  */
 async function runPermissionGate(prompt, permissions, { allowDirChange = true } = {}) {
   while (true) {
-    console.log(renderPermissionDialog(permissions.workspaceDir));
-    const answer = await prompt.ask(`\n${paint.yellow('❯')} Ваш выбор ${paint.gray('[1/2/3/4/d, Enter=1]')}: `);
-    if (answer === null) return false;
+    const headerLines = [
+      `${paint.bold(paint.text('Программа запрашивает разрешение на подключение к компьютеру'))}`,
+      `${paint.gray('Рабочая папка:')} ${paint.cyan(permissions.workspaceDir)}`,
+      '',
+      `${paint.green('●')} Чтение и поиск  ${paint.green('●')} Создание файлов  ${paint.green('●')} Редактирование (/undo)  ${paint.yellow('●')} Команды`,
+    ];
 
-    const trimmed = answer.trim();
-    if (allowDirChange && (trimmed.toLowerCase() === 'd' || trimmed.toLowerCase() === 'dir')) {
+    const options = [
+      {
+        key: '1',
+        value: PERMISSION_MODES.WORKSPACE_AUTO,
+        label: 'Разрешить в рабочей папке',
+        badge: 'Рекомендуется',
+        badgeColor: c.success,
+        description: 'Авто-чтение, создание и правки внутри папки; удаление и команды — по запросу.',
+      },
+      {
+        key: '2',
+        value: PERMISSION_MODES.ASK_EACH,
+        label: 'Подтверждать каждое изменение',
+        badge: 'Безопасный',
+        badgeColor: c.warning,
+        description: 'Чтение без вопросов; перед каждой правкой — цветной diff и запрос [y/n/a].',
+      },
+      {
+        key: '3',
+        value: PERMISSION_MODES.FULL_COMPUTER,
+        label: 'Полный доступ к компьютеру',
+        badge: 'Авто',
+        badgeColor: c.secondary,
+        description: 'Свободная работа с файлами и командами в любых папках ПК (с авто-бэкапом /undo).',
+      },
+      {
+        key: '4',
+        value: PERMISSION_MODES.READ_ONLY,
+        label: 'Только чтение / режим чата',
+        description: 'Запись и команды отключены (можно включить позже командой /perm).',
+      },
+    ];
+
+    const extraHotkeys = allowDirChange ? { d: 'change_dir' } : {};
+    const footerHint = allowDirChange
+      ? '↑/↓ навигация · Enter выбрать · 1-4 быстрый выбор · [d] сменить папку'
+      : '↑/↓ навигация · Enter выбрать · 1-4 быстрый выбор';
+
+    const choice = await prompt.selectInteractive({
+      title: 'ЗАПРОС РАЗРЕШЕНИЯ НА ПОДКЛЮЧЕНИЕ К ПК',
+      headerLines,
+      options,
+      footerHint,
+      accent: c.warning,
+      extraHotkeys,
+      defaultIndex: 0,
+      fallbackRender: () => renderPermissionDialog(permissions.workspaceDir),
+      fallbackPrompt: `\n${paint.yellow('❯')} Ваш выбор ${paint.gray('[1/2/3/4/d, Enter=1]')}: `,
+    });
+
+    if (choice.type === 'cancel' || (choice.type === 'text' && choice.value === null)) {
+      return false;
+    }
+
+    const wantsDirChange =
+      (choice.type === 'hotkey' && choice.value === 'change_dir') ||
+      (choice.type === 'text' && /^(d|dir)$/i.test((choice.value || '').trim()));
+
+    if (allowDirChange && wantsDirChange) {
       const newDir = await prompt.ask(`${paint.cyan('❯')} Введите путь к рабочей папке: `);
       if (newDir && newDir.trim()) {
         const resolved = permissions.resolveTargetPath(newDir.trim());
@@ -236,7 +313,13 @@ async function runPermissionGate(prompt, permissions, { allowDirChange = true } 
       continue;
     }
 
-    const chosenMode = mapPermShortcut(trimmed);
+    const chosenMode =
+      choice.type === 'option'
+        ? choice.value
+        : choice.type === 'escape'
+          ? PERMISSION_MODES.WORKSPACE_AUTO
+          : mapPermShortcut(choice.value);
+
     if (!chosenMode) {
       console.log(paint.red('  Введите 1, 2, 3, 4 или d.'));
       continue;
@@ -245,7 +328,7 @@ async function runPermissionGate(prompt, permissions, { allowDirChange = true } 
     permissions.setMode(chosenMode);
     const meta = permissions.getModeMeta();
     console.log(
-      `\n${paint.green('✓')} Доступ к ПК настроен: ${paint.bold(meta.shortLabel)} ${paint.gray(`(${permissions.workspaceDir})`)}`
+      `${paint.green('✓')} Доступ к ПК настроен: ${paint.bold(paint.text(meta.shortLabel))} ${paint.gray(`(${permissions.workspaceDir})`)}`
     );
     return true;
   }
@@ -268,11 +351,11 @@ async function interactivePullModel(client, modelName, signal = null) {
           if (pct !== lastPct || status !== lastStatus) {
             lastPct = pct;
             lastStatus = status;
-            const barWidth = 24;
+            const barWidth = 26;
             const filled = Math.round((pct / 100) * barWidth);
-            const bar = `${'█'.repeat(filled)}${'░'.repeat(barWidth - filled)}`;
+            const bar = `${c.primary}${'█'.repeat(filled)}${c.border}${'░'.repeat(barWidth - filled)}${c.reset}`;
             if (process.stdout.isTTY) {
-              process.stdout.write(`\r\x1b[2K  ${paint.cyan(bar)} ${String(pct).padStart(3)}% ${paint.gray(status)}`);
+              process.stdout.write(`\r\x1b[2K  ${bar} ${paint.bold(`${String(pct).padStart(3)}%`)} ${paint.gray(status)}`);
             }
           }
         } else if (status && status !== lastStatus) {
@@ -296,23 +379,48 @@ async function interactivePullModel(client, modelName, signal = null) {
 }
 
 /**
+ * Build interactive option entries from discovered Ollama chat models.
+ */
+function buildModelMenuOptions(chatModels) {
+  return chatModels.map((m, idx) => {
+    const meta = [m.parameterSize || '?', m.quantization || '', m.sizeHuman || '']
+      .filter(Boolean)
+      .join(' · ');
+    const tags = [];
+    if (m.isLoaded) tags.push('в памяти');
+    if (m.isOptimalSize) tags.push('★ 3-10B');
+    if (m.isCodingModel) tags.push('код');
+    if (m.supportsTools) tags.push('tools');
+    if (m.supportsThinking) tags.push('think');
+
+    return {
+      key: idx < 9 ? String(idx + 1) : undefined,
+      value: m,
+      label: m.name,
+      badge: m.isLoaded ? 'в памяти' : m.isOptimalSize ? '★ 3-10B' : undefined,
+      badgeColor: m.isLoaded ? c.success : c.primary,
+      description: `${meta}${tags.length ? `  ·  ${tags.join(' · ')}` : ''}`,
+    };
+  });
+}
+
+/**
  * Interactive model selection when multiple models are found or none exist yet.
  */
 async function selectInitialModel(prompt, discovery, explicitModelName, explicitCtx) {
   let current = discovery;
 
-  // Handle Ollama server not running yet
   if (!current.connected) {
     const lines = [
       `${paint.red('Сервер Ollama не обнаружен')} ${paint.gray(`(проверены: ${current.triedHosts.join(', ')})`)}`,
     ];
     if (current.ollamaCli?.installed) {
-      lines.push(`${paint.green('•')} Найдена установленная утилита: ${paint.bold(current.ollamaCli.version)}`);
+      lines.push(`${paint.green('●')} Найдена установленная утилита: ${paint.bold(current.ollamaCli.version)}`);
       lines.push(`${paint.gray('Можно запустить сервер автоматически прямо сейчас (ollama serve).')}`);
     } else {
-      lines.push(`${paint.yellow('•')} Установите Ollama с https://ollama.com и запустите его, либо укажите --host <url>.`);
+      lines.push(`${paint.yellow('●')} Установите Ollama с https://ollama.com и запустите его, либо укажите --host <url>.`);
     }
-    console.log(renderPanel('ПОДКЛЮЧЕНИЕ К OLLAMA', lines, c.brightRed));
+    console.log(renderPanel('ПОДКЛЮЧЕНИЕ К OLLAMA', lines, c.danger));
 
     if (current.ollamaCli?.installed) {
       const startAns = await prompt.ask(`\n${paint.cyan('❯')} Запустить сервер Ollama автоматически? ${paint.gray('[y/n, Enter=y]')}: `);
@@ -335,7 +443,6 @@ async function selectInitialModel(prompt, discovery, explicitModelName, explicit
     }
   }
 
-  // Connected! Check installed chat models
   let chatModels = current.models.filter((m) => !m.isEmbedding);
 
   if (chatModels.length === 0) {
@@ -348,7 +455,7 @@ async function selectInitialModel(prompt, discovery, explicitModelName, explicit
       ),
       `  ${paint.gray('[0] Пропустить (можно скачать позже командой /pull)')}`,
     ];
-    console.log(renderPanel('МОДЕЛИ OLLAMA', recLines, c.brightYellow));
+    console.log(renderPanel('МОДЕЛИ OLLAMA', recLines, c.warning));
 
     const ans = await prompt.ask(`\n${paint.cyan('❯')} Скачать модель сейчас? ${paint.gray('[1-4, имя модели или 0]')}: `);
     if (ans && ans.trim() !== '0' && ans.trim() !== '') {
@@ -368,7 +475,6 @@ async function selectInitialModel(prompt, discovery, explicitModelName, explicit
     }
   }
 
-  // Explicit --model flag match
   if (explicitModelName) {
     const exact = chatModels.find((m) => m.name === explicitModelName);
     const partial = chatModels.find((m) => m.name.toLowerCase().includes(explicitModelName.toLowerCase()));
@@ -383,7 +489,7 @@ async function selectInitialModel(prompt, discovery, explicitModelName, explicit
   const topModel = chatModels[0];
   const topCtx = calculateOptimalNumCtx(topModel, explicitCtx);
 
-  // Immediately pre-warm the top-ranked 3B-10B model in the background while showing the list!
+  // Pre-warm the top-ranked 3B-10B model in background while user inspects the list!
   const warmupPromise = current.client.warmupModel(topModel.name, topCtx, '30m').catch(() => ({ ok: false }));
 
   if (chatModels.length === 1) {
@@ -394,37 +500,47 @@ async function selectInitialModel(prompt, discovery, explicitModelName, explicit
           `${paint.green('✓')} Найдена модель и выбрана автоматически:`,
           renderModelsList(current.models, topModel.name),
         ],
-        c.brightGreen
+        c.success
       )
     );
     await warmupPromise;
     return { discovery: current, model: topModel, numCtx: topCtx };
   }
 
-  // Multiple models found: show ranked list, Enter immediately selects recommended #1 (already warming up!)
-  console.log(
-    renderPanel(
-      `НАЙДЕНО МОДЕЛЕЙ OLLAMA: ${chatModels.length} (${current.baseUrl})`,
-      [
-        renderModelsList(current.models, topModel.name),
-        '',
-        `${paint.gray('Рекомендована для 3B–10B:')} ${paint.bold(paint.green(topModel.name))} ${paint.gray('(прогревается в фоне)')}`,
-      ],
-      c.brightGreen
-    )
-  );
-
-  const pickAns = await prompt.ask(
-    `\n${paint.cyan('❯')} Номер модели ${paint.gray(`[1-${chatModels.length}, Enter=${topModel.name}]`)}: `
-  );
+  const embedCount = current.models.length - chatModels.length;
+  const pickChoice = await prompt.selectInteractive({
+    title: `НАЙДЕНО МОДЕЛЕЙ OLLAMA: ${chatModels.length} (${current.baseUrl})`,
+    headerLines: [
+      `${paint.gray('Рекомендована для 3B–10B:')} ${paint.bold(paint.green(topModel.name))} ${paint.gray('(прогревается в фоне)')}` +
+        (embedCount > 0 ? ` ${paint.gray(`· скрыто embedding: ${embedCount}`)}` : ''),
+    ],
+    options: buildModelMenuOptions(chatModels),
+    footerHint: '↑/↓ навигация · Enter подтвердить · 1-9 быстрый выбор',
+    accent: c.success,
+    defaultIndex: 0,
+    fallbackRender: () =>
+      renderPanel(
+        `НАЙДЕНО МОДЕЛЕЙ OLLAMA: ${chatModels.length} (${current.baseUrl})`,
+        [
+          renderModelsList(current.models, topModel.name),
+          '',
+          `${paint.gray('Рекомендована для 3B–10B:')} ${paint.bold(paint.green(topModel.name))} ${paint.gray('(прогревается в фоне)')}`,
+        ],
+        c.success
+      ),
+    fallbackPrompt: `\n${paint.cyan('❯')} Номер модели ${paint.gray(`[1-${chatModels.length}, Enter=${topModel.name}]`)}: `,
+  });
 
   let selected = topModel;
-  if (pickAns && pickAns.trim()) {
-    const num = Number(pickAns.trim());
+  if (pickChoice.type === 'option' && pickChoice.value) {
+    selected = pickChoice.value;
+  } else if (pickChoice.type === 'text' && pickChoice.value && pickChoice.value.trim()) {
+    const raw = pickChoice.value.trim();
+    const num = Number(raw);
     if (Number.isInteger(num) && num >= 1 && num <= chatModels.length) {
       selected = chatModels[num - 1];
     } else {
-      const byName = chatModels.find((m) => m.name.toLowerCase().includes(pickAns.trim().toLowerCase()));
+      const byName = chatModels.find((m) => m.name.toLowerCase().includes(raw.toLowerCase()));
       if (byName) selected = byName;
     }
   }
@@ -456,7 +572,11 @@ export async function runCli(argv = process.argv.slice(2)) {
     return 0;
   }
 
-  // 1. Display clean OpenCode-like banner immediately
+  if (opts.theme) {
+    setTheme(opts.theme);
+  }
+
+  // 1. Display sleek OpenCode-style splash banner immediately
   console.log(renderBanner());
 
   // 2. Start Ollama auto-discovery in PARALLEL while user reads the permission request!
@@ -489,7 +609,7 @@ export async function runCli(argv = process.argv.slice(2)) {
     console.log(`\n${paint.gray('Нажмите Ctrl+C ещё раз или введите /exit для выхода.')}`);
   });
 
-  // 3. Immediately request computer access permissions (unless explicitly passed via --perm)
+  // 3. Immediately request computer access permissions (unless preset via --perm)
   if (opts.perm) {
     const preset = mapPermShortcut(opts.perm);
     if (preset) {
@@ -512,7 +632,7 @@ export async function runCli(argv = process.argv.slice(2)) {
     }
   }
 
-  // 4. Await parallel Ollama auto-discovery (almost instant!) and warm up selected model
+  // 4. Await parallel Ollama auto-discovery and warm up selected model
   const spDisc = new Spinner('Поиск локальных моделей Ollama...');
   spDisc.start();
   const initialDiscovery = await discoveryPromise;
@@ -545,9 +665,14 @@ export async function runCli(argv = process.argv.slice(2)) {
   if (activeModel) {
     console.log(
       `\n${paint.green('⚡')} Готов к работе: ${paint.bold(paint.cyan(activeModel.name))} ` +
-        `${paint.gray(`(${activeModel.parameterSize} · ctx=${agent.numCtx} · протокол=${agent.activeProtocol} · keep_alive=30m)`)}`
+        `${paint.badge(activeModel.parameterSize || '?', c.secondary)} ` +
+        `${paint.badge(`ctx=${agent.numCtx}`, c.primary)} ` +
+        `${paint.badge(agent.activeProtocol, c.accent)} ` +
+        `${paint.gray('keep_alive=30m')}`
     );
-    console.log(paint.gray('  Введите задачу (например: «создай файл hello.js») или /help для списка команд.\n'));
+    console.log(
+      paint.gray('  Опишите задачу (напр.: «создай файл hello.js»), упомяните файл через @файл или введите /help.\n')
+    );
   } else {
     console.log(
       `\n${paint.yellow('!')} Модель пока не выбрана. Запустите Ollama и используйте ${paint.cyan('/model')} или ${paint.cyan('/pull qwen2.5-coder:7b')}.\n`
@@ -558,23 +683,22 @@ export async function runCli(argv = process.argv.slice(2)) {
   try {
     while (true) {
       const ctxStats = context.getUsageStats();
-      const modelLabel = activeModel ? activeModel.name : 'нет модели';
-      const permBadge = permissions.getModeMeta().badge;
-      const statusHeader =
-        `${paint.gray('[')}${paint.cyan(modelLabel)} ${paint.gray('·')} ` +
-        `${paint.yellow(permBadge)} ${paint.gray('·')} ` +
-        `${paint.gray(`${ctxStats.pct}% ctx`)}` +
-        `${agent.mode !== 'agent' ? paint.gray(` · ${agent.mode}`) : ''}` +
-        `${paint.gray(']')}`;
+      console.log(
+        renderPromptFrame({
+          modelName: activeModel?.name || null,
+          paramSize: activeModel?.parameterSize || '',
+          permBadge: permissions.getModeMeta().badge,
+          ctxPct: ctxStats.pct,
+          mode: agent.mode,
+          protocol: agent.activeProtocol,
+        })
+      );
 
-      console.log(statusHeader);
-
-      let line = await prompt.ask(`${paint.bold(paint.cyan('❯'))} `);
+      let line = await prompt.ask(`${c.border}╰${c.reset}${paint.bold(paint.cyan('❯'))} `);
       if (line === null) break;
 
-      // Support multi-line continuation with trailing backslash `\`
       while (line.endsWith('\\')) {
-        const cont = await prompt.ask(`${paint.gray('…')} `);
+        const cont = await prompt.ask(`${c.border}│${c.reset}${paint.gray('…')} `);
         if (cont === null) break;
         line = `${line.slice(0, -1)}\n${cont}`;
       }
@@ -582,7 +706,6 @@ export async function runCli(argv = process.argv.slice(2)) {
       const trimmed = line.trim();
       if (!trimmed) continue;
 
-      // Handle slash commands
       if (trimmed.startsWith('/')) {
         const [rawCmd, ...restParts] = trimmed.split(/\s+/);
         const cmd = rawCmd.toLowerCase();
@@ -595,6 +718,14 @@ export async function runCli(argv = process.argv.slice(2)) {
 
         if (cmd === '/help' || cmd === '/h') {
           printSlashHelp();
+          continue;
+        }
+
+        if (cmd === '/cls') {
+          if (process.stdout.isTTY) {
+            process.stdout.write('\x1b[2J\x1b[H');
+          }
+          console.log(renderBanner());
           continue;
         }
 
@@ -611,6 +742,48 @@ export async function runCli(argv = process.argv.slice(2)) {
               ? `${paint.green('✓')} Контекст сжат: ~${res.before} -> ~${res.after} токенов.`
               : `${paint.gray('Контекст уже компактный.')}`
           );
+          continue;
+        }
+
+        if (cmd === '/theme') {
+          if (argStr) {
+            if (setTheme(argStr)) {
+              console.log(`${paint.green('✓')} Тема оформлена: ${paint.bold(paint.cyan(getTheme().label))}`);
+            } else {
+              console.log(paint.red(`Доступные темы: ${Object.keys(THEMES).join(' | ')}`));
+            }
+          } else {
+            const themeKeys = Object.keys(THEMES);
+            const curName = getTheme().name;
+            const choice = await prompt.selectInteractive({
+              title: 'ВЫБОР ЦВЕТОВОЙ ТЕМЫ',
+              options: themeKeys.map((k, idx) => ({
+                key: String(idx + 1),
+                value: k,
+                label: THEMES[k].label,
+                badge: k === curName ? 'активна' : undefined,
+                badgeColor: c.success,
+              })),
+              accent: c.secondary,
+              defaultIndex: Math.max(0, themeKeys.indexOf(curName)),
+              fallbackRender: () =>
+                renderPanel(
+                  'ДОСТУПНЫЕ ТЕМЫ',
+                  themeKeys.map((k, i) => `  [${i + 1}] ${THEMES[k].label}${k === curName ? ' (активна)' : ''}`),
+                  c.secondary
+                ),
+              fallbackPrompt: `${paint.cyan('❯')} Номер темы [1-${themeKeys.length}]: `,
+            });
+            let picked = null;
+            if (choice.type === 'option') picked = choice.value;
+            else if (choice.type === 'text' && choice.value?.trim()) {
+              const n = Number(choice.value.trim());
+              picked = Number.isInteger(n) && themeKeys[n - 1] ? themeKeys[n - 1] : choice.value.trim();
+            }
+            if (picked && setTheme(picked)) {
+              console.log(`${paint.green('✓')} Тема переключена: ${paint.bold(paint.cyan(getTheme().label))}`);
+            }
+          }
           continue;
         }
 
@@ -652,12 +825,12 @@ export async function runCli(argv = process.argv.slice(2)) {
             if (hist.length === 0) {
               console.log(paint.gray('Изменений файлов за сессию пока нет.'));
             } else {
-              for (const h of hist) {
-                console.log(
-                  `  ${paint.cyan(`#${h.id}`)} ${paint.bold(h.action)} ${permissions.formatDisplayPath(h.filePath)} ` +
-                    `${paint.green(`+${h.diff?.added ?? 0}`)} ${paint.red(`-${h.diff?.removed ?? 0}`)}`
-                );
-              }
+              const rows = hist.map(
+                (h) =>
+                  `  ${paint.cyan(`#${h.id}`)} ${paint.badge(h.action, c.primary)} ${paint.bold(permissions.formatDisplayPath(h.filePath))} ` +
+                  `${paint.green(`+${h.diff?.added ?? 0}`)} ${paint.red(`-${h.diff?.removed ?? 0}`)}`
+              );
+              console.log(renderPanel('ИСТОРИЯ ИЗМЕНЕНИЙ (/undo)', rows, c.primary));
             }
           } else {
             const res = await undoManager.undoLast();
@@ -787,17 +960,33 @@ export async function runCli(argv = process.argv.slice(2)) {
               continue;
             }
           } else {
-            console.log(renderPanel('ДОСТУПНЫЕ МОДЕЛИ OLLAMA', [renderModelsList(allModels, activeModel?.name)], c.brightCyan));
-            const ans = await prompt.ask(`${paint.cyan('❯')} Выберите номер модели ${paint.gray('[Enter = оставить текущую]')}: `);
-            if (!ans || !ans.trim()) continue;
-            const idx = Number(ans.trim());
-            if (Number.isInteger(idx) && idx >= 1 && idx <= chatModels.length) {
-              chosen = chatModels[idx - 1];
+            const curIdx = Math.max(0, chatModels.findIndex((m) => m.name === activeModel?.name));
+            const choice = await prompt.selectInteractive({
+              title: `ДОСТУПНЫЕ МОДЕЛИ OLLAMA (${client.baseUrl})`,
+              options: buildModelMenuOptions(chatModels),
+              footerHint: '↑/↓ навигация · Enter переключить · Esc отмена',
+              accent: c.primary,
+              defaultIndex: curIdx,
+              fallbackRender: () =>
+                renderPanel('ДОСТУПНЫЕ МОДЕЛИ OLLAMA', [renderModelsList(allModels, activeModel?.name)], c.primary),
+              fallbackPrompt: `${paint.cyan('❯')} Выберите номер модели ${paint.gray('[Enter = оставить текущую]')}: `,
+            });
+
+            if (choice.type === 'cancel' || choice.type === 'escape') continue;
+            if (choice.type === 'option') {
+              chosen = choice.value;
+            } else if (choice.type === 'text' && choice.value?.trim()) {
+              const raw = choice.value.trim();
+              const idx = Number(raw);
+              chosen =
+                Number.isInteger(idx) && idx >= 1 && idx <= chatModels.length
+                  ? chatModels[idx - 1]
+                  : chatModels.find((m) => m.name.toLowerCase().includes(raw.toLowerCase()));
+              if (!chosen) {
+                console.log(paint.red('Модель не распознана.'));
+                continue;
+              }
             } else {
-              chosen = chatModels.find((m) => m.name.toLowerCase().includes(ans.trim().toLowerCase()));
-            }
-            if (!chosen) {
-              console.log(paint.red('Модель не распознана.'));
               continue;
             }
           }
@@ -810,7 +999,7 @@ export async function runCli(argv = process.argv.slice(2)) {
           await client.warmupModel(activeModel.name, agent.numCtx, '30m');
           spW.stop();
           console.log(
-            `${paint.green('✓')} Активная модель: ${paint.bold(activeModel.name)} ${paint.gray(`(${activeModel.parameterSize} · ctx=${agent.numCtx} · протокол=${agent.activeProtocol})`)}`
+            `${paint.green('✓')} Активная модель: ${paint.bold(paint.cyan(activeModel.name))} ${paint.gray(`(${activeModel.parameterSize} · ctx=${agent.numCtx} · протокол=${agent.activeProtocol})`)}`
           );
           continue;
         }
@@ -846,15 +1035,16 @@ export async function runCli(argv = process.argv.slice(2)) {
         if (cmd === '/status') {
           const stats = context.getUsageStats();
           const lines = [
-            `Ollama хост:      ${paint.cyan(client.baseUrl)}`,
-            `Модель:           ${activeModel ? paint.bold(activeModel.name) : paint.yellow('не выбрана')} ${activeModel ? paint.gray(`(${activeModel.parameterSize} · ${activeModel.quantization || 'default'})`) : ''}`,
-            `Режим / Протокол: ${paint.bold(agent.mode)} / ${paint.bold(agent.activeProtocol)} ${paint.gray(`(think=${agent.think ? 'on' : 'off'})`)}`,
-            `Контекст:         ${stats.estimated} / ${stats.numCtx} токенов (${stats.pct}%), сжатий: ${stats.compactions}`,
-            `Рабочая папка:    ${paint.cyan(permissions.workspaceDir)}`,
-            `Права доступа:    ${paint.yellow(permissions.getModeMeta().shortLabel)}`,
-            `Правок в /undo:   ${undoManager.getHistory().length}`,
+            `${paint.gray('Ollama хост:      ')} ${paint.cyan(client.baseUrl)}`,
+            `${paint.gray('Модель:           ')} ${activeModel ? paint.bold(paint.text(activeModel.name)) : paint.yellow('не выбрана')} ${activeModel ? paint.gray(`(${activeModel.parameterSize} · ${activeModel.quantization || 'default'})`) : ''}`,
+            `${paint.gray('Режим / Протокол: ')} ${paint.bold(agent.mode)} / ${paint.bold(agent.activeProtocol)} ${paint.gray(`(think=${agent.think ? 'on' : 'off'})`)}`,
+            `${paint.gray('Контекст:         ')} ${renderContextGauge(stats.pct, 12)} ${paint.gray(`(${stats.estimated}/${stats.numCtx} ток., сжатий: ${stats.compactions})`)}`,
+            `${paint.gray('Рабочая папка:    ')} ${paint.cyan(permissions.workspaceDir)}`,
+            `${paint.gray('Права доступа:    ')} ${paint.yellow(permissions.getModeMeta().shortLabel)}`,
+            `${paint.gray('Тема оформления:  ')} ${paint.magenta(getTheme().label)}`,
+            `${paint.gray('Правок в /undo:   ')} ${paint.bold(String(undoManager.getHistory().length))}`,
           ];
-          console.log(renderPanel('СОСТОЯНИЕ СЕССИИ', lines, c.brightCyan));
+          console.log(renderPanel('СОСТОЯНИЕ СЕССИИ', lines, c.primary));
           continue;
         }
 
@@ -862,7 +1052,6 @@ export async function runCli(argv = process.argv.slice(2)) {
         continue;
       }
 
-      // Regular user prompt -> run streaming agent turn!
       if (!activeModel) {
         console.log(`${paint.yellow('!')} Модель Ollama не подключена. Используйте ${paint.cyan('/model')} или ${paint.cyan('/pull qwen2.5-coder:7b')}.`);
         continue;
@@ -870,14 +1059,23 @@ export async function runCli(argv = process.argv.slice(2)) {
 
       activeAbortController = new AbortController();
       const spinner = new Spinner('Генерация...');
+      const md = new StreamingMarkdownRenderer();
+      let showedHeader = false;
       let wroteAnyText = false;
       let inThinkingBlock = false;
-      let endsWithNewline = true;
 
-      const ensureNewline = () => {
-        if (!endsWithNewline) {
+      const showHeaderOnce = () => {
+        if (!showedHeader) {
+          showedHeader = true;
+          console.log(renderAssistantHeader(activeModel.name));
+        }
+      };
+
+      const ensureCleanLine = () => {
+        md.flush();
+        if (!md.endedWithNewline) {
           process.stdout.write('\n');
-          endsWithNewline = true;
+          md.endedWithNewline = true;
         }
       };
 
@@ -892,35 +1090,36 @@ export async function runCli(argv = process.argv.slice(2)) {
           },
           onFirstToken: () => {
             spinner.stop();
+            showHeaderOnce();
           },
           onThinking: (chunk) => {
             if (!inThinkingBlock) {
               inThinkingBlock = true;
-              process.stdout.write(`${paint.gray('[размышление] ')}`);
+              process.stdout.write(`  ${paint.italic(paint.gray('[размышление] '))}`);
             }
             process.stdout.write(paint.gray(chunk));
-            endsWithNewline = chunk.endsWith('\n');
+            md.endedWithNewline = chunk.endsWith('\n');
           },
           onText: (chunk) => {
             if (inThinkingBlock) {
               inThinkingBlock = false;
-              ensureNewline();
+              if (!md.endedWithNewline) process.stdout.write('\n');
             }
-            process.stdout.write(chunk);
+            md.push(chunk);
             wroteAnyText = true;
-            endsWithNewline = chunk.endsWith('\n');
           },
           onToolStart: ({ tag, attrs }) => {
             spinner.stop();
-            ensureNewline();
+            showHeaderOnce();
+            ensureCleanLine();
             const target = attrs?.path || attrs?.query || attrs?.name || '';
             const label = target ? `${tag} ${target}` : tag;
             console.log(`  ${paint.cyan('▸')} ${paint.gray(label)}...`);
           },
           onPermissionRequest: async ({ call, preview, permEval }) => {
             spinner.stop();
-            ensureNewline();
-            const panelAccent = permEval.dangerous ? c.brightRed : c.brightYellow;
+            ensureCleanLine();
+            const panelAccent = permEval.dangerous ? c.danger : c.warning;
             const panelTitle = permEval.dangerous
               ? 'ОПАСНАЯ ОПЕРАЦИЯ — ПОДТВЕРЖДЕНИЕ'
               : 'ЗАПРОС РАЗРЕШЕНИЯ НА ОПЕРАЦИЮ';
@@ -954,35 +1153,34 @@ export async function runCli(argv = process.argv.slice(2)) {
           },
           onToolResult: ({ call, preview, result }) => {
             spinner.stop();
-            ensureNewline();
-            const icon = result.ok ? paint.green('✓') : result.denied ? paint.yellow('⊘') : paint.red('✗');
-            const firstLine = (result.output || '').split('\n')[0];
-            console.log(`  ${icon} ${paint.bold(call.name)} ${paint.gray(preview.displayPath || '')} ${paint.dim('—')} ${firstLine}`);
+            showHeaderOnce();
+            ensureCleanLine();
+            console.log(renderToolStatusLine({ call, preview, result }));
             if (result.ok && result.diff && result.diff.lines.length > 0) {
               console.log(renderDiff(result.diff));
             }
           },
           onNotice: (msg) => {
             spinner.stop();
-            ensureNewline();
+            ensureCleanLine();
             console.log(`  ${paint.yellow('!')} ${paint.gray(msg)}`);
           },
           onCompacted: ({ before, after }) => {
             spinner.stop();
-            ensureNewline();
+            ensureCleanLine();
             console.log(`  ${paint.cyan('↻')} ${paint.gray(`Автосжатие контекста для сохранения скорости: ~${before} -> ~${after} ток.`)}`);
           },
         });
 
         spinner.stop();
-        ensureNewline();
+        ensureCleanLine();
         if (wroteAnyText || turnResult.toolExecutions > 0) {
           console.log(renderTelemetry(turnResult.metrics, turnResult.contextUsage, agent.activeProtocol));
         }
         console.log(hr());
       } catch (err) {
         spinner.stop();
-        ensureNewline();
+        ensureCleanLine();
         if (err.name === 'AbortError') {
           console.log(`  ${paint.yellow('■')} ${paint.gray('Генерация остановлена.')}`);
         } else {

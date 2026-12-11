@@ -31,6 +31,14 @@ import {
 } from '../src/protocol.js';
 import { ContextManager, estimateTokens } from '../src/context.js';
 import { AgentEngine } from '../src/agent.js';
+import {
+  StreamingMarkdownRenderer,
+  THEMES,
+  getTheme,
+  renderContextGauge,
+  setTheme,
+  stripAnsi,
+} from '../src/ui.js';
 import { createMockOllamaServer } from './mock-ollama.js';
 
 async function makeTempDir(prefix = 'ollamacode-test-') {
@@ -542,5 +550,53 @@ describe('AgentEngine end-to-end workflows (Tag, Native fallback, Permissions, A
       await mock.stop();
       await fsp.rm(tmp, { recursive: true, force: true });
     }
+  });
+});
+
+describe('UI themes, context gauge & zero-lag StreamingMarkdownRenderer', () => {
+  it('switches themes cleanly and renders context gauge', () => {
+    assert.equal(setTheme('emerald'), true);
+    assert.equal(getTheme().name, 'emerald');
+    assert.equal(setTheme('amber'), true);
+    assert.equal(getTheme().name, 'amber');
+    assert.equal(setTheme('nonexistent'), false);
+    assert.equal(setTheme('opencode'), true);
+    assert.ok(Object.keys(THEMES).length >= 3);
+
+    const g = stripAnsi(renderContextGauge(50, 10));
+    assert.ok(g.includes('█████░░░░░'));
+    assert.ok(g.includes('50%'));
+  });
+
+  it('streams markdown prose immediately and formats headings, lists, inline code, bold & fenced code across 1-char chunks', () => {
+    const chunks = [];
+    const md = new StreamingMarkdownRenderer({
+      enabled: true,
+      write: (s) => chunks.push(s),
+    });
+
+    const sample = [
+      '## План работы',
+      '- Создаём `app.js` с **быстрым** запуском',
+      '```js',
+      'const x = 42; // ответ',
+      'function greet(name) { return "Привет " + name; }',
+      '```',
+      'Готово!',
+    ].join('\n');
+
+    for (const ch of sample) {
+      md.push(ch);
+    }
+    md.flush();
+
+    const plain = stripAnsi(chunks.join(''));
+    assert.ok(plain.includes('План работы'));
+    assert.ok(plain.includes('• Создаём app.js с быстрым запуском'));
+    assert.ok(plain.includes('╭─ js '));
+    assert.ok(plain.includes('│ const x = 42; // ответ'));
+    assert.ok(plain.includes('│ function greet(name) { return "Привет " + name; }'));
+    assert.ok(plain.includes('╰─'));
+    assert.ok(plain.includes('Готово!'));
   });
 });
