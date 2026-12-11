@@ -409,11 +409,47 @@ export async function startWebServer({
         return;
       }
 
+      // DELETE /api/imagegen/file/:id — delete a single generated image
+      if (req.method === 'DELETE' && pathname.startsWith('/api/imagegen/file/')) {
+        const imgId = decodeURIComponent(pathname.slice('/api/imagegen/file/'.length));
+        try {
+          const out = await imgGen.deleteGeneratedImage(imgId);
+          const st = await imgGen.getStatus();
+          st.gallery = (st.gallery || []).map((g) => ({
+            ...g,
+            imageUrl: `/api/imagegen/file/${encodeURIComponent(g.id)}?token=${sessionToken}`,
+          }));
+          sendJson(res, 200, { ...out, imageGen: st });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
       // POST /api/imagegen/delete-model
       if (req.method === 'POST' && pathname === '/api/imagegen/delete-model') {
         const body = await readJsonBody(req);
         const out = await imgGen.deleteModel(body.filename);
         sendJson(res, 200, out);
+        return;
+      }
+
+      // POST /api/imagegen/delete-image — delete one generated image ({ id }) or clear entire gallery ({ all: true })
+      if (req.method === 'POST' && pathname === '/api/imagegen/delete-image') {
+        const body = await readJsonBody(req);
+        try {
+          const out = body.all
+            ? await imgGen.clearGeneratedImages()
+            : await imgGen.deleteGeneratedImage(body.id);
+          const st = await imgGen.getStatus();
+          st.gallery = (st.gallery || []).map((g) => ({
+            ...g,
+            imageUrl: `/api/imagegen/file/${encodeURIComponent(g.id)}?token=${sessionToken}`,
+          }));
+          sendJson(res, 200, { ...out, imageGen: st });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
         return;
       }
 
@@ -909,6 +945,7 @@ export async function startWebServer({
           numCtx: agent.numCtx,
           contextMemoryWarning: shouldShowContextMemoryWarning(agent.model, agent.numCtx),
           think: agent.think,
+          autoResetOnLoop: agent.autoResetOnLoop,
           undoCount: undo.getHistory().length,
           undoHistory: undo.getHistory().slice(-15).reverse().map((u) => ({
             id: u.id,
@@ -1111,6 +1148,9 @@ export async function startWebServer({
         if (typeof body.think === 'boolean') {
           agent.setThink(body.think);
         }
+        if (typeof body.autoResetOnLoop === 'boolean') {
+          agent.setAutoResetOnLoop(body.autoResetOnLoop);
+        }
         if (body.mode && ['agent', 'fast', 'chat'].includes(body.mode)) {
           agent.setMode(body.mode);
         }
@@ -1123,6 +1163,7 @@ export async function startWebServer({
           numCtx: agent.numCtx,
           contextMemoryWarning: shouldShowContextMemoryWarning(agent.model, agent.numCtx),
           activeProtocol: agent.activeProtocol,
+          autoResetOnLoop: agent.autoResetOnLoop,
         });
         return;
       }
@@ -1298,6 +1339,11 @@ export async function startWebServer({
               assistantRecord.notices.push(msg);
               sendSse(res, 'notice', { message: msg });
             },
+            onLoopReset: (info) => {
+              assistantRecord.text = '';
+              assistantRecord.thinking = '';
+              sendSse(res, 'loop_reset', info);
+            },
             onCompacted: ({ before, after }) => {
               const msg = `Автосжатие контекста для сохранения скорости: ~${before} → ~${after} токенов`;
               assistantRecord.notices.push(msg);
@@ -1312,6 +1358,7 @@ export async function startWebServer({
             metrics: result.metrics,
             contextUsage: result.contextUsage,
             toolExecutions: result.toolExecutions,
+            loopResets: result.loopResets || 0,
             undoCount: undo.getHistory().length,
             workspaceDir: permissions.workspaceDir,
             sessions: serializeSessions(),

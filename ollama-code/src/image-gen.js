@@ -292,6 +292,61 @@ export class ImageGenManager {
     return null;
   }
 
+  /**
+   * Delete a single generated PNG image (and its .json metadata sidecar) safely inside outDir.
+   */
+  async deleteGeneratedImage(id) {
+    const raw = String(id || '').trim();
+    if (!raw || raw.includes('..') || raw.includes('/') || raw.includes('\\')) {
+      throw new Error('Некорректный идентификатор изображения.');
+    }
+    const cleanId = raw.replace(/\.png$/i, '').replace(/[^a-zA-Z0-9._-]/g, '');
+    if (!cleanId) throw new Error('Некорректный идентификатор изображения.');
+
+    const pngPath = path.resolve(this.outDir, `${cleanId}.png`);
+    const rootOut = path.resolve(this.outDir);
+    if (!pngPath.startsWith(rootOut + path.sep)) {
+      throw new Error('Отказ: путь выходит за пределы папки галереи.');
+    }
+
+    const existed = fs.existsSync(pngPath);
+    if (existed) {
+      await fsp.unlink(pngPath);
+    }
+    const jsonPath = path.resolve(this.outDir, `${cleanId}.json`);
+    if (fs.existsSync(jsonPath)) {
+      await fsp.unlink(jsonPath).catch(() => {});
+    }
+    this.generatedRegistry.delete(cleanId);
+    this.generatedRegistry.delete(`${cleanId}.png`);
+
+    if (!existed) {
+      throw new Error(`Изображение не найдено: ${cleanId}`);
+    }
+    return { ok: true, id: cleanId, deleted: true };
+  }
+
+  /**
+   * Delete all generated images and sidecar metadata files in outDir.
+   */
+  async clearGeneratedImages() {
+    if (!fs.existsSync(this.outDir)) {
+      this.generatedRegistry.clear();
+      return { ok: true, deletedCount: 0 };
+    }
+    const entries = await fsp.readdir(this.outDir, { withFileTypes: true }).catch(() => []);
+    let deletedCount = 0;
+    for (const e of entries) {
+      if (!e.isFile()) continue;
+      if (!/\.(png|json)$/i.test(e.name)) continue;
+      const abs = path.join(this.outDir, e.name);
+      await fsp.unlink(abs).catch(() => {});
+      if (/\.png$/i.test(e.name)) deletedCount++;
+    }
+    this.generatedRegistry.clear();
+    return { ok: true, deletedCount };
+  }
+
   async getStatus() {
     const sdBinary = this.findSdBinary();
     const a1111 = await this.detectA1111();

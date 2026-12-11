@@ -40,7 +40,7 @@ import {
 } from '../src/protocol.js';
 import { BrowserController, buildSearchUrl, normalizeUrl } from '../src/browser.js';
 import { ContextManager, estimateTokens } from '../src/context.js';
-import { AgentEngine } from '../src/agent.js';
+import { AgentEngine, StreamLoopDetector, detectTextRepetitionLoop } from '../src/agent.js';
 import {
   buildAttachmentPayload,
   getImageDimensions,
@@ -2367,6 +2367,205 @@ describe('J.A.R.V.I.S. Voice Mode (Wake Word, Streaming TTS, Persona & Web API)'
     }
   });
 });
+
+// ============================================================================
+// SUITE 15: Anti-Repetition Auto-Reset & Generated Image Deletion
+// ============================================================================
+describe('Anti-Repetition Auto-Reset for Small LLMs & Generated Image Deletion', () => {
+  it('detects char/word/phrase/line repetition loops accurately without false positives on normal code', () => {
+    // 1. Char spam
+    const cHit = detectTextRepetitionLoop('Обычный текст в начале ' + 'а'.repeat(45));
+    assert.ok(cHit && cHit.kind === 'char');
+
+    // 2. Word stutter
+    const wHit = detectTextRepetitionLoop('Начало ответа: ' + 'привет '.repeat(9));
+    assert.ok(wHit && wHit.kind === 'word');
+
+    // 3. Phrase loop
+    const pHit = detectTextRepetitionLoop('Я помогу вам решить эту задачу. '.repeat(4));
+    assert.ok(pHit && pHit.kind === 'phrase');
+
+    // 4. Identical non-trivial lines
+    const lHit = detectTextRepetitionLoop('const totalValue = calculateSum(items);\n'.repeat(5));
+    assert.ok(lHit && (lHit.kind === 'line' || lHit.kind === 'phrase'));
+
+    // 5. No false positives on normal code, markdown dividers, or closing braces
+    const normalCode = [
+      '----------------------------------------',
+      'function fib(n) {',
+      '  if (n <= 1) return n;',
+      '  let a = 0, b = 1;',
+      '  for (let i = 2; i <= n; i++) {',
+      '    const next = a + b;',
+      '    a = b;',
+      '    b = next;',
+      '  }',
+      '  return b;',
+      '}',
+      '        ',
+      '}}}}}}}}',
+    ].join('\n');
+    assert.equal(detectTextRepetitionLoop(normalCode), null);
+
+    // 6. StreamLoopDetector triggers incrementally across small chunks
+    const det = new StreamLoopDetector();
+    const chunks = 'Проверяю файл проекта. '.repeat(6).match(/.{1,7}/g);
+    let found = null;
+    for (const ch of chunks) {
+      found = det.push(ch);
+      if (found) break;
+    }
+    assert.ok(found, 'StreamLoopDetector should catch looping stream incrementally');
+  });
+
+  it('auto-resets looping AI responses with escalated repeat_penalty, clears context on 2nd loop & emits SSE loop_reset', async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-loop-reset-'));
+    let chatCallNum = 0;
+    const seenPenalties = [];
+    const seenHistoryCounts = [];
+
+    const mock = createMockOllamaServer({
+      customChatHandler: (body) => {
+        chatCallNum++;
+        seenPenalties.push(body.options?.repeat_penalty);
+        seenHistoryCounts.push(body.messages.length);
+        if (chatCallNum <= 2) {
+          // Simulate a small 3B model stuck repeating the same phrase twice in a row
+          return { content: 'Я сейчас проверю этот файл для вас. '.repeat(12) };
+        }
+        return { content: 'Чистый ответ после автосброса: всё готово!' };
+      },
+    });
+    const mockUrl = await mock.start();
+    const web = await startWebServer({
+      workspaceDir: tmp,
+      explicitHost: mockUrl,
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      port: 0,
+    });
+
+    try {
+      const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+      const st = await (await fetch(`${web.url}/api/state`, { headers })).json();
+      assert.equal(st.autoResetOnLoop, true);
+
+      const chatRes = await fetch(`${web.url}/api/chat`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          sessionId: st.activeSessionId,
+          message: 'Объясни, что такое замыкание в JS',
+        }),
+      });
+      assert.equal(chatRes.status, 200);
+      const sseText = await chatRes.text();
+
+      assert.ok(sseText.includes('event: loop_reset'), 'SSE must emit loop_reset event on text repetition');
+      assert.ok(sseText.includes('"loopResets":2'), 'Expected 2 automatic loop resets before clean reply');
+      assert.equal(chatCallNum, 3);
+      assert.ok(seenPenalties[0] < seenPenalties[1], `Penalty should rise after 1st loop: ${seenPenalties}`);
+      assert.ok(seenPenalties[1] < seenPenalties[2], `Penalty should rise further after 2nd loop: ${seenPenalties}`);
+
+      // Verify state saved ONLY the clean restarted text (not the looping garbage)
+      const stAfter = await (await fetch(`${web.url}/api/state`, { headers })).json();
+      const lastMsg = stAfter.activeMessages[stAfter.activeMessages.length - 1];
+      assert.equal(lastMsg.role, 'assistant');
+      assert.equal(lastMsg.text.includes('Чистый ответ после автосброса: всё готово!'), true);
+      assert.equal(lastMsg.text.includes('Я сейчас проверю этот файл'), false);
+
+      // Verify toggling autoResetOnLoop via POST /api/model
+      const toggled = await (await fetch(`${web.url}/api/model`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ autoResetOnLoop: false }),
+      })).json();
+      assert.equal(toggled.autoResetOnLoop, false);
+    } finally {
+      await web.close();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('deletes individual generated images, blocks path traversal, clears gallery & exposes UI delete controls', async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-img-del-'));
+    const imgGen = new ImageGenManager({ baseDir: tmp });
+    await fsp.mkdir(imgGen.outDir, { recursive: true });
+
+    const tinyPng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64'
+    );
+    for (const id of ['img-one', 'img-two', 'img-three']) {
+      await fsp.writeFile(path.join(imgGen.outDir, `${id}.png`), tinyPng);
+      await fsp.writeFile(path.join(imgGen.outDir, `${id}.json`), JSON.stringify({ id, prompt: `prompt ${id}`, ts: Date.now() }));
+    }
+
+    // 1. Path traversal guard
+    await assert.rejects(() => imgGen.deleteGeneratedImage('../secret'), /Некорректный идентификатор/);
+
+    const mock = createMockOllamaServer();
+    const mockUrl = await mock.start();
+    const web = await startWebServer({
+      workspaceDir: tmp,
+      explicitHost: mockUrl,
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      port: 0,
+      imageGen: imgGen,
+    });
+
+    try {
+      const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+
+      // 2. Web UI includes delete buttons, clear gallery, lightbox delete, loop-reset toggle & valid JS
+      const html = buildWebUiHtml({ sessionToken: 't', version: '1.0.0' });
+      assert.ok(html.includes('id="setAutoResetLoop"'));
+      assert.ok(html.includes('id="igClearBtn"'));
+      assert.ok(html.includes('id="lightboxDelBtn"'));
+      assert.ok(html.includes('data-ig-act="delete"'));
+      assert.ok(html.includes("ev === 'loop_reset'"));
+      const m = html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.doesNotThrow(() => new Function(m[1]));
+
+      // 3. Delete one image via POST /api/imagegen/delete-image
+      const del1 = await (await fetch(`${web.url}/api/imagegen/delete-image`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ id: 'img-one' }),
+      })).json();
+      assert.equal(del1.ok, true);
+      assert.equal(del1.deleted, true);
+      assert.equal(del1.imageGen.gallery.length, 2);
+      assert.equal(fs.existsSync(path.join(imgGen.outDir, 'img-one.png')), false);
+      assert.equal(fs.existsSync(path.join(imgGen.outDir, 'img-one.json')), false);
+
+      // 4. Delete second image via DELETE /api/imagegen/file/:id
+      const del2 = await (await fetch(`${web.url}/api/imagegen/file/img-two`, {
+        method: 'DELETE',
+        headers,
+      })).json();
+      assert.equal(del2.ok, true);
+      assert.equal(del2.imageGen.gallery.length, 1);
+      assert.equal(fs.existsSync(path.join(imgGen.outDir, 'img-two.png')), false);
+
+      // 5. Clear remaining gallery via POST /api/imagegen/delete-image { all: true }
+      const clr = await (await fetch(`${web.url}/api/imagegen/delete-image`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ all: true }),
+      })).json();
+      assert.equal(clr.ok, true);
+      assert.equal(clr.deletedCount, 1);
+      assert.equal(clr.imageGen.gallery.length, 0);
+      assert.equal(fs.existsSync(path.join(imgGen.outDir, 'img-three.png')), false);
+    } finally {
+      await web.close();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
 
 
 

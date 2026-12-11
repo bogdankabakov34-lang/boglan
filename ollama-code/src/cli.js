@@ -1519,6 +1519,13 @@ export async function runCli(argv = process.argv.slice(2)) {
             ensureCleanLine();
             console.log(`  ${paint.yellow('!')} ${paint.gray(msg)}`);
           },
+          onLoopReset: () => {
+            spinner.stop();
+            ensureCleanLine();
+            cliSpokenText = '';
+            inThinkingBlock = false;
+            spinner.start('Перезапуск ответа (анти-зацикливание)...');
+          },
           onCompacted: ({ before, after }) => {
             spinner.stop();
             ensureCleanLine();

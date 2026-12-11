@@ -1259,6 +1259,9 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     <label style="font-size:12.5px;color:var(--text-muted);display:flex;align-items:center;gap:7px;cursor:pointer">
       <input type="checkbox" id="setThink" /> Включить размышления (для qwen3 / deepseek-r1)
     </label>
+    <label style="font-size:12.5px;color:var(--text-muted);display:flex;align-items:center;gap:7px;cursor:pointer">
+      <input type="checkbox" id="setAutoResetLoop" checked /> Автосброс при зацикливании текста (для мелких ИИ)
+    </label>
 
     <div class="pop-div"></div>
     <div class="section-lbl">
@@ -1426,7 +1429,10 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 
     <div class="section-lbl">
       <span>Галерея (<span id="igCount">0</span>)</span>
-      <button class="btn btn-sm" id="igRefreshBtn">↻</button>
+      <div style="display:flex;gap:4px">
+        <button class="btn btn-sm btn-danger" id="igClearBtn" style="display:none" title="Удалить все сгенерированные изображения">🗑 Очистить</button>
+        <button class="btn btn-sm" id="igRefreshBtn" title="Обновить галерею">↻</button>
+      </div>
     </div>
     <div class="ig-gallery" id="igGallery"></div>
   </div>
@@ -1883,8 +1889,12 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 </div>
 
 <!-- IMAGE LIGHTBOX -->
-<div class="modal-bg lightbox" id="lightboxModal">
+<div class="modal-bg lightbox" id="lightboxModal" style="flex-direction:column;gap:12px">
   <img id="lightboxImg" src="" alt="" />
+  <div id="lightboxActions" style="display:flex;gap:8px;align-items:center">
+    <button class="btn btn-sm btn-danger" id="lightboxDelBtn" style="display:none">🗑 Удалить картинку</button>
+    <button class="btn btn-sm" id="lightboxCloseBtn">✕ Закрыть</button>
+  </div>
 </div>
 
 <script>
@@ -2268,6 +2278,8 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 
     const imgs = ig?.gallery || [];
     cnt.textContent = String(imgs.length);
+    const clearBtn = document.getElementById('igClearBtn');
+    if (clearBtn) clearBtn.style.display = imgs.length > 0 ? 'inline-flex' : 'none';
     gallery.innerHTML = '';
     if (imgs.length === 0) {
       gallery.innerHTML = '<div style="grid-column:1/-1;font-size:12px;color:var(--text-soft);padding:12px 4px">Сгенерированные изображения появятся здесь и сохранятся в папку <code>~/.ollamacode/generated-images</code>.</div>';
@@ -2280,14 +2292,40 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
           '<img src="' + esc(imgUrl) + '" alt="' + esc(item.prompt || '') + '" title="' + esc(item.prompt || '') + '" />' +
           '<div class="ig-card-foot">' +
             '<span class="ig-card-prompt" title="' + esc(item.prompt || '') + '">' + esc(item.prompt || item.id) + '</span>' +
-            '<button class="btn btn-sm" style="padding:2px 6px;font-size:10.5px" title="Прикрепить в чат">📎</button>' +
+            '<div style="display:flex;gap:3px;flex-shrink:0">' +
+              '<button class="btn btn-sm" data-ig-act="attach" style="padding:2px 6px;font-size:10.5px" title="Прикрепить в чат">📎</button>' +
+              '<button class="btn btn-sm btn-danger" data-ig-act="delete" style="padding:2px 6px;font-size:10.5px" title="Удалить картинку">🗑</button>' +
+            '</div>' +
           '</div>';
-        card.querySelector('img').addEventListener('click', () => openLightbox(imgUrl));
-        card.querySelector('button').addEventListener('click', () => attachGeneratedImage(item.id));
+        card.querySelector('img').addEventListener('click', () => openLightbox(imgUrl, { generatedImageId: item.id }));
+        card.querySelector('[data-ig-act="attach"]').addEventListener('click', () => attachGeneratedImage(item.id));
+        card.querySelector('[data-ig-act="delete"]').addEventListener('click', () => deleteGeneratedImage(item.id));
         gallery.appendChild(card);
       }
     }
   }
+
+  async function deleteGeneratedImage(id) {
+    try {
+      const res = await api('/api/imagegen/delete-image', { method: 'POST', body: { id } });
+      if (res.imageGen) renderImageStudio(res.imageGen);
+      else await loadImageGenStatus();
+    } catch (err) {
+      alert('Не удалось удалить картинку: ' + err.message);
+    }
+  }
+
+  async function clearGeneratedGallery() {
+    if (!confirm('Удалить все сгенерированные изображения из галереи?')) return;
+    try {
+      const res = await api('/api/imagegen/delete-image', { method: 'POST', body: { all: true } });
+      if (res.imageGen) renderImageStudio(res.imageGen);
+      else await loadImageGenStatus();
+    } catch (err) {
+      alert('Не удалось очистить галерею: ' + err.message);
+    }
+  }
+  document.getElementById('igClearBtn').addEventListener('click', clearGeneratedGallery);
 
   async function loadImageGenStatus() {
     try {
@@ -3136,6 +3174,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     S.protocol = s.protocol || 'auto';
     S.numCtx = s.numCtx || 8192;
     S.think = Boolean(s.think);
+    S.autoResetOnLoop = s.autoResetOnLoop !== false;
     S.undoCount = s.undoCount || 0;
     S.undoHistory = s.undoHistory || [];
     S.sessions = s.sessions || [];
@@ -3201,6 +3240,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     // Settings controls
     document.getElementById('setProto').value = S.protocol;
     document.getElementById('setThink').checked = S.think;
+    document.getElementById('setAutoResetLoop').checked = S.autoResetOnLoop !== false;
     const cs = document.getElementById('setCtx');
     if ([...cs.options].some((o) => Number(o.value) === S.numCtx)) cs.value = String(S.numCtx);
     updateContextMemoryWarning(S.numCtx);
@@ -3284,6 +3324,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         protocol: document.getElementById('setProto').value,
         numCtx: Number(document.getElementById('setCtx').value),
         think: document.getElementById('setThink').checked,
+        autoResetOnLoop: document.getElementById('setAutoResetLoop').checked,
       }, patch),
     });
     document.getElementById('composerStatus').textContent = '';
@@ -3295,6 +3336,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     switchModel();
   });
   document.getElementById('setThink').addEventListener('change', () => switchModel());
+  document.getElementById('setAutoResetLoop').addEventListener('change', () => switchModel());
 
   // --- Visual File Explorer (Right Drawer ⊞) ---
   async function loadFileExplorer(dir) {
@@ -3510,11 +3552,27 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   });
 
   // --- Lightbox ---
-  function openLightbox(src) {
+  let lightboxGenId = null;
+  function openLightbox(src, opts = {}) {
+    lightboxGenId = opts.generatedImageId || null;
     document.getElementById('lightboxImg').src = src;
+    document.getElementById('lightboxDelBtn').style.display = lightboxGenId ? 'inline-flex' : 'none';
     document.getElementById('lightboxModal').classList.add('show');
   }
-  document.getElementById('lightboxModal').addEventListener('click', () => document.getElementById('lightboxModal').classList.remove('show'));
+  function closeLightbox() {
+    lightboxGenId = null;
+    document.getElementById('lightboxModal').classList.remove('show');
+  }
+  document.getElementById('lightboxModal').addEventListener('click', (e) => {
+    if (e.target === document.getElementById('lightboxModal')) closeLightbox();
+  });
+  document.getElementById('lightboxCloseBtn').addEventListener('click', closeLightbox);
+  document.getElementById('lightboxDelBtn').addEventListener('click', async () => {
+    const id = lightboxGenId;
+    if (!id) return;
+    closeLightbox();
+    await deleteGeneratedImage(id);
+  });
 
   // --- Messages Rendering (for both live streaming & tab switching!) ---
   function scrollBottom() {
@@ -3867,6 +3925,17 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
           const n = document.createElement('div');
           n.className = 'notice-row'; n.textContent = d.message || '';
           a.notices.appendChild(n); scrollBottom();
+        } else if (ev === 'loop_reset') {
+          a.rawText = '';
+          a.rawThink = '';
+          a.md.innerHTML = '';
+          a.thinkPre.textContent = '';
+          a.thinkBox.style.display = 'none';
+          if (voiceReply) {
+            stopJarvisSpeech();
+            setJarvisState('thinking', 'Перезапуск ответа (анти-зацикливание)...', d.reason || '');
+          }
+          scrollBottom();
         } else if (ev === 'permission_request') {
           openApprovalModal(d);
         } else if (ev === 'done') {
