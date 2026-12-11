@@ -15,6 +15,7 @@ import { ToolExecutor, UndoManager } from './tools.js';
 import { ContextManager } from './context.js';
 import { AgentEngine } from './agent.js';
 import { processDiskFile } from './attachments.js';
+import { MODEL_LIBRARY, shouldShowContextMemoryWarning } from './models-catalog.js';
 import { openInBrowser, startWebServer } from './web-server.js';
 import {
   LinePrompt,
@@ -1108,6 +1109,9 @@ export async function runCli(argv = process.argv.slice(2)) {
             sp.stop();
           }
           console.log(`${paint.green('✓')} num_ctx установлен: ${paint.bold(String(agent.numCtx))}`);
+          if (shouldShowContextMemoryWarning(activeModel, agent.numCtx)) {
+            console.log(paint.yellow('⚠️ Большой контекст может вызвать нехватку памяти на этом ПК'));
+          }
           continue;
         }
 
@@ -1150,7 +1154,12 @@ export async function runCli(argv = process.argv.slice(2)) {
 
         if (cmd === '/pull') {
           if (!argStr) {
+            const sampleAbl = MODEL_LIBRARY.filter((m) => m.uncensored).slice(0, 6);
             console.log('Укажите имя модели, например: /pull qwen2.5-coder:7b');
+            console.log(paint.gray('Популярные Abliterated (без цензуры) модели из каталога:'));
+            for (const m of sampleAbl) {
+              console.log(`  ${paint.cyan(`/pull ${m.name}`)} ${paint.gray(`(${m.params}, ${m.size}) — ${m.desc}`)}`);
+            }
             continue;
           }
           const ok = await interactivePullModel(client, argStr);

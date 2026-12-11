@@ -27,6 +27,10 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     --wordmark: #2b2b2b;
     --accent: #7aa2f7;
     --accent-soft: rgba(122, 162, 247, 0.16);
+    --menu-icon: #7aa2f7;
+    --menu-icon-muted: #9aa5b1;
+    --btn-primary-bg: #ededed;
+    --btn-primary-fg: #141414;
     --success: #4ade80;
     --success-bg: rgba(74, 222, 128, 0.13);
     --warning: #facc15;
@@ -40,6 +44,39 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     --send-idle-bg: #323232;
     --send-idle-fg: #767676;
     --shadow: 0 18px 48px rgba(0, 0, 0, 0.62);
+  }
+
+  [data-theme="emerald"] {
+    --topbar-bg: #07110e;
+    --bg: #0b1612;
+    --surface: #11211c;
+    --surface-2: #162b24;
+    --surface-hover: #1d382f;
+    --border: #1e3b31;
+    --border-strong: #2c5748;
+    --text: #e8f7f1;
+    --text-muted: #84b3a2;
+    --text-soft: #548373;
+    --wordmark: #173329;
+    --accent: #10b981;
+    --accent-soft: rgba(16, 185, 129, 0.18);
+    --menu-icon: #34d399;
+    --menu-icon-muted: #34d399;
+    --btn-primary-bg: #10b981;
+    --btn-primary-fg: #051610;
+    --success: #34d399;
+    --success-bg: rgba(52, 211, 153, 0.15);
+    --warning: #facc15;
+    --warning-bg: rgba(250, 204, 21, 0.15);
+    --danger: #fb7185;
+    --danger-bg: rgba(251, 113, 133, 0.15);
+    --code-bg: #07100d;
+    --user-bubble: #152b23;
+    --send-ready-bg: #10b981;
+    --send-ready-fg: #051610;
+    --send-idle-bg: #1b342b;
+    --send-idle-fg: #5e8f7e;
+    --shadow: 0 18px 48px rgba(0, 12, 8, 0.72);
   }
 
   [data-theme="light"] {
@@ -56,10 +93,14 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     --wordmark: #dfdfdf;
     --accent: #2563eb;
     --accent-soft: rgba(37, 99, 235, 0.12);
+    --menu-icon: #2563eb;
+    --menu-icon-muted: #2563eb;
+    --btn-primary-bg: #171717;
+    --btn-primary-fg: #ffffff;
     --success: #16a34a;
     --success-bg: rgba(22, 163, 74, 0.12);
-    --warning: #ca8a04;
-    --warning-bg: rgba(202, 138, 4, 0.12);
+    --warning: #b45309;
+    --warning-bg: rgba(245, 158, 11, 0.15);
     --danger: #dc2626;
     --danger-bg: rgba(220, 38, 38, 0.12);
     --code-bg: #15171c;
@@ -577,11 +618,108 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   }
   .btn:hover { background: var(--surface-hover); }
   .btn:disabled { opacity: .45; cursor: not-allowed; }
-  .btn-primary { background: var(--send-ready-bg); color: var(--send-ready-fg); border-color: transparent; font-weight: 600; }
-  .btn-primary:hover { filter: brightness(0.92); background: var(--send-ready-bg); }
+  .btn-primary { background: var(--btn-primary-bg); color: var(--btn-primary-fg); border-color: transparent; font-weight: 600; }
+  .btn-primary:hover { filter: brightness(0.92); background: var(--btn-primary-bg); }
   .btn-danger { background: var(--danger-bg); color: var(--danger); border-color: rgba(248,113,113,0.4); }
   .btn-success { background: var(--success-bg); color: var(--success); border-color: rgba(74,222,128,0.4); }
   .btn-sm { padding: 4px 8px; font-size: 11.5px; border-radius: 7px; }
+
+  /* Left Menu Themed Icons & Theme Switcher */
+  .drawer.left .btn { justify-content: flex-start; }
+  .drawer.left .btn-primary { justify-content: center; }
+  .menu-ico {
+    width: 15px; height: 15px; flex-shrink: 0;
+    stroke: var(--menu-icon); fill: none; stroke-width: 1.85;
+    stroke-linecap: round; stroke-linejoin: round;
+    transition: stroke .18s ease, transform .15s ease;
+  }
+  .drawer.left .btn-primary .menu-ico { stroke: var(--btn-primary-fg); }
+  .drawer.left .pop-item .menu-ico { width: 14px; height: 14px; stroke: var(--menu-icon-muted); }
+  .drawer.left .pop-item.sel .menu-ico,
+  .drawer.left .pop-item:hover .menu-ico { stroke: var(--menu-icon); }
+  [data-theme="emerald"] .tb-icon.active,
+  [data-theme="emerald"] .tb-icon:hover { color: var(--menu-icon); }
+  [data-theme="emerald"] .tab.active { border-color: var(--border-strong); }
+
+  .theme-row {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px;
+  }
+  .theme-chip {
+    border: 1px solid var(--border-strong); background: var(--surface);
+    color: var(--text-muted); border-radius: 8px; padding: 6px 6px;
+    font-size: 11.5px; font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    transition: border-color .15s, background .15s, color .15s;
+  }
+  .theme-chip:hover { background: var(--surface-hover); color: var(--text); }
+  .theme-chip.active {
+    border-color: var(--accent); background: var(--accent-soft); color: var(--text);
+  }
+  .theme-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; border: 1px solid rgba(255,255,255,0.22); }
+
+  /* Yellow Context Memory Warning */
+  .ctx-warn {
+    display: none;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    line-height: 1.35;
+    color: var(--warning);
+    background: var(--warning-bg);
+    border: 1px solid rgba(250, 204, 21, 0.32);
+    border-radius: 8px;
+    padding: 5px 9px;
+    margin-top: 6px;
+  }
+  .ctx-warn.show { display: flex; }
+  .ctx-warn.footer-warn {
+    background: transparent;
+    border: none;
+    padding: 3px 4px 0;
+    margin-top: 2px;
+    font-size: 11.5px;
+  }
+
+  /* Spacious Model Library & Image Studio */
+  .modal.lib-modal { max-width: 780px; width: 100%; max-height: 88vh; }
+  .cat-bar { display: flex; gap: 5px; flex-wrap: wrap; }
+  .cat-pill {
+    border: 1px solid var(--border-strong); background: var(--bg);
+    color: var(--text-muted); border-radius: 99px; padding: 5px 11px;
+    font-size: 12px; font-weight: 600; cursor: pointer;
+    transition: background .14s, color .14s, border-color .14s;
+  }
+  .cat-pill:hover { background: var(--surface-2); color: var(--text); }
+  .cat-pill.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .lib-list {
+    display: flex; flex-direction: column; gap: 7px;
+    max-height: 44vh; overflow-y: auto; padding-right: 2px;
+  }
+  .lib-card {
+    border: 1px solid var(--border-strong); background: var(--bg);
+    border-radius: 11px; padding: 10px 12px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .lib-card:hover { background: var(--surface-2); }
+  .lib-meta { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin-bottom: 3px; }
+  .pill.purple { background: rgba(192, 132, 252, 0.16); color: #c084fc; border-color: transparent; }
+  .pill.orange { background: rgba(251, 146, 60, 0.16); color: #fb923c; border-color: transparent; }
+
+  .ig-gallery {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;
+  }
+  .ig-card {
+    border: 1px solid var(--border); border-radius: 9px; overflow: hidden;
+    background: var(--bg); display: flex; flex-direction: column;
+  }
+  .ig-card img {
+    width: 100%; height: 132px; object-fit: cover; display: block; cursor: zoom-in;
+  }
+  .ig-card-foot {
+    padding: 5px 7px; display: flex; align-items: center; justify-content: space-between; gap: 4px;
+    font-size: 10.5px; color: var(--text-muted);
+  }
+  .ig-card-prompt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 
   .input, .select {
     width: 100%; background: var(--surface); border: 1px solid var(--border-strong);
@@ -701,6 +839,9 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       <button class="tb-icon" id="btnDrawerBrowser" title="Управление браузером и сайтами (🌐)">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
       </button>
+      <button class="tb-icon" id="btnDrawerImagine" title="Локальная генерация изображений (без цензуры)">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
+      </button>
       <button class="tb-icon" id="btnPalette" title="Быстрый поиск и команды (Ctrl+K)">
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.5" y2="16.5"/></svg>
       </button>
@@ -732,11 +873,11 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         <span class="lbl" id="permTopLbl">Полный доступ</span>
       </button>
 
-      <button class="tb-icon" id="btnThemeTop" title="Переключить тему (Тёмная / Светлая)">
+      <button class="tb-icon" id="btnThemeTop" title="Переключить тему (Тёмная / Изумрудная / Светлая)">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
       </button>
 
-      <button class="pull-circle" id="btnPullTop" title="Скачать модели Ollama (включая Vision для фото)">
+      <button class="pull-circle" id="btnPullTop" title="Библиотека ИИ-моделей: Abliterated, Код, Vision, Генерация фото">
         <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="17"/><polyline points="7 12 12 17 17 12"/></svg>
       </button>
     </div>
@@ -843,6 +984,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
           </button>
           <button class="path-trigger" id="btnPathTrigger" title="Нажмите, чтобы сменить рабочую папку или открыть проводник">...</button>
         </div>
+        <div class="ctx-warn footer-warn" id="ctxWarnBottom">⚠️ Большой контекст может вызвать нехватку памяти на этом ПК</div>
       </div>
     </div>
   </main>
@@ -851,25 +993,64 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 <!-- DRAWER BACKDROP -->
 <div class="drawer-backdrop" id="drawerBackdrop"></div>
 
-<!-- LEFT DRAWER (≡ Sessions, Settings, Speed Benchmark, Undo) -->
+<!-- LEFT DRAWER (≡ Sessions, Themes, Settings, Speed Benchmark, Undo) -->
 <aside class="drawer left" id="drawerLeft">
   <div class="drawer-head">
-    <span>OllamaCode <span style="color:var(--text-soft);font-weight:400;font-size:12px">v<span id="verSpan"></span></span></span>
+    <span style="display:inline-flex;align-items:center;gap:7px">
+      <svg class="menu-ico" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+      OllamaCode <span style="color:var(--text-soft);font-weight:400;font-size:12px">v<span id="verSpan"></span></span>
+    </span>
     <button class="tb-icon" id="closeLeft">✕</button>
   </div>
   <div class="drawer-body">
-    <button class="btn btn-primary" id="dlNewSession">+ Новая сессия</button>
+    <button class="btn btn-primary" id="dlNewSession">
+      <svg class="menu-ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      <span>Новая сессия</span>
+    </button>
 
     <div class="section-lbl"><span>Сессии</span></div>
     <div id="drawerSessionList" style="display:flex;flex-direction:column;gap:3px"></div>
 
     <div class="pop-div"></div>
-    <div class="section-lbl"><span>Управление и скорость</span></div>
-    <button class="btn" id="dlBench">⚡ Тест скорости модели (Консоль vs Агент)</button>
-    <button class="btn" id="dlBrowser">🌐 Управление браузером</button>
-    <button class="btn" id="dlPull">↓ Скачать модель Ollama / Vision</button>
-    <button class="btn" id="dlPerm">🛡 Права доступа к компьютеру</button>
-    <button class="btn" id="dlRefresh">↻ Переподключиться к Ollama</button>
+    <div class="section-lbl"><span>Тема оформления</span></div>
+    <div class="theme-row" id="themeSwitcher">
+      <button class="theme-chip" data-theme-pick="dark" title="Тёмная тема">
+        <span class="theme-dot" style="background:#7aa2f7"></span><span>Тёмная</span>
+      </button>
+      <button class="theme-chip" data-theme-pick="emerald" title="Изумрудная тема">
+        <span class="theme-dot" style="background:#10b981"></span><span>Изумрудная</span>
+      </button>
+      <button class="theme-chip" data-theme-pick="light" title="Светлая тема">
+        <span class="theme-dot" style="background:#f5f5f5;border-color:#aaa"></span><span>Светлая</span>
+      </button>
+    </div>
+
+    <div class="pop-div"></div>
+    <div class="section-lbl"><span>Управление и инструменты</span></div>
+    <button class="btn" id="dlPull">
+      <svg class="menu-ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      <span>Библиотека ИИ-моделей (Abliterated)</span>
+    </button>
+    <button class="btn" id="dlImagine">
+      <svg class="menu-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
+      <span>Генерация изображений (без цензуры)</span>
+    </button>
+    <button class="btn" id="dlBrowser">
+      <svg class="menu-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+      <span>Управление браузером</span>
+    </button>
+    <button class="btn" id="dlBench">
+      <svg class="menu-ico" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+      <span>Тест скорости модели</span>
+    </button>
+    <button class="btn" id="dlPerm">
+      <svg class="menu-ico" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      <span>Права доступа к компьютеру</span>
+    </button>
+    <button class="btn" id="dlRefresh">
+      <svg class="menu-ico" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+      <span>Переподключиться к Ollama</span>
+    </button>
 
     <div class="pop-div"></div>
     <div class="section-lbl"><span>Параметры модели</span></div>
@@ -892,14 +1073,21 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         </select>
       </div>
     </div>
+    <div class="ctx-warn" id="ctxWarnDrawer">⚠️ Большой контекст может вызвать нехватку памяти на этом ПК</div>
     <label style="font-size:12.5px;color:var(--text-muted);display:flex;align-items:center;gap:7px;cursor:pointer">
       <input type="checkbox" id="setThink" /> Включить размышления (для qwen3 / deepseek-r1)
     </label>
 
     <div class="pop-div"></div>
     <div class="section-lbl">
-      <span>История правок (Undo)</span>
-      <button class="btn btn-sm" id="dlUndoBtn" disabled>↩ Откатить</button>
+      <span style="display:inline-flex;align-items:center;gap:5px">
+        <svg class="menu-ico" style="width:13px;height:13px" viewBox="0 0 24 24"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+        История правок (Undo)
+      </span>
+      <button class="btn btn-sm" id="dlUndoBtn" disabled>
+        <svg class="menu-ico" style="width:13px;height:13px" viewBox="0 0 24 24"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+        Откатить
+      </button>
     </div>
     <div id="drawerUndoList" style="font-size:12px;color:var(--text-muted);display:flex;flex-direction:column;gap:4px"></div>
   </div>
@@ -971,6 +1159,86 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     <div style="font-size:11px;color:var(--text-soft);line-height:1.45;border-top:1px solid var(--border);padding-top:10px">
       ИИ умеет сам открывать сайты, искать в интернете, кликать, вводить текст, прокручивать страницы, переключать вкладки, загружать/скачивать файлы, выполнять JavaScript и делать скриншоты.
     </div>
+  </div>
+</aside>
+
+<!-- RIGHT DRAWER (🎨 Local Uncensored Image Generation Studio) -->
+<aside class="drawer right" id="drawerImagine" style="width:410px">
+  <div class="drawer-head">
+    <span>🎨 Генерация изображений</span>
+    <button class="tb-icon" id="closeImagine">✕</button>
+  </div>
+  <div class="drawer-body">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <span class="pill" id="igEnginePill">Проверка движка...</span>
+      <button class="btn btn-sm" id="igOpenLibBtn">+ Скачать модели</button>
+    </div>
+
+    <!-- One-click engine installer when stable-diffusion.cpp is not yet installed -->
+    <div id="igInstallBox" style="display:none;border:1px solid var(--border-strong);border-radius:10px;padding:10px;background:var(--bg);flex-direction:column;gap:8px">
+      <div style="font-size:12px;color:var(--text);font-weight:600">Локальный движок (без Python и ограничений)</div>
+      <div style="font-size:11.5px;color:var(--text-muted);line-height:1.4">
+        Скачайте <code>stable-diffusion.cpp</code> в 1 клик (работает на Windows / Linux / macOS прямо на вашей видеокарте Vulkan или процессоре CPU), либо запустите Forge / Automatic1111 на порту 7860.
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn btn-sm btn-primary" id="igInstallVulkan">⬇ Установить Vulkan GPU (~31 МБ)</button>
+        <button class="btn btn-sm" id="igInstallCpu">⬇ Только CPU (~19 МБ)</button>
+      </div>
+    </div>
+
+    <div>
+      <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Локальная модель (.safetensors / .gguf)</div>
+      <select class="select" id="igModelSelect"></select>
+    </div>
+
+    <div>
+      <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Промпт (описание изображения, лучше на англ.)</div>
+      <textarea class="input" id="igPrompt" rows="3" placeholder="cinematic portrait of a cyberpunk samurai in neon rain, 8k, photorealistic, sharp focus" style="resize:vertical"></textarea>
+    </div>
+
+    <div>
+      <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Негативный промпт (что исключить)</div>
+      <input class="input" id="igNegPrompt" value="blurry, lowres, bad anatomy, worst quality, watermark, deformed" />
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px">
+      <div>
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Размер</div>
+        <select class="select" id="igSize">
+          <option value="512x512">512×512</option>
+          <option value="512x768">512×768</option>
+          <option value="768x512">768×512</option>
+          <option value="1024x1024">1024×1024</option>
+          <option value="832x1216">832×1216</option>
+        </select>
+      </div>
+      <div>
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Шаги</div>
+        <input class="input" id="igSteps" type="number" min="1" max="80" value="20" />
+      </div>
+      <div>
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">CFG / Сид</div>
+        <div style="display:flex;gap:4px">
+          <input class="input" id="igCfg" type="number" step="0.5" min="1" max="20" value="7" title="CFG Scale" />
+        </div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:6px;align-items:center">
+      <input class="input" id="igSeed" type="number" value="-1" placeholder="Seed (-1 = случайный)" style="max-width:130px" title="Seed (-1 = случайный)" />
+      <button class="btn btn-primary" id="igGenBtn" style="flex:1">✨ Сгенерировать</button>
+    </div>
+
+    <div id="igProgWrap" style="display:none;flex-direction:column;gap:5px">
+      <div style="font-size:11.5px;color:var(--text-muted)" id="igProgTxt">Генерация...</div>
+      <div class="progress-track"><div class="progress-fill" id="igProgBar"></div></div>
+    </div>
+
+    <div class="section-lbl">
+      <span>Галерея (<span id="igCount">0</span>)</span>
+      <button class="btn btn-sm" id="igRefreshBtn">↻</button>
+    </div>
+    <div class="ig-gallery" id="igGallery"></div>
   </div>
 </aside>
 
@@ -1056,21 +1324,50 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   </div>
 </div>
 
-<!-- PULL MODELS MODAL (↓ button) -->
+<!-- MODEL LIBRARY MODAL (↓ button — Large LLM + Abliterated + Uncensored Image Gen Library) -->
 <div class="modal-bg" id="pullModal">
-  <div class="modal">
-    <h2>Скачать локальную модель Ollama</h2>
-    <p>Модели 3B–8B работают быстро даже на обычном ПК. Модели со значком «👁 Фото» понимают изображения и скриншоты.</p>
-    <div id="recModelsList" style="display:flex;flex-direction:column;gap:7px"></div>
+  <div class="modal lib-modal">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+      <div>
+        <h2>Библиотека ИИ-моделей</h2>
+        <p style="margin-top:2px">Большой каталог локальных моделей: <strong>Abliterated / без цензуры</strong>, код, чат, Vision и <strong>генерация изображений без цензуры</strong>.</p>
+      </div>
+      <button class="tb-icon" id="closePullTop" title="Закрыть">✕</button>
+    </div>
+
+    <div style="display:flex;gap:7px;align-items:center">
+      <input class="input" id="libSearchInp" placeholder="Поиск: abliterated, dolphin, qwen3, gemma4, vision, 7b, realvis, dreamshaper..." />
+    </div>
+
+    <div class="cat-bar" id="libCatBar"></div>
+
+    <!-- Image Gen Engine quick bar (visible on 'imagegen' tab) -->
+    <div id="libIgBar" style="display:none;border:1px solid var(--border-strong);border-radius:10px;padding:9px 11px;background:var(--bg);align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <div style="font-size:12px;color:var(--text-muted)">
+        <strong style="color:var(--text)" id="libIgEngineTxt">Движок генерации фото:</strong>
+        <span id="libIgEngineSub">проверка...</span>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn btn-sm btn-primary" id="libIgInstallVulkan">⬇ Установить движок (Vulkan GPU)</button>
+        <button class="btn btn-sm" id="libIgInstallCpu">CPU</button>
+        <button class="btn btn-sm" id="libIgOpenStudio">🎨 Открыть студию</button>
+      </div>
+    </div>
+
+    <div id="recModelsList" class="lib-list"></div>
+
     <div style="display:flex;gap:7px">
-      <input class="input" id="pullCustomInp" placeholder="Другая модель (напр.: gemma3:4b, qwen2.5-coder:7b)" />
+      <input class="input" id="pullCustomInp" placeholder="Свой тег Ollama или hf.co/... (напр.: huihui_ai/qwen3-abliterated:8b)" />
       <button class="btn btn-primary" id="btnPullCustom">Скачать</button>
     </div>
+
     <div id="pullProgWrap" style="display:none;flex-direction:column;gap:5px">
       <div style="font-size:12px;color:var(--text-muted)" id="pullProgTxt">Загрузка...</div>
       <div class="progress-track"><div class="progress-fill" id="pullProgBar"></div></div>
     </div>
-    <div style="display:flex;justify-content:flex-end">
+
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <span style="font-size:11.5px;color:var(--text-soft)" id="libCountHint"></span>
       <button class="btn" id="closePull">Закрыть</button>
     </div>
   </div>
@@ -1103,6 +1400,12 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     connected: false,
     models: [],
     recommendedModels: [],
+    modelCatalog: [],
+    modelCategories: [],
+    imageGenCatalog: [],
+    imageGen: null,
+    libCategory: 'all',
+    libQuery: '',
     activeModel: null,
     permissionMode: 'full-computer',
     permissionConfirmed: false,
@@ -1124,16 +1427,46 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     feDir: '',
   };
 
-  // --- Theme ---
+  // --- Theme (Dark / Emerald / Light — updates buttons AND left-menu icons!) ---
+  const THEMES = ['dark', 'emerald', 'light'];
   const applyTheme = (t) => {
-    document.documentElement.setAttribute('data-theme', t);
-    localStorage.setItem('oc_theme_v2', t);
+    const clean = THEMES.includes(t) ? t : 'dark';
+    document.documentElement.setAttribute('data-theme', clean);
+    localStorage.setItem('oc_theme_v2', clean);
+    document.querySelectorAll('#themeSwitcher .theme-chip').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.themePick === clean);
+    });
   };
   applyTheme(localStorage.getItem('oc_theme_v2') || 'dark');
   document.getElementById('btnThemeTop').addEventListener('click', () => {
     const cur = document.documentElement.getAttribute('data-theme') || 'dark';
-    applyTheme(cur === 'dark' ? 'light' : 'dark');
+    const next = THEMES[(THEMES.indexOf(cur) + 1) % THEMES.length];
+    applyTheme(next);
   });
+  document.querySelectorAll('#themeSwitcher .theme-chip').forEach((btn) => {
+    btn.addEventListener('click', () => applyTheme(btn.dataset.themePick));
+  });
+
+  // --- Context Memory Warning (8192 or 16384 on 7B+ model) ---
+  function isLargeContextFor7B(model, numCtx) {
+    const ctx = Number(numCtx) || 0;
+    if (ctx < 8192 || !model) return false;
+    const paramB = Number(model.parameterCountB) || 0;
+    if (paramB >= 6.5) return true;
+    const hay = (String(model.name || '') + ' ' + String(model.parameterSize || '')).toLowerCase();
+    const m = hay.match(/(?:^|[:\-_.\s/])(\d+(?:\.\d+)?)\s*b(?:$|[:\-_.\s/])/i);
+    if (m && parseFloat(m[1]) >= 6.5) return true;
+    return false;
+  }
+
+  function updateContextMemoryWarning(overrideCtx = null) {
+    const ctx = overrideCtx !== null ? Number(overrideCtx) : Number(document.getElementById('setCtx')?.value || S.numCtx);
+    const show = isLargeContextFor7B(S.activeModel, ctx);
+    const wDrawer = document.getElementById('ctxWarnDrawer');
+    const wBottom = document.getElementById('ctxWarnBottom');
+    if (wDrawer) wDrawer.classList.toggle('show', show);
+    if (wBottom) wBottom.classList.toggle('show', show);
+  }
 
   // --- API helper ---
   async function api(url, opts = {}) {
@@ -1255,15 +1588,18 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     document.getElementById('drawerLeft').classList.remove('open');
     document.getElementById('drawerFiles').classList.remove('open');
     document.getElementById('drawerBrowser').classList.remove('open');
+    document.getElementById('drawerImagine').classList.remove('open');
     document.getElementById('drawerBackdrop').classList.remove('show');
     document.getElementById('btnDrawerLeft').classList.remove('active');
     document.getElementById('btnDrawerFiles').classList.remove('active');
     document.getElementById('btnDrawerBrowser').classList.remove('active');
+    document.getElementById('btnDrawerImagine').classList.remove('active');
   };
   document.getElementById('drawerBackdrop').addEventListener('click', closeDrawers);
   document.getElementById('closeLeft').addEventListener('click', closeDrawers);
   document.getElementById('closeFiles').addEventListener('click', closeDrawers);
   document.getElementById('closeBrowser').addEventListener('click', closeDrawers);
+  document.getElementById('closeImagine').addEventListener('click', closeDrawers);
 
   document.getElementById('btnDrawerLeft').addEventListener('click', () => {
     const isOpen = document.getElementById('drawerLeft').classList.contains('open');
@@ -1300,6 +1636,278 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   }
   document.getElementById('btnDrawerBrowser').addEventListener('click', openBrowserDrawer);
   document.getElementById('dlBrowser').addEventListener('click', () => { closeDrawers(); openBrowserDrawer(); });
+
+  // --- SSE stream reader helper (reused for pull, imagegen download, install, generate) ---
+  async function readSseStream(url, bodyObj, onEvent) {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-OllamaCode-Token': TOKEN },
+      body: JSON.stringify(bodyObj || {}),
+    });
+    if (!resp.ok) {
+      let msg = 'HTTP ' + resp.status;
+      try { const j = await resp.json(); if (j.error) msg = j.error; } catch {}
+      throw new Error(msg);
+    }
+    const reader = resp.body.getReader();
+    const dec = new TextDecoder('utf-8');
+    let buf = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let sep;
+      while ((sep = buf.indexOf('\\n\\n')) !== -1) {
+        const chunk = buf.slice(0, sep);
+        buf = buf.slice(sep + 2);
+        let ev = 'message', ds = '';
+        for (const l of chunk.split('\\n')) {
+          if (l.startsWith('event:')) ev = l.slice(6).trim();
+          else if (l.startsWith('data:')) ds += l.slice(5).trim();
+        }
+        if (ds) {
+          try { onEvent(ev, JSON.parse(ds)); } catch {}
+        }
+      }
+    }
+  }
+
+  // --- Local Uncensored Image Generation Studio (🎨 Right Drawer) ---
+  function openImagineDrawer() {
+    const isOpen = document.getElementById('drawerImagine').classList.contains('open');
+    closeDrawers();
+    if (!isOpen) {
+      document.getElementById('drawerImagine').classList.add('open');
+      document.getElementById('drawerBackdrop').classList.add('show');
+      document.getElementById('btnDrawerImagine').classList.add('active');
+      loadImageGenStatus();
+    }
+  }
+  document.getElementById('btnDrawerImagine').addEventListener('click', openImagineDrawer);
+  document.getElementById('dlImagine').addEventListener('click', () => { closeDrawers(); openImagineDrawer(); });
+
+  function renderImageStudio(ig) {
+    S.imageGen = ig || null;
+    const pill = document.getElementById('igEnginePill');
+    const installBox = document.getElementById('igInstallBox');
+    const sel = document.getElementById('igModelSelect');
+    const gallery = document.getElementById('igGallery');
+    const cnt = document.getElementById('igCount');
+    const btnTop = document.getElementById('btnDrawerImagine');
+
+    const hasSd = ig?.engine === 'sd-cpp';
+    const hasWebui = ig?.engine === 'a1111';
+    const hasEngine = hasSd || hasWebui;
+    const models = ig?.installedModels || [];
+    btnTop.classList.toggle('has-live', hasEngine && models.length > 0);
+
+    if (hasSd) {
+      pill.className = 'pill green';
+      pill.textContent = '● stable-diffusion.cpp готов';
+      installBox.style.display = 'none';
+    } else if (hasWebui) {
+      pill.className = 'pill green';
+      pill.textContent = '● Forge / A1111 активен';
+      installBox.style.display = 'none';
+    } else {
+      pill.className = 'pill yellow';
+      pill.textContent = 'Движок не установлен';
+      installBox.style.display = 'flex';
+    }
+
+    // Also update library banner if open
+    const libSub = document.getElementById('libIgEngineSub');
+    if (libSub) {
+      libSub.textContent = hasSd
+        ? ' ✓ установлен (stable-diffusion.cpp готов к генерации)'
+        : hasWebui
+          ? ' ✓ активен локальный WebUI (порт 7860)'
+          : ' не установлен — нажмите кнопку справа для 1-клик установки';
+    }
+
+    const prevVal = sel.value;
+    sel.innerHTML = '';
+    if (models.length === 0) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = 'Нет скачанных моделей — нажмите «+ Скачать модели»';
+      sel.appendChild(opt);
+    } else {
+      for (const m of models) {
+        const opt = document.createElement('option');
+        opt.value = m.filename;
+        opt.textContent = (m.name || m.filename) + ' (' + (m.sizeHuman || '') + ')';
+        sel.appendChild(opt);
+      }
+      if (prevVal && models.some((m) => m.filename === prevVal)) sel.value = prevVal;
+    }
+
+    const imgs = ig?.gallery || [];
+    cnt.textContent = String(imgs.length);
+    gallery.innerHTML = '';
+    if (imgs.length === 0) {
+      gallery.innerHTML = '<div style="grid-column:1/-1;font-size:12px;color:var(--text-soft);padding:12px 4px">Сгенерированные изображения появятся здесь и сохранятся в папку <code>~/.ollamacode/generated-images</code>.</div>';
+    } else {
+      for (const item of imgs) {
+        const imgUrl = item.imageUrl || ('/api/imagegen/file/' + encodeURIComponent(item.id) + '?token=' + encodeURIComponent(TOKEN));
+        const card = document.createElement('div');
+        card.className = 'ig-card';
+        card.innerHTML =
+          '<img src="' + esc(imgUrl) + '" alt="' + esc(item.prompt || '') + '" title="' + esc(item.prompt || '') + '" />' +
+          '<div class="ig-card-foot">' +
+            '<span class="ig-card-prompt" title="' + esc(item.prompt || '') + '">' + esc(item.prompt || item.id) + '</span>' +
+            '<button class="btn btn-sm" style="padding:2px 6px;font-size:10.5px" title="Прикрепить в чат">📎</button>' +
+          '</div>';
+        card.querySelector('img').addEventListener('click', () => openLightbox(imgUrl));
+        card.querySelector('button').addEventListener('click', () => attachGeneratedImage(item.id));
+        gallery.appendChild(card);
+      }
+    }
+  }
+
+  async function loadImageGenStatus() {
+    try {
+      const res = await api('/api/imagegen/status');
+      renderImageStudio(res.imageGen || res);
+      if (document.getElementById('pullModal').classList.contains('show') && S.libCategory === 'image-gen') {
+        renderModelLibrary();
+      }
+    } catch {}
+  }
+
+  async function installImageEngine(variant = 'vulkan', targetWrap = 'ig') {
+    const isLib = targetWrap === 'lib';
+    const w = document.getElementById(isLib ? 'pullProgWrap' : 'igProgWrap');
+    const t = document.getElementById(isLib ? 'pullProgTxt' : 'igProgTxt');
+    const b = document.getElementById(isLib ? 'pullProgBar' : 'igProgBar');
+    w.style.display = 'flex';
+    t.textContent = 'Подготовка загрузки stable-diffusion.cpp (' + variant + ')...';
+    b.style.width = '5%';
+    try {
+      await readSseStream('/api/imagegen/install-engine', { variant }, (ev, d) => {
+        if (ev === 'progress') {
+          if (typeof d.pct === 'number') b.style.width = Math.max(5, Math.min(100, d.pct)) + '%';
+          t.textContent = d.status || 'Установка...';
+        } else if (ev === 'done') {
+          b.style.width = '100%';
+          t.textContent = '✓ Движок ' + (d.release || d.asset || 'stable-diffusion.cpp') + ' установлен!';
+        } else if (ev === 'error') {
+          t.textContent = '✗ ' + (d.message || 'Ошибка установки');
+        }
+      });
+      await loadImageGenStatus();
+    } catch (err) {
+      t.textContent = '✗ ' + err.message;
+    }
+  }
+
+  async function downloadImageModel(payload) {
+    const w = document.getElementById('pullProgWrap');
+    const t = document.getElementById('pullProgTxt');
+    const b = document.getElementById('pullProgBar');
+    w.style.display = 'flex';
+    t.textContent = 'Подключение к HuggingFace...';
+    b.style.width = '3%';
+    try {
+      await readSseStream('/api/imagegen/download-model', payload, (ev, d) => {
+        if (ev === 'progress') {
+          if (typeof d.pct === 'number') b.style.width = Math.max(3, Math.min(100, d.pct)) + '%';
+          t.textContent = d.status || 'Загрузка...';
+        } else if (ev === 'done') {
+          b.style.width = '100%';
+          t.textContent = '✓ Модель ' + (d.filename || '') + ' скачана и готова!';
+        } else if (ev === 'error') {
+          t.textContent = '✗ ' + (d.message || 'Ошибка загрузки');
+        }
+      });
+      await loadImageGenStatus();
+    } catch (err) {
+      t.textContent = '✗ ' + err.message;
+    }
+  }
+
+  async function deleteImageModel(filename) {
+    if (!confirm('Удалить локальную модель ' + filename + '?')) return;
+    try {
+      await api('/api/imagegen/delete-model', { method: 'POST', body: { filename } });
+      await loadImageGenStatus();
+    } catch (err) {
+      alert('Ошибка удаления: ' + err.message);
+    }
+  }
+
+  async function attachGeneratedImage(id) {
+    try {
+      const res = await api('/api/imagegen/attach', { method: 'POST', body: { id } });
+      if (res.attachment) {
+        S.pendingAttachments.push(res.attachment);
+        renderPendingAtts();
+        closeDrawers();
+        msgInput.focus();
+      }
+    } catch (err) {
+      alert('Не удалось прикрепить изображение: ' + err.message);
+    }
+  }
+
+  async function generateLocalImage() {
+    const prompt = document.getElementById('igPrompt').value.trim();
+    if (!prompt) { alert('Введите описание (промпт) изображения.'); return; }
+    const model = document.getElementById('igModelSelect').value;
+    const negPrompt = document.getElementById('igNegPrompt').value.trim();
+    const [width, height] = String(document.getElementById('igSize').value || '512x512').split('x').map(Number);
+    const steps = Number(document.getElementById('igSteps').value) || 20;
+    const cfgScale = Number(document.getElementById('igCfg').value) || 7;
+    const seed = Number(document.getElementById('igSeed').value);
+
+    const btn = document.getElementById('igGenBtn');
+    const w = document.getElementById('igProgWrap');
+    const t = document.getElementById('igProgTxt');
+    const b = document.getElementById('igProgBar');
+    btn.disabled = true;
+    w.style.display = 'flex';
+    b.style.width = '5%';
+    t.textContent = 'Запуск генерации...';
+
+    try {
+      await readSseStream('/api/imagegen/generate', {
+        modelFile: model, prompt, negativePrompt: negPrompt, width, height, steps, cfg: cfgScale, seed,
+      }, (ev, d) => {
+        if (ev === 'progress') {
+          if (typeof d.pct === 'number') b.style.width = Math.max(5, Math.min(100, d.pct)) + '%';
+          t.textContent = d.status || 'Генерация...';
+        } else if (ev === 'done') {
+          b.style.width = '100%';
+          t.textContent = '✓ Готово за ' + ((d.elapsedMs || 0) / 1000).toFixed(1) + 'с!';
+        } else if (ev === 'error') {
+          t.textContent = '✗ ' + (d.message || 'Ошибка генерации');
+        }
+      });
+      await loadImageGenStatus();
+    } catch (err) {
+      t.textContent = '✗ ' + err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  document.getElementById('igInstallVulkan').addEventListener('click', () => installImageEngine('vulkan', 'ig'));
+  document.getElementById('igInstallCpu').addEventListener('click', () => installImageEngine('cpu', 'ig'));
+  document.getElementById('igOpenLibBtn').addEventListener('click', () => { closeDrawers(); openPullModal('image-gen'); });
+  document.getElementById('igGenBtn').addEventListener('click', generateLocalImage);
+  document.getElementById('igRefreshBtn').addEventListener('click', loadImageGenStatus);
+  document.getElementById('igModelSelect').addEventListener('change', (e) => {
+    const fn = e.target.value;
+    const info = (S.imageGen?.installedModels || []).find((m) => m.filename === fn);
+    if (!info) return;
+    if (info.width && info.height) {
+      const sz = info.width + 'x' + info.height;
+      const sel = document.getElementById('igSize');
+      if ([...sel.options].some((o) => o.value === sz)) sel.value = sz;
+    }
+    if (info.steps) document.getElementById('igSteps').value = info.steps;
+    if (info.cfg) document.getElementById('igCfg').value = info.cfg;
+  });
 
   function renderBrowserDrawer(br) {
     S.browser = br || { running: false };
@@ -1446,7 +2054,12 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     for (const s of S.sessions) {
       const row = document.createElement('button');
       row.className = 'pop-item' + (s.id === S.activeSessionId ? ' sel' : '');
-      row.innerHTML = '<span>✎ ' + esc(s.title) + '</span><span class="pop-sub">' + (s.messageCount || 0) + ' сообщ.</span>';
+      row.innerHTML =
+        '<span style="display:inline-flex;align-items:center;gap:7px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
+          '<svg class="menu-ico" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>' +
+          '<span style="overflow:hidden;text-overflow:ellipsis">' + esc(s.title) + '</span>' +
+        '</span>' +
+        '<span class="pop-sub">' + (s.messageCount || 0) + ' сообщ.</span>';
       row.addEventListener('click', () => { selectSession(s.id); closeDrawers(); });
       dList.appendChild(row);
     }
@@ -1487,6 +2100,9 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     S.connected = s.connected;
     S.models = s.models || [];
     S.recommendedModels = s.recommendedModels || [];
+    S.modelCatalog = s.modelCatalog || s.recommendedModels || [];
+    S.modelCategories = s.modelCategories || [];
+    S.imageGenCatalog = s.imageGenCatalog || [];
     S.activeModel = s.activeModel;
     S.permissionMode = s.permissionMode;
     S.permissionConfirmed = s.permissionConfirmed;
@@ -1506,6 +2122,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     renderTabs();
     renderAllMessages();
     updateVisionBar();
+    updateContextMemoryWarning(S.numCtx);
     setSpeedHud({ tokPerSec: 0, tokens: 0, live: false });
 
     if (checkPerm && !S.permissionConfirmed) {
@@ -1554,6 +2171,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     document.getElementById('setThink').checked = S.think;
     const cs = document.getElementById('setCtx');
     if ([...cs.options].some((o) => Number(o.value) === S.numCtx)) cs.value = String(S.numCtx);
+    updateContextMemoryWarning(S.numCtx);
   }
 
   // --- Model Popover (clicking bottom-left model badge) ---
@@ -1601,7 +2219,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 
     const dlBtn = document.createElement('button');
     dlBtn.className = 'pop-item';
-    dlBtn.innerHTML = '<span>↓ Скачать новую модель / Vision</span><span class="pop-sub">Ollama</span>';
+    dlBtn.innerHTML = '<span>↓ Библиотека ИИ-моделей (Abliterated + Фото)</span><span class="pop-sub">Каталог</span>';
     dlBtn.addEventListener('click', () => { closeAllPopovers(); openPullModal(); });
     pop.appendChild(dlBtn);
 
@@ -1640,7 +2258,10 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     await loadState(false);
   }
   document.getElementById('setProto').addEventListener('change', () => switchModel());
-  document.getElementById('setCtx').addEventListener('change', () => switchModel());
+  document.getElementById('setCtx').addEventListener('change', (e) => {
+    updateContextMemoryWarning(Number(e.target.value));
+    switchModel();
+  });
   document.getElementById('setThink').addEventListener('change', () => switchModel());
 
   // --- Visual File Explorer (Right Drawer ⊞) ---
@@ -2009,16 +2630,18 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   // --- Interactive / Commands & @ Context Popovers ---
   const SLASH_CMDS = [
     { cmd: '/new', desc: 'Новая сессия чата', run: () => createNewSession() },
+    { cmd: '/imagine', desc: 'Студия локальной генерации изображений (🎨)', run: () => openImagineDrawer() },
+    { cmd: '/library', desc: 'Библиотека моделей (Abliterated, Код, Vision, Фото)', run: () => openPullModal('all') },
     { cmd: '/browser', desc: 'Открыть панель управления браузером (🌐)', run: () => openBrowserDrawer() },
     { cmd: '/files', desc: 'Открыть проводник файлов ПК', run: () => openFileExplorer(S.workspaceDir) },
     { cmd: '/attach', desc: 'Прикрепить фото или любые файлы', run: () => fileInput.click() },
     { cmd: '/model', desc: 'Выбрать модель Ollama', run: () => openModelPopover() },
-    { cmd: '/pull', desc: 'Скачать новую модель / Vision', run: () => openPullModal() },
+    { cmd: '/pull', desc: 'Скачать модель Ollama / Abliterated / Фото', run: () => openPullModal('abliterated') },
     { cmd: '/perm', desc: 'Настроить доступ к компьютеру', run: () => openPermModal() },
     { cmd: '/bench', desc: 'Запустить тест скорости модели', run: () => runBenchmark() },
     { cmd: '/undo', desc: 'Откатить последнее изменение', run: () => runUndo() },
     { cmd: '/clear', desc: 'Очистить текущую сессию', run: () => clearCurrentSession() },
-    { cmd: '/theme', desc: 'Переключить Тёмную / Светлую тему', run: () => document.getElementById('btnThemeTop').click() },
+    { cmd: '/theme', desc: 'Переключить Тёмную / Изумрудную / Светлую тему', run: () => document.getElementById('btnThemeTop').click() },
   ];
 
   function updateInlinePopovers() {
@@ -2323,72 +2946,220 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   document.getElementById('appAlways').addEventListener('click', () => replyApp('always'));
   document.getElementById('appDeny').addEventListener('click', () => replyApp('deny'));
 
-  // --- Pull Model Modal ---
-  function openPullModal() {
+  // --- Full Searchable Model Library Modal (LLMs + Abliterated + Uncensored Image Gen) ---
+  function renderModelLibrary() {
+    const catBar = document.getElementById('libCatBar');
     const list = document.getElementById('recModelsList');
+    const igBar = document.getElementById('libIgBar');
+    const customInp = document.getElementById('pullCustomInp');
+    const countHint = document.getElementById('libCountHint');
+    const q = (S.libQuery || '').trim().toLowerCase();
+
+    const cats = (S.modelCategories && S.modelCategories.length)
+      ? S.modelCategories
+      : [
+          { id: 'all', label: 'Все' },
+          { id: 'abliterated', label: '🔓 Abliterated' },
+          { id: 'coding', label: '💻 Код' },
+          { id: 'chat', label: '💬 Чат' },
+          { id: 'vision', label: '👁 Vision' },
+          { id: 'reasoning', label: '🧠 Рассуждения' },
+          { id: 'image-gen', label: '🎨 Генерация фото' },
+        ];
+
+    const catalog = S.modelCatalog && S.modelCatalog.length ? S.modelCatalog : S.recommendedModels;
+    const igCatalog = S.imageGenCatalog || [];
+
+    catBar.innerHTML = '';
+    for (const c of cats) {
+      let n = 0;
+      if (c.id === 'all') n = catalog.length;
+      else if (c.id === 'image-gen') n = igCatalog.length;
+      else if (c.id === 'abliterated') n = catalog.filter((m) => m.abliterated || m.uncensored || m.category === 'abliterated').length;
+      else if (c.id === 'vision') n = catalog.filter((m) => m.vision || m.category === 'vision' || (m.tags || []).includes('vision')).length;
+      else n = catalog.filter((m) => m.category === c.id || (m.tags || []).includes(c.id)).length;
+
+      const btn = document.createElement('button');
+      btn.className = 'cat-pill' + (S.libCategory === c.id ? ' active' : '');
+      btn.textContent = c.label + ' (' + n + ')';
+      btn.addEventListener('click', () => {
+        S.libCategory = c.id;
+        if (c.id === 'image-gen' && !S.imageGen) loadImageGenStatus();
+        renderModelLibrary();
+      });
+      catBar.appendChild(btn);
+    }
+
     list.innerHTML = '';
-    for (const r of S.recommendedModels) {
-      const row = document.createElement('div');
-      row.className = 'perm-card';
-      row.style.cursor = 'default';
-      row.innerHTML =
-        '<div style="flex:1">' +
-          '<div class="perm-t">' + esc(r.name) + ' <span class="pill blue">' + esc(r.params) + '</span> <span class="pill">' + esc(r.vram) + '</span>' + (r.vision ? ' <span class="pill green">👁 Фото</span>' : '') + '</div>' +
+    const isIgTab = S.libCategory === 'image-gen';
+    igBar.style.display = isIgTab ? 'flex' : 'none';
+    customInp.placeholder = isIgTab
+      ? 'Прямая ссылка на .safetensors / .ckpt / .gguf (например, с HuggingFace)'
+      : 'Свой тег Ollama или hf.co/... (напр.: huihui_ai/qwen3-abliterated:8b)';
+
+    if (isIgTab) {
+      const installedFiles = new Set((S.imageGen?.installedModels || []).map((m) => m.filename));
+      const filtered = igCatalog.filter((m) => {
+        if (!q) return true;
+        const hay = (m.name + ' ' + m.filename + ' ' + m.arch + ' ' + m.desc + ' ' + (m.tags || []).join(' ')).toLowerCase();
+        return hay.includes(q);
+      });
+      countHint.textContent = 'Показано моделей генерации фото: ' + filtered.length + ' из ' + igCatalog.length + ' · Скачано: ' + installedFiles.size;
+
+      if (filtered.length === 0) {
+        list.innerHTML = '<div style="padding:18px;text-align:center;color:var(--text-soft);font-size:12.5px">По запросу ничего не найдено</div>';
+        return;
+      }
+
+      for (const m of filtered) {
+        const isInst = installedFiles.has(m.filename);
+        const card = document.createElement('div');
+        card.className = 'lib-card';
+        card.innerHTML =
+          '<div style="flex:1;min-width:0">' +
+            '<div class="lib-meta">' +
+              '<span style="font-weight:700;font-size:13.5px">' + esc(m.name) + '</span>' +
+              '<span class="pill blue">' + esc(String(m.arch || '').toUpperCase()) + '</span>' +
+              '<span class="pill">' + esc(m.size) + '</span>' +
+              '<span class="pill">' + esc(m.vram) + '</span>' +
+              (m.uncensored ? '<span class="pill orange">🔓 Без цензуры</span>' : '') +
+              (isInst ? '<span class="pill green">✓ Скачана</span>' : '') +
+            '</div>' +
+            '<div class="perm-d">' + esc(m.desc) + '</div>' +
+          '</div>' +
+          '<div style="display:flex;gap:5px;flex-shrink:0">' +
+            (isInst
+              ? '<button class="btn btn-sm btn-primary" data-act="use">🎨 Открыть</button><button class="btn btn-sm btn-danger" data-act="del" title="Удалить файл">🗑</button>'
+              : '<button class="btn btn-sm btn-primary" data-act="dl">⬇ Скачать</button>') +
+          '</div>';
+        const dlBtn = card.querySelector('[data-act="dl"]');
+        if (dlBtn) dlBtn.addEventListener('click', () => downloadImageModel({ id: m.id }));
+        const useBtn = card.querySelector('[data-act="use"]');
+        if (useBtn) useBtn.addEventListener('click', () => {
+          document.getElementById('pullModal').classList.remove('show');
+          openImagineDrawer();
+          setTimeout(() => { document.getElementById('igModelSelect').value = m.filename; }, 200);
+        });
+        const delBtn = card.querySelector('[data-act="del"]');
+        if (delBtn) delBtn.addEventListener('click', () => deleteImageModel(m.filename));
+        list.appendChild(card);
+      }
+      return;
+    }
+
+    // LLM / Abliterated / Coding / Vision / Reasoning tab
+    const installedNames = new Set((S.models || []).map((m) => String(m.name || '').toLowerCase()));
+    const filtered = catalog.filter((m) => {
+      const isAbl = Boolean(m.abliterated || m.uncensored || m.category === 'abliterated');
+      if (S.libCategory === 'abliterated' && !isAbl) return false;
+      else if (S.libCategory === 'vision' && !(m.vision || m.category === 'vision' || (m.tags || []).includes('vision'))) return false;
+      else if (S.libCategory !== 'all' && S.libCategory !== 'abliterated' && S.libCategory !== 'vision' && m.category !== S.libCategory && !(m.tags || []).includes(S.libCategory)) return false;
+      if (!q) return true;
+      const hay = (m.name + ' ' + (m.params || '') + ' ' + (m.desc || '') + ' ' + (m.tags || []).join(' ')).toLowerCase();
+      return hay.includes(q);
+    });
+
+    countHint.textContent = 'Показано моделей: ' + filtered.length + ' из ' + catalog.length + ' · В Ollama установлено: ' + installedNames.size;
+
+    if (filtered.length === 0) {
+      list.innerHTML = '<div style="padding:18px;text-align:center;color:var(--text-soft);font-size:12.5px">Ничего не найдено. Вы можете ввести любой тег Ollama или <code>hf.co/...</code> в поле ниже и скачать напрямую!</div>';
+      return;
+    }
+
+    for (const r of filtered) {
+      const rn = String(r.name || '').toLowerCase();
+      const isInst = installedNames.has(rn) || installedNames.has(rn + ':latest');
+      const isAbl = Boolean(r.abliterated || r.uncensored);
+      const card = document.createElement('div');
+      card.className = 'lib-card';
+      card.innerHTML =
+        '<div style="flex:1;min-width:0">' +
+          '<div class="lib-meta">' +
+            '<span style="font-weight:700;font-size:13.5px;word-break:break-all">' + esc(r.name) + '</span>' +
+            (r.params ? '<span class="pill blue">' + esc(r.params) + '</span>' : '') +
+            (r.size ? '<span class="pill">' + esc(r.size) + '</span>' : '') +
+            (r.vram ? '<span class="pill">' + esc(r.vram) + '</span>' : '') +
+            (isAbl ? '<span class="pill orange">🔓 Abliterated</span>' : '') +
+            (r.vision ? '<span class="pill green">👁 Фото</span>' : '') +
+            (r.thinking ? '<span class="pill purple">🧠 Think</span>' : '') +
+            (isInst ? '<span class="pill green">✓ Установлена</span>' : '') +
+          '</div>' +
           '<div class="perm-d">' + esc(r.desc) + '</div>' +
         '</div>' +
-        '<button class="btn btn-sm btn-primary">Скачать</button>';
-      row.querySelector('button').addEventListener('click', () => startPull(r.name));
-      list.appendChild(row);
+        '<div style="flex-shrink:0">' +
+          (isInst
+            ? '<button class="btn btn-sm" data-act="use">Выбрать</button>'
+            : '<button class="btn btn-sm btn-primary" data-act="pull">⬇ Скачать</button>') +
+        '</div>';
+      const pullBtn = card.querySelector('[data-act="pull"]');
+      if (pullBtn) pullBtn.addEventListener('click', () => startPull(r.name));
+      const useBtn = card.querySelector('[data-act="use"]');
+      if (useBtn) useBtn.addEventListener('click', async () => {
+        const match = S.models.find((x) => {
+          const xn = String(x.name || '').toLowerCase();
+          return xn === rn || xn === rn + ':latest';
+        });
+        if (match) {
+          document.getElementById('pullModal').classList.remove('show');
+          await switchModel({ model: match.name });
+        }
+      });
+      list.appendChild(card);
     }
-    document.getElementById('pullModal').classList.add('show');
   }
+
+  function openPullModal(initialCat = null) {
+    if (typeof initialCat === 'string' && initialCat) S.libCategory = initialCat;
+    document.getElementById('libSearchInp').value = S.libQuery || '';
+    document.getElementById('pullModal').classList.add('show');
+    renderModelLibrary();
+    if (S.libCategory === 'image-gen' || !S.imageGen) loadImageGenStatus();
+  }
+
   async function startPull(name) {
     const clean = String(name || '').trim();
     if (!clean) return;
+    if (S.libCategory === 'image-gen' && /^https?:\\/\\//i.test(clean)) {
+      await downloadImageModel({ url: clean });
+      return;
+    }
     const w = document.getElementById('pullProgWrap');
     const t = document.getElementById('pullProgTxt');
     const b = document.getElementById('pullProgBar');
     w.style.display = 'flex'; t.textContent = 'Загрузка ' + clean + '...'; b.style.width = '5%';
     try {
-      const resp = await fetch('/api/pull', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-OllamaCode-Token': TOKEN },
-        body: JSON.stringify({ model: clean }),
-      });
-      const r = resp.body.getReader();
-      const dec = new TextDecoder('utf-8');
-      let buf = '';
-      while (true) {
-        const { done, value } = await r.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        let sep;
-        while ((sep = buf.indexOf('\\n\\n')) !== -1) {
-          const chunk = buf.slice(0, sep); buf = buf.slice(sep + 2);
-          let ev = 'message', ds = '';
-          for (const l of chunk.split('\\n')) {
-            if (l.startsWith('event:')) ev = l.slice(6).trim();
-            else if (l.startsWith('data:')) ds += l.slice(5).trim();
-          }
-          if (!ds) continue;
-          const d = JSON.parse(ds);
-          if (ev === 'progress') {
-            const pct = d.total > 0 ? Math.min(100, Math.round((d.completed / d.total) * 100)) : 20;
-            b.style.width = pct + '%'; t.textContent = (d.status || 'Загрузка') + (d.total > 0 ? ' — ' + pct + '%' : '');
-          } else if (ev === 'done') {
-            b.style.width = '100%'; t.textContent = '✓ Модель ' + clean + ' готова к работе!';
-            await loadState(false);
-          } else if (ev === 'error') {
-            t.textContent = '✗ ' + d.message;
-          }
+      await readSseStream('/api/pull', { model: clean }, (ev, d) => {
+        if (ev === 'progress') {
+          const pct = d.total > 0 ? Math.min(100, Math.round((d.completed / d.total) * 100)) : 20;
+          b.style.width = pct + '%';
+          t.textContent = (d.status || 'Загрузка') + (d.total > 0 ? ' — ' + pct + '%' : '');
+        } else if (ev === 'done') {
+          b.style.width = '100%';
+          t.textContent = '✓ Модель ' + clean + ' готова к работе!';
+        } else if (ev === 'error') {
+          t.textContent = '✗ ' + d.message;
         }
-      }
+      });
+      await loadState(false);
+      renderModelLibrary();
     } catch (err) { t.textContent = '✗ ' + err.message; }
   }
-  document.getElementById('btnPullTop').addEventListener('click', openPullModal);
+
+  document.getElementById('btnPullTop').addEventListener('click', () => openPullModal());
   document.getElementById('dlPull').addEventListener('click', () => { closeDrawers(); openPullModal(); });
   document.getElementById('closePull').addEventListener('click', () => document.getElementById('pullModal').classList.remove('show'));
+  document.getElementById('closePullTop').addEventListener('click', () => document.getElementById('pullModal').classList.remove('show'));
   document.getElementById('btnPullCustom').addEventListener('click', () => startPull(document.getElementById('pullCustomInp').value));
+  document.getElementById('libSearchInp').addEventListener('input', (e) => {
+    S.libQuery = e.target.value;
+    renderModelLibrary();
+  });
+  document.getElementById('libIgInstallVulkan').addEventListener('click', () => installImageEngine('vulkan', 'lib'));
+  document.getElementById('libIgInstallCpu').addEventListener('click', () => installImageEngine('cpu', 'lib'));
+  document.getElementById('libIgOpenStudio').addEventListener('click', () => {
+    document.getElementById('pullModal').classList.remove('show');
+    openImagineDrawer();
+  });
 
   // --- Benchmark, Undo, Clear, Refresh ---
   async function runBenchmark() {
