@@ -11,7 +11,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..');
@@ -21,10 +21,17 @@ const OUTPUT_EXE = path.join(OUTPUT_DIR, 'ollamacode.exe');
 const FUSE_BASE = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2';
 
 function run(cmd, args, opts = {}) {
-  const isWin = process.platform === 'win32';
-  const resolvedCmd = isWin && (cmd === 'npm' || cmd === 'npx') ? `${cmd}.cmd` : cmd;
-  return execFileSync(resolvedCmd, args, {
+  return execFileSync(cmd, args, {
     stdio: 'inherit',
+    ...opts,
+  });
+}
+
+function runNpm(args, opts = {}) {
+  const isWin = process.platform === 'win32';
+  return execFileSync(isWin ? 'npm.cmd' : 'npm', args, {
+    stdio: 'inherit',
+    shell: isWin,
     ...opts,
   });
 }
@@ -141,22 +148,22 @@ async function main() {
     // Install build-only tools (esbuild + postject) inside tmpDir so repo stays zero-dependency
     console.log('[2/6] Подготовка esbuild и postject...');
     await fsp.writeFile(path.join(tmpDir, 'package.json'), JSON.stringify({ name: 'tmp-builder', private: true }));
-    run('npm', ['install', '--no-audit', '--no-fund', '--silent', 'esbuild', 'postject'], { cwd: tmpDir });
+    runNpm(['install', '--no-audit', '--no-fund', '--silent', 'esbuild', 'postject'], { cwd: tmpDir });
 
-    const esbuildBin = path.join(tmpDir, 'node_modules', '.bin', process.platform === 'win32' ? 'esbuild.cmd' : 'esbuild');
-    const postjectBin = path.join(tmpDir, 'node_modules', '.bin', process.platform === 'win32' ? 'postject.cmd' : 'postject');
+    const esbuildMod = await import(pathToFileURL(path.join(tmpDir, 'node_modules', 'esbuild', 'lib', 'main.js')).href);
+    const postjectCli = path.join(tmpDir, 'node_modules', 'postject', 'dist', 'cli.js');
 
     // Bundle ESM sources into a single CJS file
     const bundlePath = path.join(tmpDir, 'ollamacode.cjs');
     console.log('[3/6] Сборка единого бандла (esbuild)...');
-    run(esbuildBin, [
-      ENTRY_FILE,
-      '--bundle',
-      '--platform=node',
-      `--target=node${major}`,
-      '--format=cjs',
-      `--outfile=${bundlePath}`,
-    ]);
+    await esbuildMod.build({
+      entryPoints: [ENTRY_FILE],
+      bundle: true,
+      platform: 'node',
+      target: `node${major}`,
+      format: 'cjs',
+      outfile: bundlePath,
+    });
 
     // Generate Node.js Single Executable Application (SEA) preparation blob
     const blobPath = path.join(tmpDir, 'sea-prep.blob');
@@ -186,7 +193,7 @@ async function main() {
     } else {
       console.log(`[5/6] Загрузка официального Windows x64 Node.js v${nodeVersion} (node-win-x64@${nodeVersion})...`);
       const tgzName = execFileSync(
-        process.platform === 'win32' ? 'npm.cmd' : 'npm',
+        'npm',
         ['pack', '--silent', `node-win-x64@${nodeVersion}`],
         { cwd: tmpDir, encoding: 'utf8' }
       ).trim().split(/\r?\n/).pop();
@@ -202,7 +209,8 @@ async function main() {
     await fsp.writeFile(OUTPUT_EXE, cleanWinNode);
 
     console.log('[6/6] Инъекция NODE_SEA_BLOB в ollamacode.exe (postject)...');
-    run(postjectBin, [
+    run(process.execPath, [
+      postjectCli,
       OUTPUT_EXE,
       'NODE_SEA_BLOB',
       blobPath,

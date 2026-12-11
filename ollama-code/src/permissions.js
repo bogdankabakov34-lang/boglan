@@ -148,7 +148,7 @@ export class PermissionManager {
   formatDisplayPath(absPath) {
     if (this.isInsideWorkspace(absPath)) {
       const rel = path.relative(this.workspaceDir, absPath);
-      return rel || '.';
+      return rel ? rel.replace(/\\/g, '/') : '.';
     }
     return absPath;
   }

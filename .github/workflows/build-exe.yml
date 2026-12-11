@@ -33,9 +33,12 @@ jobs:
 
       - name: Smoke-test compiled ollamacode.exe on Windows
         working-directory: ollama-code
+        shell: pwsh
         run: |
-          .\release\ollamacode.exe --version
-          .\release\ollamacode.exe --help
+          $ver = .\release\ollamacode.exe --version
+          Write-Host "EXE version: $ver"
+          if ($ver.Trim() -ne "1.0.0") { throw "Unexpected version: $ver" }
+          .\release\ollamacode.exe --help | Select-Object -First 8
 
       - name: Upload ollamacode.exe artifact
         uses: actions/upload-artifact@v4

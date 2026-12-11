@@ -862,18 +862,15 @@ export class ToolExecutor {
     const timeoutMs = Math.min(60000, Math.max(1000, Number(args.timeout_ms) || 20000));
 
     return new Promise((resolve) => {
-      const isWin = process.platform === 'win32';
-      const shell = isWin ? (process.env.COMSPEC || 'cmd.exe') : (process.env.SHELL || '/bin/sh');
-      const shellArgs = isWin ? ['/d', '/s', '/c', command] : ['-c', command];
-
       let stdout = '';
       let stderr = '';
       let killedByTimeout = false;
       const maxBuf = 24000;
 
-      const child = spawn(shell, shellArgs, {
+      const child = spawn(command, {
         cwd: this.permissions.workspaceDir,
         env: process.env,
+        shell: true,
         windowsHide: true,
       });
 
