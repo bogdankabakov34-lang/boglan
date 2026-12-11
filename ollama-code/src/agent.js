@@ -7,7 +7,10 @@ import {
   extractFallbackToolCalls,
   normalizeNativeToolCalls,
 } from './protocol.js';
-import { expandAtFileMentions } from './tools.js';
+import {
+  buildAttachmentPayload,
+  detectInlineFilesInMessage,
+} from './attachments.js';
 
 export class AgentEngine {
   constructor({
@@ -92,10 +95,12 @@ export class AgentEngine {
    */
   async runTurn(userInput, callbacks = {}) {
     const {
+      attachments = [],
       signal = null,
       onFirstToken = () => {},
       onText = () => {},
       onThinking = () => {},
+      onProgress = () => {},
       onToolStart = () => {},
       onPermissionRequest = async () => 'deny',
       onToolResult = () => {},
@@ -110,11 +115,36 @@ export class AgentEngine {
 
     const expectsAction = this.mode !== 'chat' && detectActionIntent(userInput);
 
-    // Expand @file references right into the message (saves an entire roundtrip!)
-    const expanded = expandAtFileMentions(userInput, this.permissions);
-    if (expanded.attached.length > 0) {
-      onNotice(`Прикреплено к запросу: ${expanded.attached.join(', ')}`);
+    // Combine explicitly uploaded/attached files with any inline @file or dragged paths in text
+    const inlineFiles = await detectInlineFilesInMessage(userInput, this.permissions);
+    const seenPaths = new Set(attachments.map((a) => a?.diskPath).filter(Boolean));
+    const allAttachments = [...attachments];
+    for (const f of inlineFiles) {
+      if (!f.diskPath || !seenPaths.has(f.diskPath)) {
+        allAttachments.push(f);
+        if (f.diskPath) seenPaths.add(f.diskPath);
+      }
     }
+
+    const payload = buildAttachmentPayload(allAttachments, {
+      supportsVision: Boolean(this.model.supportsVision),
+    });
+
+    if (inlineFiles.length > 0) {
+      onNotice(`Прикреплено к запросу: ${inlineFiles.map((f) => `${f.name} (${f.summary})`).join(', ')}`);
+    }
+
+    const shouldSendImages =
+      payload.images.length > 0 &&
+      (this.model.supportsVision || !Array.isArray(this.model.capabilities) || this.model.capabilities.length === 0);
+
+    if (payload.images.length > 0 && !this.model.supportsVision) {
+      onNotice(
+        `Модель ${this.model.name} не отмечена как Vision (для анализа фото выберите gemma3:4b, qwen2.5vl:3b или llava). Путь и метаданные изображения всё равно переданы.`
+      );
+    }
+
+    const finalUserText = `${(userInput || '').trim() || (allAttachments.length > 0 ? 'Проанализируй прикреплённые файлы.' : '')}${payload.promptAppendix}`;
 
     // Compact ONLY when >75% full to preserve Ollama KV cache across normal turns
     const compactRes = this.context.maybeAutoCompact();
@@ -122,7 +152,7 @@ export class AgentEngine {
       onCompacted(compactRes);
     }
 
-    this.context.appendUser(expanded.text);
+    this.context.appendUser(finalUserText, shouldSendImages ? payload.images : null);
 
     const lastCallSignatures = new Set();
     let totalEvalCount = 0;
@@ -190,8 +220,26 @@ export class AgentEngine {
           onToken: (chunk) => {
             parser.push(chunk);
           },
+          onProgress: (prog) => {
+            onProgress(prog);
+          },
         });
       } catch (err) {
+        // Automatic fallback: if model rejects images, strip images from last user message and retry cleanly
+        if (
+          err.statusCode === 400 &&
+          /image|vision|multimodal|projector/i.test(err.message || '')
+        ) {
+          this.model.supportsVision = false;
+          for (const m of this.context.history) {
+            if (m.images) delete m.images;
+          }
+          onNotice(
+            `Модель ${this.model.name} не поддерживает изображения — продолжаю с метаданными и путём к файлу. Для фото выберите vision-модель (gemma3:4b, qwen2.5vl:3b, llava).`
+          );
+          step--;
+          continue;
+        }
         // Automatic fallback: if model rejects native tools, switch to fast Tag Protocol seamlessly!
         if (
           toolsParam &&

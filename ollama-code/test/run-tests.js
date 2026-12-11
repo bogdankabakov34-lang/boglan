@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 
 import {
   OllamaClient,
@@ -35,6 +36,13 @@ import {
 } from '../src/protocol.js';
 import { ContextManager, estimateTokens } from '../src/context.js';
 import { AgentEngine } from '../src/agent.js';
+import {
+  buildAttachmentPayload,
+  getImageDimensions,
+  processAttachmentBuffer,
+} from '../src/attachments.js';
+import { buildWebUiHtml } from '../src/web-ui.js';
+import { startWebServer } from '../src/web-server.js';
 import {
   StreamingMarkdownRenderer,
   THEMES,
@@ -757,3 +765,250 @@ describe('UI themes, context gauge & zero-lag StreamingMarkdownRenderer', () => 
     assert.ok(plain.includes('Готово!'));
   });
 });
+
+/**
+ * Helper to create a valid minimal ZIP archive buffer in memory (for DOCX / ZIP tests).
+ */
+function buildTestZip(files) {
+  const localParts = [];
+  const cdParts = [];
+  let offset = 0;
+
+  for (const { name, content } of files) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const rawBuf = Buffer.isBuffer(content) ? content : Buffer.from(String(content), 'utf8');
+    const compBuf = zlib.deflateRawSync(rawBuf);
+
+    const lh = Buffer.alloc(30 + nameBuf.length);
+    lh.writeUInt32LE(0x04034b50, 0);
+    lh.writeUInt16LE(20, 4);
+    lh.writeUInt16LE(8, 8); // Deflate
+    lh.writeUInt32LE(compBuf.length, 18);
+    lh.writeUInt32LE(rawBuf.length, 22);
+    lh.writeUInt16LE(nameBuf.length, 26);
+    nameBuf.copy(lh, 30);
+
+    const cd = Buffer.alloc(46 + nameBuf.length);
+    cd.writeUInt32LE(0x02014b50, 0);
+    cd.writeUInt16LE(20, 4);
+    cd.writeUInt16LE(20, 6);
+    cd.writeUInt16LE(8, 10);
+    cd.writeUInt32LE(compBuf.length, 20);
+    cd.writeUInt32LE(rawBuf.length, 24);
+    cd.writeUInt16LE(nameBuf.length, 28);
+    cd.writeUInt32LE(offset, 42);
+    nameBuf.copy(cd, 46);
+
+    localParts.push(lh, compBuf);
+    cdParts.push(cd);
+    offset += lh.length + compBuf.length;
+  }
+
+  const cdBuf = Buffer.concat(cdParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(files.length, 8);
+  eocd.writeUInt16LE(files.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+
+  return Buffer.concat([...localParts, cdBuf, eocd]);
+}
+
+function buildMinimalPng(width = 320, height = 240) {
+  const buf = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0);
+  buf.writeUInt32BE(13, 8);
+  buf.write('IHDR', 12, 'ascii');
+  buf.writeUInt32BE(width, 16);
+  buf.writeUInt32BE(height, 20);
+  buf[24] = 8;
+  buf[25] = 2;
+  return buf;
+}
+
+describe('Universal attachments (images, DOCX, PDF, ZIP, text, binaries) & live token speed', () => {
+  it('parses PNG dimensions, extracts DOCX/PDF/ZIP/text content, and identifies binary files', async () => {
+    // 1. PNG image
+    const pngBuf = buildMinimalPng(640, 480);
+    const dims = getImageDimensions(pngBuf);
+    assert.equal(dims.width, 640);
+    assert.equal(dims.height, 480);
+    assert.equal(dims.format, 'PNG');
+
+    const imgAtt = await processAttachmentBuffer({ name: 'screen.png', buffer: pngBuf, mimeType: 'image/png', persistUpload: false });
+    assert.equal(imgAtt.kind, 'image');
+    assert.equal(imgAtt.width, 640);
+    assert.equal(imgAtt.height, 480);
+    assert.equal(imgAtt.base64, pngBuf.toString('base64'));
+
+    // 2. Real DOCX (ZIP + word/document.xml)
+    const docxBuf = buildTestZip([
+      {
+        name: 'word/document.xml',
+        content: '<w:document><w:body><w:p><w:r><w:t>Привет из Word!</w:t></w:r></w:p><w:p><w:r><w:t>Вторая строка.</w:t></w:r></w:p></w:body></w:document>',
+      },
+    ]);
+    const docxAtt = await processAttachmentBuffer({ name: 'report.docx', buffer: docxBuf, persistUpload: false });
+    assert.equal(docxAtt.kind, 'document');
+    assert.ok(docxAtt.extractedText.includes('Привет из Word!'));
+    assert.ok(docxAtt.extractedText.includes('Вторая строка.'));
+
+    // 3. Minimal PDF with FlateDecode stream
+    const pdfStream = zlib.deflateSync(Buffer.from('BT (Hello PDF World) Tj ET', 'latin1'));
+    const pdfBuf = Buffer.concat([
+      Buffer.from('%PDF-1.4\n1 0 obj << /Type /Page >> endobj\n2 0 obj << /Filter /FlateDecode >>\nstream\n', 'latin1'),
+      pdfStream,
+      Buffer.from('\nendstream\nendobj\n%%EOF', 'latin1'),
+    ]);
+    const pdfAtt = await processAttachmentBuffer({ name: 'manual.pdf', buffer: pdfBuf, persistUpload: false });
+    assert.equal(pdfAtt.kind, 'document');
+    assert.equal(pdfAtt.pageCount, 1);
+    assert.ok(pdfAtt.extractedText.includes('Hello PDF World'));
+
+    // 4. Arbitrary binary file (SQLite header)
+    const sqliteBuf = Buffer.concat([Buffer.from('SQLite format 3\0', 'ascii'), Buffer.alloc(64)]);
+    const binAtt = await processAttachmentBuffer({ name: 'data.sqlite', buffer: sqliteBuf, persistUpload: false });
+    assert.equal(binAtt.kind, 'binary');
+    assert.equal(binAtt.format, 'SQLite база данных');
+
+    // Payload builder collects Ollama images[] and text metadata
+    const payload = buildAttachmentPayload([imgAtt, docxAtt, binAtt], { supportsVision: true });
+    assert.equal(payload.images.length, 1);
+    assert.ok(payload.promptAppendix.includes('Привет из Word!'));
+    assert.ok(payload.promptAppendix.includes('SQLite база данных'));
+  });
+
+  it('emits live onProgress token speed updates and forwards multimodal images[] to Vision models', async () => {
+    const tmp = await makeTempDir();
+    let capturedUserMsg = null;
+    const mock = createMockOllamaServer({
+      models: [
+        {
+          name: 'gemma3:4b',
+          size: 3300000000,
+          details: { parameter_size: '4.3B', quantization_level: 'Q4_K_M', family: 'gemma3' },
+          capabilities: ['completion', 'vision'],
+          contextLength: 32768,
+        },
+      ],
+      loadedModels: ['gemma3:4b'],
+      customChatHandler: (body) => {
+        capturedUserMsg = body.messages.find((m) => m.role === 'user');
+        return { content: 'На картинке вижу тестовый PNG 640x480 — всё отлично распознано!' };
+      },
+    });
+    const baseUrl = await mock.start();
+    const client = new OllamaClient(baseUrl);
+
+    try {
+      const models = await client.listModels();
+      const visionModel = models.find((m) => m.name === 'gemma3:4b');
+      assert.equal(visionModel.supportsVision, true);
+
+      const pm = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.FULL_COMPUTER });
+      const tools = new ToolExecutor({ permissions: pm });
+      const context = new ContextManager({ numCtx: 4096 });
+      const agent = new AgentEngine({ client, permissions: pm, tools, context, model: visionModel, numCtx: 4096 });
+
+      const pngAtt = await processAttachmentBuffer({ name: 'pic.png', buffer: buildMinimalPng(640, 480), persistUpload: false });
+      const progressEvents = [];
+      const res = await agent.runTurn('Что на этом фото?', {
+        attachments: [pngAtt],
+        onProgress: (p) => progressEvents.push(p),
+      });
+
+      assert.ok(progressEvents.length >= 2, `Expected live progress events, got ${progressEvents.length}`);
+      assert.ok(progressEvents.some((p) => p.tokens > 0));
+      assert.equal(progressEvents[progressEvents.length - 1].phase, 'done');
+      assert.ok(res.metrics.tokPerSec > 0);
+      assert.ok(Array.isArray(capturedUserMsg.images) && capturedUserMsg.images.length === 1);
+      assert.equal(capturedUserMsg.images[0], pngAtt.base64);
+    } finally {
+      client.destroy();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Visual Desktop Web UI & SSE Backend (startWebServer)', () => {
+  it('serves valid HTML/JS, enforces session token, uploads files, streams live tok/s over SSE & creates real folders', async () => {
+    const html = buildWebUiHtml({ sessionToken: 'tok123', version: '1.0.0' });
+    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch, 'Web UI HTML must include inline script');
+    // Validate JS syntax cleanly
+    new Function(scriptMatch[1]);
+
+    const tmp = await makeTempDir();
+    const mock = createMockOllamaServer();
+    const mockUrl = await mock.start();
+    const web = await startWebServer({
+      workspaceDir: tmp,
+      explicitHost: mockUrl,
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      port: 0,
+    });
+
+    try {
+      // 1. HTML page served on GET /
+      const rootRes = await fetch(`${web.url}/`);
+      assert.equal(rootRes.status, 200);
+      const rootText = await rootRes.text();
+      assert.ok(rootText.includes('OllamaCode'));
+
+      // 2. API requires X-OllamaCode-Token
+      const unauth = await fetch(`${web.url}/api/state`);
+      assert.equal(unauth.status, 401);
+
+      const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+      const stRes = await fetch(`${web.url}/api/state`, { headers });
+      assert.equal(stRes.status, 200);
+      const state = await stRes.json();
+      assert.equal(state.connected, true);
+      assert.equal(state.activeModel.name, 'qwen2.5-coder:7b');
+
+      // 3. Upload a PNG image & a text file via /api/upload
+      const upImg = await fetch(`${web.url}/api/upload`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          name: 'demo.png',
+          mimeType: 'image/png',
+          dataBase64: buildMinimalPng(120, 80).toString('base64'),
+        }),
+      });
+      assert.equal(upImg.status, 200);
+      const imgData = await upImg.json();
+      assert.equal(imgData.attachment.kind, 'image');
+      assert.equal(imgData.attachment.width, 120);
+
+      // 4. Stream /api/chat over SSE: creates real folder + emits live progress events!
+      const chatRes = await fetch(`${web.url}/api/chat`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          message: 'создай папку test-folder',
+          attachmentIds: [imgData.attachment.id],
+        }),
+      });
+      assert.equal(chatRes.status, 200);
+      const sseText = await chatRes.text();
+      assert.ok(sseText.includes('event: progress'));
+      assert.ok(sseText.includes('event: tool_result'));
+      assert.ok(sseText.includes('event: done'));
+      assert.equal(fs.existsSync(path.join(tmp, 'test-folder')), true);
+
+      // 5. Undo works via /api/undo
+      const undoRes = await fetch(`${web.url}/api/undo`, { method: 'POST', headers });
+      const undoJson = await undoRes.json();
+      assert.equal(undoJson.ok, true);
+      assert.equal(fs.existsSync(path.join(tmp, 'test-folder')), false);
+    } finally {
+      await web.close();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+

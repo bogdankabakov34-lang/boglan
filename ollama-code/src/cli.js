@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import readline from 'node:readline';
 import {
   RECOMMENDED_MODELS,
   calculateOptimalNumCtx,
@@ -13,6 +14,8 @@ import {
 import { ToolExecutor, UndoManager } from './tools.js';
 import { ContextManager } from './context.js';
 import { AgentEngine } from './agent.js';
+import { processDiskFile } from './attachments.js';
+import { openInBrowser, startWebServer } from './web-server.js';
 import {
   LinePrompt,
   Spinner,
@@ -40,6 +43,10 @@ const VERSION = '1.0.0';
 
 const SLASH_COMMANDS = [
   '/help',
+  '/web',
+  '/attach',
+  '/file',
+  '/img',
   '/model',
   '/models',
   '/pull',
@@ -71,6 +78,10 @@ export function parseCliArgs(argv) {
     perm: null,
     theme: 'opencode',
     think: false,
+    web: false,
+    cli: false,
+    port: 3456,
+    noOpen: false,
     help: false,
     version: false,
   };
@@ -117,6 +128,18 @@ export function parseCliArgs(argv) {
       case '--think':
         opts.think = true;
         break;
+      case '--web':
+        opts.web = true;
+        break;
+      case '--cli':
+        opts.cli = true;
+        break;
+      case '--port':
+        if (next && Number.isFinite(Number(next))) { opts.port = Number(next); i++; }
+        break;
+      case '--no-open':
+        opts.noOpen = true;
+        break;
       default:
         break;
     }
@@ -158,6 +181,10 @@ OllamaCode v${VERSION} — быстрый локальный AI-агент по 
   --perm <full|workspace|ask|readonly> Предустановить уровень доступа к компьютеру
   --theme <opencode|emerald|amber> Цветовая тема интерфейса (по умолчанию opencode)
   --think                   Включить режим размышлений для thinking-моделей (qwen3, deepseek-r1)
+  --web                     Запустить удобный визуальный интерфейс в браузере (по умолчанию при двойном клике)
+  --cli                     Запустить классический консольный режим в терминале
+  --port <число>            Порт локального веб-интерфейса (по умолчанию 3456)
+  --no-open                 Не открывать браузер автоматически в режиме --web
   -h, --help                Показать справку
   -v, --version             Показать версию
 `);
@@ -165,6 +192,8 @@ OllamaCode v${VERSION} — быстрый локальный AI-агент по 
 
 function printSlashHelp() {
   const lines = [
+    `${paint.cyan('/web')}                     Открыть понятный визуальный интерфейс в браузере`,
+    `${paint.cyan('/attach')} ${paint.gray('<путь|clear>')}     Прикрепить фото, PDF, Word, Excel, ZIP или любой файл (также /img, /file)`,
     `${paint.cyan('/model')} ${paint.gray('[имя]')}             Выбрать модель Ollama (стрелки ↑/↓ + автопрогрев)`,
     `${paint.cyan('/pull')} ${paint.gray('<модель>')}           Скачать модель из Ollama (напр.: /pull qwen2.5-coder:7b)`,
     `${paint.cyan('/perm')} ${paint.gray('[режим]')}            Настроить права доступа к ПК (workspace | ask | full | readonly)`,
@@ -561,6 +590,103 @@ async function selectInitialModel(prompt, discovery, explicitModelName, explicit
 }
 
 /**
+ * Launch the user-friendly local Desktop Web UI in the default browser with a sleek terminal control card.
+ * Returns 'cli' if the user presses [t] to switch into Terminal CLI mode, or 'exit' to quit cleanly.
+ */
+async function runWebLauncher(opts) {
+  console.log(renderBanner());
+  const sp = new Spinner('Запуск визуального интерфейса и поиск моделей Ollama...');
+  sp.start();
+
+  const permMapped = opts.perm ? mapPermShortcut(opts.perm) : null;
+  const web = await startWebServer({
+    workspaceDir: opts.dir,
+    explicitHost: opts.host,
+    explicitModel: opts.model,
+    explicitCtx: opts.ctx,
+    mode: opts.mode,
+    protocol: opts.protocol,
+    permMode: permMapped,
+    think: opts.think,
+    port: opts.port,
+    version: VERSION,
+  });
+  sp.stop();
+
+  const opened = opts.noOpen ? false : openInBrowser(web.url);
+
+  console.log(
+    renderPanel(
+      'ВИЗУАЛЬНЫЙ ИНТЕРФЕЙС OLLAMACODE ЗАПУЩЕН',
+      [
+        `${paint.green('✓')} Откройте в браузере:  ${paint.bold(paint.cyan(web.url))}`,
+        opened
+          ? `${paint.green('✓')} Браузер открыт автоматически`
+          : `${paint.gray('•')} Скопируйте ссылку выше и откройте её в любом браузере`,
+        '',
+        `  ${paint.green('●')} Понятный интерфейс для всех (Тёмная / Светлая / Изумрудная темы)`,
+        `  ${paint.green('●')} Скорость токенов в реальном времени (ток/с + живой график)`,
+        `  ${paint.green('●')} Отправка изображений (Ctrl+V / 📎) и любых файлов (PDF, Word, Excel, ZIP и др.)`,
+        `  ${paint.green('●')} Полное управление папками, файлами и командами компьютера`,
+        '',
+        process.stdin.isTTY
+          ? `${paint.yellow('[o]')} Открыть браузер снова   ${paint.cyan('[t]')} Перейти в консольный режим   ${paint.red('[q]')} Выход`
+          : `${paint.gray('Нажмите Ctrl+C для остановки сервера.')}`,
+      ],
+      c.success
+    )
+  );
+
+  if (process.stdout.isTTY) {
+    process.stdout.write(`\x1b]0;OllamaCode — ${web.url}\x07`);
+  }
+
+  return await new Promise((resolve) => {
+    let finished = false;
+    const done = async (action) => {
+      if (finished) return;
+      finished = true;
+      process.removeListener('SIGINT', onSig);
+      process.removeListener('SIGTERM', onSig);
+      if (process.stdin.isTTY) {
+        process.stdin.removeListener('keypress', onKey);
+        try { process.stdin.setRawMode(false); } catch { /* ignore */ }
+        process.stdin.pause();
+      }
+      await web.close();
+      resolve(action);
+    };
+
+    const onSig = () => {
+      console.log(`\n${paint.gray('Остановка сервера OllamaCode...')}`);
+      done('exit');
+    };
+    process.on('SIGINT', onSig);
+    process.on('SIGTERM', onSig);
+
+    const onKey = (str, key = {}) => {
+      if ((key.ctrl && key.name === 'c') || (str && str.toLowerCase() === 'q')) {
+        console.log(`\n${paint.gray('До встречи!')}`);
+        done('exit');
+      } else if (str && str.toLowerCase() === 'o') {
+        openInBrowser(web.url);
+        console.log(`  ${paint.green('✓')} Открываю ${paint.cyan(web.url)} в браузере...`);
+      } else if (str && str.toLowerCase() === 't') {
+        console.log(`\n  ${paint.cyan('↻')} Переключаюсь в консольный режим (CLI)...\n`);
+        done('cli');
+      }
+    };
+
+    if (process.stdin.isTTY) {
+      readline.emitKeypressEvents(process.stdin);
+      try { process.stdin.setRawMode(true); } catch { /* ignore */ }
+      process.stdin.resume();
+      process.stdin.on('keypress', onKey);
+    }
+  });
+}
+
+/**
  * Main interactive CLI entrypoint.
  */
 export async function runCli(argv = process.argv.slice(2)) {
@@ -576,6 +702,15 @@ export async function runCli(argv = process.argv.slice(2)) {
 
   if (opts.theme) {
     setTheme(opts.theme);
+  }
+
+  // Default to the user-friendly Visual Web Interface on interactive double-click (unless --cli is passed)
+  const shouldLaunchWeb = opts.web || (!opts.cli && Boolean(process.stdin.isTTY) && Boolean(process.stdout.isTTY));
+  if (shouldLaunchWeb) {
+    const action = await runWebLauncher(opts);
+    if (action !== 'cli') {
+      return 0;
+    }
   }
 
   // 1. Display sleek OpenCode-style splash banner immediately
@@ -682,6 +817,8 @@ export async function runCli(argv = process.argv.slice(2)) {
   }
 
   // 5. Main OpenCode-style interactive REPL loop
+  let pendingAttachments = [];
+  let webHandle = null;
   try {
     while (true) {
       const ctxStats = context.getUsageStats();
@@ -696,6 +833,12 @@ export async function runCli(argv = process.argv.slice(2)) {
         })
       );
 
+      if (pendingAttachments.length > 0) {
+        console.log(
+          `  ${paint.cyan('📎 Прикреплено:')} ${pendingAttachments.map((a) => `${paint.bold(a.name)} ${paint.gray(`(${a.summary})`)}`).join(', ')}`
+        );
+      }
+
       let line = await prompt.ask(`${c.border}╰${c.reset}${paint.bold(paint.cyan('❯'))} `);
       if (line === null) break;
 
@@ -706,7 +849,7 @@ export async function runCli(argv = process.argv.slice(2)) {
       }
 
       const trimmed = line.trim();
-      if (!trimmed) continue;
+      if (!trimmed && pendingAttachments.length === 0) continue;
 
       if (trimmed.startsWith('/')) {
         const [rawCmd, ...restParts] = trimmed.split(/\s+/);
@@ -720,6 +863,62 @@ export async function runCli(argv = process.argv.slice(2)) {
 
         if (cmd === '/help' || cmd === '/h') {
           printSlashHelp();
+          continue;
+        }
+
+        if (cmd === '/web') {
+          if (!webHandle) {
+            webHandle = await startWebServer({
+              workspaceDir: permissions.workspaceDir,
+              explicitHost: opts.host || client.baseUrl,
+              explicitModel: activeModel?.name || opts.model,
+              explicitCtx: agent.numCtx,
+              mode: agent.mode,
+              protocol: agent.requestedProtocol,
+              permMode: permissions.mode,
+              think: agent.think,
+              port: opts.port,
+              version: VERSION,
+            });
+          }
+          openInBrowser(webHandle.url);
+          console.log(`${paint.green('✓')} Визуальный интерфейс открыт: ${paint.bold(paint.cyan(webHandle.url))}`);
+          continue;
+        }
+
+        if (cmd === '/attach' || cmd === '/file' || cmd === '/img') {
+          if (!argStr) {
+            if (pendingAttachments.length === 0) {
+              console.log(
+                `${paint.gray('Использование:')} ${paint.cyan('/attach <путь к файлу или фото>')} ${paint.gray('(или перетащите файл в окно, либо /attach clear)')}`
+              );
+            } else {
+              console.log(
+                `${paint.cyan('Прикреплено:')} ${pendingAttachments.map((a) => `${a.name} (${a.summary})`).join(', ')}`
+              );
+            }
+            continue;
+          }
+          if (argStr.toLowerCase() === 'clear' || argStr.toLowerCase() === 'очистить') {
+            pendingAttachments = [];
+            console.log(`${paint.green('✓')} Список вложений очищен.`);
+            continue;
+          }
+          try {
+            const abs = permissions.resolveTargetPath(argStr);
+            const att = await processDiskFile(abs);
+            pendingAttachments.push(att);
+            console.log(
+              `${paint.green('✓')} Прикреплено: ${paint.bold(att.name)} ${paint.gray(`(${att.summary})`)}`
+            );
+            if (att.kind === 'image' && activeModel && !activeModel.supportsVision) {
+              console.log(
+                `  ${paint.yellow('!')} Совет: ${activeModel.name} текстовая. Для распознавания фото переключитесь через ${paint.cyan('/model')} на Vision-модель (gemma3:4b, qwen2.5vl:3b, llava).`
+              );
+            }
+          } catch (err) {
+            console.log(`${paint.red('✗')} Не удалось прикрепить файл: ${err.message}`);
+          }
           continue;
         }
 
@@ -1081,9 +1280,13 @@ export async function runCli(argv = process.argv.slice(2)) {
         }
       };
 
+      const turnAttachments = pendingAttachments.slice();
+      pendingAttachments = [];
+
       spinner.start();
       try {
         const turnResult = await agent.runTurn(trimmed, {
+          attachments: turnAttachments,
           signal: activeAbortController.signal,
           onStepStart: (step) => {
             if (step > 1) {
@@ -1093,6 +1296,13 @@ export async function runCli(argv = process.argv.slice(2)) {
           onFirstToken: () => {
             spinner.stop();
             showHeaderOnce();
+          },
+          onProgress: (prog) => {
+            if (process.stdout.isTTY) {
+              process.stdout.write(
+                `\x1b]0;OllamaCode · ⚡ ${Number(prog.tokPerSec || 0).toFixed(1)} ток/с · ${prog.tokens || 0} ток.\x07`
+              );
+            }
           },
           onThinking: (chunk) => {
             if (!inThinkingBlock) {
@@ -1193,9 +1403,13 @@ export async function runCli(argv = process.argv.slice(2)) {
         }
       } finally {
         activeAbortController = null;
+        if (process.stdout.isTTY) {
+          process.stdout.write('\x1b]0;OllamaCode — Локальный AI-агент\x07');
+        }
       }
     }
   } finally {
+    if (webHandle) await webHandle.close().catch(() => {});
     prompt.close();
     client.destroy();
   }

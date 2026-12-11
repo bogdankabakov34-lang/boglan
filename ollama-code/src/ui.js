@@ -333,6 +333,7 @@ export function renderModelsList(models, activeModelName = null) {
     if (m.isLoaded) badges.push(paint.badge('в памяти', c.success));
     if (m.isOptimalSize) badges.push(paint.badge('★ 3-10B', c.primary));
     if (m.isCodingModel) badges.push(paint.badge('код', c.secondary));
+    if (m.supportsVision) badges.push(paint.badge('фото', c.accent));
     if (m.supportsTools) badges.push(paint.gray('tools'));
     if (m.supportsThinking) badges.push(paint.gray('think'));
 

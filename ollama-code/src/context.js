@@ -20,6 +20,9 @@ export function estimateMessagesTokens(messages) {
   for (const m of messages) {
     total += 6; // role & formatting overhead
     if (m.content) total += estimateTokens(m.content);
+    if (Array.isArray(m.images) && m.images.length > 0) {
+      total += m.images.length * 256;
+    }
     if (Array.isArray(m.tool_calls)) {
       total += estimateTokens(JSON.stringify(m.tool_calls));
     }
@@ -58,8 +61,12 @@ export class ContextManager {
     this.lastKnownPromptTokens = 0;
   }
 
-  appendUser(content) {
-    this.history.push({ role: 'user', content });
+  appendUser(content, images = null) {
+    const msg = { role: 'user', content };
+    if (Array.isArray(images) && images.length > 0) {
+      msg.images = images;
+    }
+    this.history.push(msg);
   }
 
   appendAssistant(content, toolCalls = null) {
