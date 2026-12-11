@@ -31,6 +31,7 @@ import {
 } from './models-catalog.js';
 import { ImageGenManager } from './image-gen.js';
 import { GitHubManager } from './github.js';
+import { VoiceManager } from './voice.js';
 import { buildWebUiHtml } from './web-ui.js';
 
 const MAX_JSON_BODY = 75 * 1024 * 1024; // 75 MB (~50 MB file in base64)
@@ -162,6 +163,7 @@ export async function startWebServer({
   browser = null,
   imageGen = null,
   github = null,
+  voice = null,
 } = {}) {
   const sessionToken = crypto.randomBytes(24).toString('hex');
   const htmlPage = Buffer.from(buildWebUiHtml({ sessionToken, version }), 'utf8');
@@ -176,6 +178,7 @@ export async function startWebServer({
   const ghMgr = github || new GitHubManager();
   const tools = new ToolExecutor({ permissions, undoManager: undo, browser, github: ghMgr });
   const imgGen = imageGen || new ImageGenManager();
+  const voiceMgr = voice || new VoiceManager();
 
   let discovery = await discoverOllama({ explicitHost });
   let client = discovery.client;
@@ -772,6 +775,99 @@ export async function startWebServer({
         return;
       }
 
+      // GET /api/voice/status — Jarvis voice config, system TTS voices & offline whisper.cpp status
+      if (req.method === 'GET' && pathname === '/api/voice/status') {
+        const st = await voiceMgr.getStatus();
+        sendJson(res, 200, { ok: true, voice: st });
+        return;
+      }
+
+      // POST /api/voice/config — save Jarvis voice preferences
+      if (req.method === 'POST' && pathname === '/api/voice/config') {
+        const body = await readJsonBody(req);
+        const saved = await voiceMgr.saveConfig(body || {});
+        sendJson(res, 200, { ok: true, config: saved });
+        return;
+      }
+
+      // POST /api/voice/speak — offline OS-native TTS (Windows SAPI / macOS say / espeak-ng) returning WAV audio
+      if (req.method === 'POST' && pathname === '/api/voice/speak') {
+        const body = await readJsonBody(req);
+        try {
+          const out = await voiceMgr.synthesizeWav(body.text || '', {
+            voiceName: body.voiceName || null,
+            rate: body.rate || null,
+            lang: body.lang || null,
+          });
+          res.writeHead(200, {
+            'Content-Type': 'audio/wav',
+            'Content-Length': out.wav.length,
+            'Cache-Control': 'no-store',
+          });
+          res.end(out.wav);
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      // POST /api/voice/transcribe — offline local STT via whisper.cpp (accepts base64 PCM WAV)
+      if (req.method === 'POST' && pathname === '/api/voice/transcribe') {
+        const body = await readJsonBody(req, 32 * 1024 * 1024);
+        try {
+          const wavBuf = Buffer.from(String(body.wavBase64 || ''), 'base64');
+          const out = await voiceMgr.transcribeWavBuffer(wavBuf, {
+            lang: body.lang || null,
+            modelId: body.modelId || null,
+          });
+          sendJson(res, 200, out);
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      // POST /api/voice/whisper/install — one-click download of whisper.cpp offline STT binary (SSE)
+      if (req.method === 'POST' && pathname === '/api/voice/whisper/install') {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+        });
+        try {
+          const out = await voiceMgr.installWhisperEngine((p) => sendSse(res, 'progress', p));
+          const st = await voiceMgr.getStatus();
+          sendSse(res, 'done', { ok: true, result: out, voice: st });
+        } catch (err) {
+          sendSse(res, 'error', { message: err.message });
+        } finally {
+          if (!res.writableEnded) res.end();
+        }
+        return;
+      }
+
+      // POST /api/voice/whisper/download — download ggml-*.bin Whisper model (SSE)
+      if (req.method === 'POST' && pathname === '/api/voice/whisper/download') {
+        const body = await readJsonBody(req);
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+        });
+        try {
+          const out = await voiceMgr.downloadWhisperModel(body.modelId || 'ggml-tiny.bin', (p) =>
+            sendSse(res, 'progress', p)
+          );
+          const st = await voiceMgr.getStatus();
+          sendSse(res, 'done', { ok: true, result: out, voice: st });
+        } catch (err) {
+          sendSse(res, 'error', { message: err.message });
+        } finally {
+          if (!res.writableEnded) res.end();
+        }
+        return;
+      }
+
       // GET /api/state
       if (req.method === 'GET' && pathname === '/api/state') {
         const br = tools.browser;
@@ -826,6 +922,7 @@ export async function startWebServer({
           activeMessages: activeSession.messages,
           browser: browserSummary,
           github: githubSummary,
+          voice: voiceMgr.config,
         });
         return;
       }
@@ -1146,6 +1243,8 @@ export async function startWebServer({
         try {
           const result = await agent.runTurn(messageText, {
             attachments,
+            voiceMode: Boolean(body.voiceMode),
+            voiceConfig: voiceMgr.config,
             signal,
             onProgress: (prog) => {
               sendSse(res, 'progress', prog);

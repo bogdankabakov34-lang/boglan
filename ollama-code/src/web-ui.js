@@ -785,6 +785,100 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
 
+  /* J.A.R.V.I.S. Voice Mode & Holographic HUD */
+  .mic-btn {
+    width: 32px; height: 32px; border-radius: 8px;
+    border: 1px solid var(--border-strong); background: var(--surface-2);
+    color: var(--text-muted); cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+    transition: all .15s; flex-shrink: 0;
+  }
+  .mic-btn:hover { color: var(--text); border-color: var(--accent); background: var(--accent-soft); }
+  .mic-btn.live {
+    color: #fff; background: var(--accent); border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+    animation: jarvisPulse 1.4s ease-in-out infinite;
+  }
+  .mic-btn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  @keyframes jarvisPulse {
+    0%, 100% { box-shadow: 0 0 0 2px var(--accent-soft); }
+    50% { box-shadow: 0 0 0 7px rgba(56,189,248,.22); }
+  }
+
+  .jarvis-overlay {
+    position: fixed; inset: 0; z-index: 65; display: none;
+    flex-direction: column; align-items: center; justify-content: space-between;
+    padding: 22px 20px 26px;
+    background: radial-gradient(circle at 50% 42%, rgba(8,28,44,.94) 0%, rgba(5,10,18,.97) 68%, rgba(2,5,10,.99) 100%);
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    color: #e6f7ff;
+  }
+  .jarvis-overlay.open { display: flex; }
+  .jarvis-top {
+    width: 100%; max-width: 780px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .jarvis-brand {
+    display: flex; align-items: center; gap: 10px;
+    font-size: 13px; letter-spacing: 2.5px; font-weight: 700; text-transform: uppercase;
+    color: #7dd3fc;
+  }
+  .jarvis-dot {
+    width: 9px; height: 9px; border-radius: 50%; background: #38bdf8;
+    box-shadow: 0 0 12px #38bdf8;
+  }
+  .jarvis-center {
+    flex: 1; width: 100%; max-width: 760px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 16px; min-height: 0;
+  }
+  .jarvis-orb-wrap {
+    position: relative; width: 260px; height: 260px;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer; user-select: none;
+  }
+  #jarvisCanvas { width: 260px; height: 260px; display: block; }
+  .jarvis-state-lbl {
+    font-size: 12px; letter-spacing: 2px; font-weight: 700; text-transform: uppercase;
+    color: #7dd3fc; padding: 4px 12px; border-radius: 999px;
+    border: 1px solid rgba(56,189,248,.3); background: rgba(14,165,233,.1);
+  }
+  .jarvis-state-lbl.listening { color: #67e8f9; border-color: rgba(34,211,238,.5); background: rgba(6,182,212,.16); }
+  .jarvis-state-lbl.thinking { color: #fcd34d; border-color: rgba(251,191,36,.5); background: rgba(245,158,11,.15); }
+  .jarvis-state-lbl.speaking { color: #6ee7b7; border-color: rgba(52,211,153,.5); background: rgba(16,185,129,.16); }
+  .jarvis-transcript {
+    min-height: 54px; max-height: 150px; overflow-y: auto; width: 100%; max-width: 640px;
+    text-align: center; font-size: 16.5px; line-height: 1.5; color: #f0f9ff;
+    padding: 8px 14px; border-radius: 12px;
+    background: rgba(15,23,42,.45); border: 1px solid rgba(125,211,252,.14);
+  }
+  .jarvis-sub {
+    font-size: 12px; color: rgba(186,230,253,.72); text-align: center; min-height: 18px;
+  }
+  .jarvis-modes {
+    display: flex; gap: 6px; flex-wrap: wrap; justify-content: center;
+  }
+  .jarvis-mode-btn {
+    border: 1px solid rgba(125,211,252,.22); background: rgba(15,23,42,.6);
+    color: #bae6fd; border-radius: 999px; padding: 6px 13px; font-size: 12px;
+    font-weight: 600; cursor: pointer; transition: all .15s;
+  }
+  .jarvis-mode-btn:hover { border-color: rgba(56,189,248,.6); color: #fff; }
+  .jarvis-mode-btn.active {
+    background: rgba(14,165,233,.25); border-color: #38bdf8; color: #fff;
+    box-shadow: 0 0 14px rgba(56,189,248,.22);
+  }
+  .jarvis-controls {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center;
+  }
+  .speak-msg-btn {
+    border: 1px solid var(--border-strong); background: var(--surface);
+    color: var(--text-muted); border-radius: 6px; padding: 2px 7px; font-size: 11px;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+    transition: all .12s;
+  }
+  .speak-msg-btn:hover { color: var(--text); border-color: var(--accent); }
+
   .input, .select {
     width: 100%; background: var(--surface); border: 1px solid var(--border-strong);
     border-radius: 8px; padding: 7px 10px; font-size: 12.5px; color: var(--text); outline: none;
@@ -908,6 +1002,9 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       </button>
       <button class="tb-icon" id="btnDrawerGithub" title="GitHub: подключение репозиториев и полный контроль проектами">
         <svg viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>
+      </button>
+      <button class="tb-icon" id="btnJarvisHud" title="Голосовой режим J.A.R.V.I.S. (Alt+V)">
+        <svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
       </button>
       <button class="tb-icon" id="btnPalette" title="Быстрый поиск и команды (Ctrl+K)">
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.5" y2="16.5"/></svg>
@@ -1041,9 +1138,14 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
               <button class="plus-btn" id="btnPlus" title="Прикрепить изображения, PDF, Word, Excel, ZIP или любые файлы">+</button>
               <span class="micro-hint" id="composerStatus"></span>
             </div>
-            <button class="send-sq" id="btnSend" title="Отправить (Enter)">
-              <svg id="sendIcon" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="6 11 12 5 18 11"/></svg>
-            </button>
+            <div style="display:flex;align-items:center;gap:6px">
+              <button class="mic-btn" id="btnMicQuick" title="Голосовой ввод / Джарвис (клик — диктовка, Alt+V — HUD Джарвиса)">
+                <svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+              </button>
+              <button class="send-sq" id="btnSend" title="Отправить (Enter)">
+                <svg id="sendIcon" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="6 11 12 5 18 11"/></svg>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -1110,6 +1212,10 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     <button class="btn" id="dlGithub">
       <svg class="menu-ico" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>
       <span>GitHub репозитории и проекты</span>
+    </button>
+    <button class="btn" id="dlJarvis">
+      <svg class="menu-ico" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+      <span>Голосовой режим Джарвис (Alt+V)</span>
     </button>
     <button class="btn" id="dlBrowser">
       <svg class="menu-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
@@ -1488,6 +1594,151 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   </div>
 </aside>
 
+<!-- RIGHT DRAWER (J.A.R.V.I.S. Voice Settings & Offline Whisper STT) -->
+<aside class="drawer right" id="drawerVoice" style="width:410px">
+  <div class="drawer-head">
+    <span>🎙 Настройки голоса J.A.R.V.I.S.</span>
+    <button class="tb-icon" id="closeVoice">✕</button>
+  </div>
+  <div class="drawer-body">
+    <div id="vcMsgBar" style="display:none;font-size:12px;padding:7px 9px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border-strong)"></div>
+
+    <div>
+      <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Режим прослушивания</div>
+      <select class="select" id="vcMode">
+        <option value="jarvis">⚡ Живой диалог (Hands-Free — говорит и сразу слушает)</option>
+        <option value="wake">🎯 По кодовому слову («Джарвис, ...»)</option>
+        <option value="ptt">🎙 Нажать и говорить (Push-to-Talk / Пробел)</option>
+      </select>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+      <div>
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Имя ассистента</div>
+        <input class="input" id="vcName" value="Джарвис" />
+      </div>
+      <div>
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Обращение к вам</div>
+        <input class="input" id="vcAddress" value="сэр" placeholder="сэр / (пусто)" />
+      </div>
+    </div>
+
+    <div>
+      <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Кодовые слова активации (через запятую)</div>
+      <input class="input" id="vcWakeWords" value="джарвис, джарвиз, jarvis, эй джарвис" />
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+      <div>
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Язык речи</div>
+        <select class="select" id="vcLang">
+          <option value="ru-RU">Русский (ru-RU)</option>
+          <option value="en-US">English (en-US)</option>
+          <option value="en-GB">English UK (en-GB)</option>
+          <option value="uk-UA">Українська (uk-UA)</option>
+        </select>
+      </div>
+      <div>
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Движок озвучки (TTS)</div>
+        <select class="select" id="vcTtsEngine">
+          <option value="browser">Голоса браузера / Edge Natural</option>
+          <option value="system">Системный оффлайн (Windows SAPI)</option>
+        </select>
+      </div>
+    </div>
+
+    <div>
+      <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Голос Джарвиса</div>
+      <div style="display:flex;gap:5px">
+        <select class="select" id="vcVoiceSelect" style="flex:1"></select>
+        <button class="btn btn-sm" id="vcTestBtn" title="Прослушать голос">🔊 Тест</button>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <div>
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:2px">Скорость речи: <b id="vcRateVal">1.06</b>x</div>
+        <input type="range" id="vcRate" min="0.7" max="1.6" step="0.02" value="1.06" style="width:100%" />
+      </div>
+      <div>
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:2px">Тембр (баритон): <b id="vcPitchVal">0.94</b></div>
+        <input type="range" id="vcPitch" min="0.6" max="1.35" step="0.02" value="0.94" style="width:100%" />
+      </div>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:var(--text-muted)">
+      <label style="display:flex;align-items:center;gap:7px;cursor:pointer"><input type="checkbox" id="vcPersona" checked /> Стиль Джарвиса (лаконичные живые ответы вслух)</label>
+      <label style="display:flex;align-items:center;gap:7px;cursor:pointer"><input type="checkbox" id="vcAutoListen" checked /> Автоматически слушать дальше после ответа</label>
+      <label style="display:flex;align-items:center;gap:7px;cursor:pointer"><input type="checkbox" id="vcBargeIn" checked /> Перебивание голосом / кликом (Barge-In)</label>
+      <label style="display:flex;align-items:center;gap:7px;cursor:pointer"><input type="checkbox" id="vcSoundFx" checked /> Футуристические звуковые эффекты HUD</label>
+    </div>
+
+    <div class="pop-div"></div>
+    <div class="section-lbl"><span>Распознавание речи (STT)</span></div>
+    <div>
+      <select class="select" id="vcSttEngine">
+        <option value="browser">Встроенное (Web Speech API — мгновенно)</option>
+        <option value="whisper">Локальный оффлайн whisper.cpp (без интернета)</option>
+      </select>
+    </div>
+
+    <div class="gh-card" style="gap:6px">
+      <div class="gh-card-row">
+        <span style="font-size:12px;font-weight:600">Оффлайн движок whisper.cpp</span>
+        <span class="pill" id="vcWhisperPill">Проверка...</span>
+      </div>
+      <div style="display:flex;gap:5px;flex-wrap:wrap">
+        <button class="btn btn-sm btn-primary" id="vcInstallWhisperBtn">⬇ Установить whisper.cpp</button>
+        <select class="select" id="vcWhisperModelSel" style="flex:1;min-width:130px"></select>
+        <button class="btn btn-sm" id="vcDlWhisperModelBtn">⬇ Модель</button>
+      </div>
+      <div id="vcWhisperProgWrap" style="display:none;flex-direction:column;gap:4px">
+        <div style="font-size:11px;color:var(--text-muted)" id="vcWhisperProgTxt">Загрузка...</div>
+        <div class="progress-track"><div class="progress-fill" id="vcWhisperProgBar"></div></div>
+      </div>
+    </div>
+
+    <button class="btn btn-primary" id="vcSaveBtn">✓ Сохранить настройки голоса</button>
+  </div>
+</aside>
+
+<!-- FULLSCREEN HOLOGRAPHIC J.A.R.V.I.S. VOICE HUD -->
+<div class="jarvis-overlay" id="jarvisOverlay">
+  <div class="jarvis-top">
+    <div class="jarvis-brand">
+      <span class="jarvis-dot" id="jarvisDot"></span>
+      <span id="jarvisBrandName">J.A.R.V.I.S.</span>
+      <span style="font-size:11px;opacity:.6;letter-spacing:1px" id="jarvisModelLbl"></span>
+    </div>
+    <div style="display:flex;gap:6px">
+      <button class="btn btn-sm" id="jarvisOpenSettings" style="background:rgba(15,23,42,.7);border-color:rgba(125,211,252,.28);color:#bae6fd">⚙ Настройки</button>
+      <button class="btn btn-sm" id="jarvisCloseBtn" style="background:rgba(15,23,42,.7);border-color:rgba(125,211,252,.28);color:#bae6fd">✕ В чат</button>
+    </div>
+  </div>
+
+  <div class="jarvis-center">
+    <div class="jarvis-orb-wrap" id="jarvisOrbWrap" title="Нажмите, чтобы говорить или перебить Джарвиса (Пробел)">
+      <canvas id="jarvisCanvas" width="520" height="520"></canvas>
+    </div>
+    <div class="jarvis-state-lbl" id="jarvisStateLbl">ГОТОВ К ДИАЛОГУ</div>
+    <div class="jarvis-transcript" id="jarvisTranscript">Нажмите на сферу или скажите «Джарвис», чтобы начать разговор...</div>
+    <div class="jarvis-sub" id="jarvisSub">Поддерживаются любые команды: файлы ПК, браузер, GitHub, код и генерация фото</div>
+  </div>
+
+  <div style="display:flex;flex-direction:column;align-items:center;gap:10px;width:100%;max-width:760px">
+    <div class="jarvis-modes" id="jarvisModeBar">
+      <button class="jarvis-mode-btn active" data-jmode="jarvis">⚡ Живой диалог</button>
+      <button class="jarvis-mode-btn" data-jmode="wake">🎯 По слову «Джарвис»</button>
+      <button class="jarvis-mode-btn" data-jmode="ptt">🎙 Нажать и говорить</button>
+    </div>
+    <div class="jarvis-controls">
+      <button class="btn btn-sm btn-primary" id="jarvisTalkBtn">🎙 Начать слушать</button>
+      <button class="btn btn-sm" id="jarvisStopSpeakBtn" style="background:rgba(15,23,42,.7);border-color:rgba(125,211,252,.28);color:#bae6fd">🔇 Прервать речь</button>
+      <button class="btn btn-sm btn-danger" id="jarvisStopAllBtn">■ Выключить микрофон</button>
+    </div>
+  </div>
+</div>
+
 <!-- DRAG & DROP OVERLAY -->
 <div class="drop-overlay" id="dropOverlay">
   <div class="drop-inner">
@@ -1653,6 +1904,25 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     github: null,
     ghRepos: [],
     ghTab: 'projects',
+    voice: {
+      mode: 'jarvis',
+      wakeWords: ['джарвис', 'джарвиз', 'jarvis', 'эй джарвис'],
+      assistantName: 'Джарвис',
+      lang: 'ru-RU',
+      jarvisPersona: true,
+      addressUser: 'сэр',
+      ttsEngine: 'browser',
+      sttEngine: 'browser',
+      voiceName: '',
+      rate: 1.06,
+      pitch: 0.94,
+      volume: 1.0,
+      soundFx: true,
+      autoListenAfterSpeak: true,
+      bargeIn: true,
+      whisperModel: 'ggml-tiny.bin',
+    },
+    voiceStatus: null,
     libCategory: 'all',
     libQuery: '',
     activeModel: null,
@@ -1839,6 +2109,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     document.getElementById('drawerBrowser').classList.remove('open');
     document.getElementById('drawerImagine').classList.remove('open');
     document.getElementById('drawerGithub').classList.remove('open');
+    document.getElementById('drawerVoice').classList.remove('open');
     document.getElementById('drawerBackdrop').classList.remove('show');
     document.getElementById('btnDrawerLeft').classList.remove('active');
     document.getElementById('btnDrawerFiles').classList.remove('active');
@@ -1852,6 +2123,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   document.getElementById('closeBrowser').addEventListener('click', closeDrawers);
   document.getElementById('closeImagine').addEventListener('click', closeDrawers);
   document.getElementById('closeGithub').addEventListener('click', closeDrawers);
+  document.getElementById('closeVoice').addEventListener('click', closeDrawers);
 
   document.getElementById('btnDrawerLeft').addEventListener('click', () => {
     const isOpen = document.getElementById('drawerLeft').classList.contains('open');
@@ -2871,6 +3143,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     S.activeMessages = s.activeMessages || [];
     S.browser = s.browser || { running: false };
     S.github = s.github || null;
+    if (s.voice) S.voice = { ...S.voice, ...s.voice };
 
     renderChrome();
     renderTabs();
@@ -3333,7 +3606,10 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     const wrap = document.createElement('div');
     wrap.className = 'msg assistant';
     wrap.innerHTML =
-      '<div class="msg-meta"><span style="color:var(--accent)">◆</span> <span>' + esc(modelName || 'OllamaCode') + '</span></div>' +
+      '<div class="msg-meta" style="justify-content:space-between">' +
+        '<span style="display:inline-flex;align-items:center;gap:6px"><span style="color:var(--accent)">◆</span> <span>' + esc(modelName || 'OllamaCode') + '</span></span>' +
+        '<button class="speak-msg-btn" title="Озвучить ответ голосом Джарвиса">🔊</button>' +
+      '</div>' +
       '<div class="msg-body">' +
         '<details class="think-box" style="display:none"><summary>Размышления модели</summary><pre class="t-pre"></pre></details>' +
         '<div class="md"></div>' +
@@ -3341,7 +3617,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         '<div class="n-list"></div>' +
         '<div class="msg-stats"></div>' +
       '</div>';
-    return {
+    const obj = {
       wrap,
       thinkBox: wrap.querySelector('.think-box'),
       thinkPre: wrap.querySelector('.t-pre'),
@@ -3352,6 +3628,14 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       rawText: '',
       rawThink: '',
     };
+    const spkBtn = wrap.querySelector('.speak-msg-btn');
+    if (spkBtn) {
+      spkBtn.addEventListener('click', () => {
+        const txt = obj.rawText || obj.md.textContent || '';
+        if (txt.trim() && window.__jarvisSpeakText) window.__jarvisSpeakText(txt);
+      });
+    }
+    return obj;
   }
 
   function renderAllMessages() {
@@ -3391,6 +3675,8 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   // --- Interactive / Commands & @ Context Popovers ---
   const SLASH_CMDS = [
     { cmd: '/new', desc: 'Новая сессия чата', run: () => createNewSession() },
+    { cmd: '/jarvis', desc: 'Открыть голосовой режим J.A.R.V.I.S. (Alt+V)', run: () => openJarvisHud(true) },
+    { cmd: '/voice', desc: 'Настройки голоса Джарвиса и оффлайн whisper.cpp', run: () => openVoiceSettingsDrawer() },
     { cmd: '/github', desc: 'Подключить GitHub репозиторий и управлять проектами (🐙)', run: () => openGithubDrawer() },
     { cmd: '/imagine', desc: 'Студия локальной генерации изображений (🎨)', run: () => openImagineDrawer() },
     { cmd: '/library', desc: 'Библиотека моделей (Abliterated, Код, Vision, Фото)', run: () => openPullModal('all') },
@@ -3488,13 +3774,14 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     }
   }
 
-  async function sendMessage(overrideText = null) {
+  async function sendMessage(overrideText = null, opts = {}) {
     if (S.isStreaming) {
       await api('/api/abort', { method: 'POST' }).catch(() => {});
       return;
     }
     closeAllPopovers();
     const raw = (overrideText !== null ? overrideText : msgInput.value).trim();
+    const voiceReply = Boolean(opts.voiceMode);
 
     // Direct slash command execution
     if (raw.startsWith('/') && !raw.includes(' ')) {
@@ -3519,6 +3806,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 
     setStreaming(true);
     setSpeedHud({ tokPerSec: 0, tokens: 0, live: true, reset: true });
+    if (voiceReply && window.__jarvisOnTurnStart) window.__jarvisOnTurnStart(raw);
 
     let raf = false;
     const paintMd = () => { raf = false; a.md.innerHTML = renderMd(a.rawText); scrollBottom(); };
@@ -3532,6 +3820,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
           sessionId: S.activeSessionId,
           message: raw,
           attachmentIds: atts.map((x) => x.id),
+          voiceMode: voiceReply,
         }),
       });
       if (!resp.ok) {
@@ -3563,8 +3852,10 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         } else if (ev === 'text') {
           a.rawText += d.chunk || '';
           schedMd();
+          if (voiceReply && window.__jarvisStreamChunk) window.__jarvisStreamChunk(d.chunk || '', a.rawText);
         } else if (ev === 'tool_start') {
           document.getElementById('composerStatus').textContent = 'Выполняю ' + (d.tag || 'действие') + '...';
+          if (voiceReply && window.__jarvisOnTool) window.__jarvisOnTool(d.tag || 'действие');
         } else if (ev === 'tool_result') {
           document.getElementById('composerStatus').textContent = '';
           a.tools.appendChild(buildToolCardEl(d.call, d.preview, d.result));
@@ -3602,10 +3893,12 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
           ];
           if (typeof m.kvCachePct === 'number') parts.push('KV-кэш ~' + m.kvCachePct + '%');
           a.stats.innerHTML = parts.join(' <span>·</span> ');
+          if (voiceReply && window.__jarvisOnTurnDone) window.__jarvisOnTurnDone(a.rawText);
         } else if (ev === 'error') {
           const n = document.createElement('div');
           n.className = 'notice-row error'; n.textContent = '✗ ' + (d.message || 'Ошибка');
           a.notices.appendChild(n);
+          if (voiceReply && window.__jarvisOnTurnError) window.__jarvisOnTurnError(d.message || 'Ошибка');
         }
       };
 
@@ -4008,9 +4301,963 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   document.getElementById('paletteModal').addEventListener('click', (e) => {
     if (e.target === document.getElementById('paletteModal')) document.getElementById('paletteModal').classList.remove('show');
   });
+  // --- J.A.R.V.I.S. Full-Duplex Voice Engine (Holographic HUD + Streaming TTS + Wake Word + Offline Whisper) ---
+  const J = {
+    hudOpen: false,
+    active: false, // microphone session active
+    state: 'idle', // 'idle' | 'standby' | 'listening' | 'thinking' | 'speaking'
+    wakeArmed: false, // after hearing bare "Джарвис", waiting for the command
+    recognition: null,
+    audioCtx: null,
+    analyser: null,
+    micStream: null,
+    freqData: null,
+    rafId: null,
+    orbPhase: 0,
+    audioLevel: 0,
+    ttsQueue: [],
+    ttsBusy: false,
+    ttsAudioEl: null,
+    streamBuf: '',
+    turnFinished: false,
+    // Offline 16kHz PCM WAV recorder for whisper.cpp
+    recNode: null,
+    recChunks: [],
+    recSampleRate: 16000,
+    recActive: false,
+    recSilentFrames: 0,
+    recHadSpeech: false,
+  };
+
+  function getAudioCtx() {
+    if (!J.audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) J.audioCtx = new AC();
+    }
+    if (J.audioCtx && J.audioCtx.state === 'suspended') {
+      J.audioCtx.resume().catch(() => {});
+    }
+    return J.audioCtx;
+  }
+
+  function playJarvisTone(kind = 'wake') {
+    if (!S.voice.soundFx) return;
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const playBeep = (freq, start, dur, vol = 0.08, type = 'sine') => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now + start);
+        gain.gain.setValueAtTime(0.0001, now + start);
+        gain.gain.exponentialRampToValueAtTime(vol, now + start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + start);
+        osc.stop(now + start + dur + 0.02);
+      };
+      if (kind === 'wake') {
+        playBeep(523.25, 0.0, 0.14, 0.07, 'sine');
+        playBeep(783.99, 0.09, 0.18, 0.08, 'sine');
+        playBeep(1046.5, 0.18, 0.22, 0.05, 'triangle');
+      } else if (kind === 'send') {
+        playBeep(660, 0.0, 0.1, 0.06, 'sine');
+        playBeep(880, 0.06, 0.12, 0.05, 'sine');
+      } else if (kind === 'done') {
+        playBeep(740, 0.0, 0.12, 0.05, 'sine');
+      } else if (kind === 'stop') {
+        playBeep(440, 0.0, 0.1, 0.06, 'sine');
+        playBeep(310, 0.07, 0.14, 0.05, 'sine');
+      }
+    } catch {}
+  }
+
+  function cleanSpeechTextClient(raw) {
+    if (!raw) return '';
+    let t = String(raw);
+    t = t.replace(/<(write_file|edit_file|read_file|list_files|search_files|create_folder|move_file|copy_file|delete_file|run_command|browser|github)\\b[^>]*>[\\s\\S]*?<\\/\\1>/gi, ' ');
+    t = t.replace(/<(write_file|edit_file|read_file|list_files|search_files|create_folder|move_file|copy_file|delete_file|run_command|browser|github)\\b[^>]*\\/?>/gi, ' ');
+    t = t.replace(/\`\`\`[\\s\\S]*?\`\`\`/g, ' Код выведен на экран. ');
+    t = t.replace(/\\[([^\\]]+)\\]\\((https?:\\/\\/[^)]+)\\)/g, '$1');
+    t = t.replace(/https?:\\/\\/\\S+/gi, 'ссылка');
+    t = t.replace(/\`([^\`\\n]{1,60})\`/g, '$1');
+    t = t.replace(/\`([^\`\\n]+)\`/g, 'фрагмент кода');
+    t = t.replace(/^#{1,6}\\s+/gm, '');
+    t = t.replace(/^>\\s?/gm, '');
+    t = t.replace(/^\\s*[-*+•]\\s+/gm, '');
+    t = t.replace(/^\\s*\\d+\\.\\s+/gm, '');
+    t = t.replace(/\\*\\*([^*]+)\\*\\*/g, '$1');
+    t = t.replace(/__([^_]+)__/g, '$1');
+    t = t.replace(/\\*([^*\\n]+)\\*/g, '$1');
+    t = t.replace(/~~([^~]+)~~/g, '$1');
+    t = t.replace(/^\\|.*\\|$/gm, ' ');
+    t = t.replace(/\\s*\\n+\\s*/g, '. ');
+    t = t.replace(/\\s{2,}/g, ' ');
+    t = t.replace(/\\.{2,}/g, '.');
+    t = t.replace(/([!?])\\./g, '$1');
+    return t.replace(/^[\\s.,;:]+/, '').trim();
+  }
+
+  function extractClientSentences(buffer, flush) {
+    const src = String(buffer || '');
+    if (!src.trim()) return { sentences: [], remainder: flush ? '' : src };
+    const fences = (src.match(/\`\`\`/g) || []).length;
+    if (fences % 2 === 1 && !flush) return { sentences: [], remainder: src };
+    const sentences = [];
+    let cursor = 0;
+    const re = /([.!?]+(?:\\s+|$)|\\n{2,})/g;
+    let m;
+    while ((m = re.exec(src)) !== null) {
+      const endIdx = m.index + m[0].length;
+      const prev = m.index > 0 ? src[m.index - 1] : '';
+      const next = endIdx < src.length ? src[endIdx] : '';
+      if (m[0].startsWith('.') && /\\d/.test(prev) && /\\d/.test(next)) continue;
+      const cleaned = cleanSpeechTextClient(src.slice(cursor, endIdx));
+      if (cleaned.length >= 14 || (cleaned.length > 0 && /[!?\\n]/.test(m[0]))) {
+        sentences.push(cleaned);
+        cursor = endIdx;
+      }
+    }
+    let remainder = src.slice(cursor);
+    if (flush && remainder.trim()) {
+      const tail = cleanSpeechTextClient(remainder);
+      if (tail) sentences.push(tail);
+      remainder = '';
+    }
+    return { sentences, remainder };
+  }
+
+  function matchClientWakeWord(transcript) {
+    const raw = String(transcript || '').trim();
+    if (!raw) return { matched: false, command: '' };
+    const norm = raw.toLowerCase().replace(/ё/g, 'е');
+    const words = (Array.isArray(S.voice.wakeWords) ? S.voice.wakeWords : ['джарвис', 'jarvis'])
+      .map((w) => String(w || '').trim().toLowerCase().replace(/ё/g, 'е'))
+      .filter(Boolean)
+      .sort((a, b) => b.length - a.length);
+    for (const w of words) {
+      const escW = w.replace(/[.*+?^$()|[\\]\\\\]/g, '\\\\$&');
+      const re = new RegExp('(?:^|[\\\\s,.;:!?])(' + escW + ')(?=$|[\\\\s,.;:!?])', 'i');
+      const m = re.exec(norm);
+      if (m) {
+        const idx = m.index + m[0].length;
+        const cmd = raw.slice(idx).replace(/^[\\s,.:;!?-]+/, '').trim();
+        return { matched: true, wakeWord: w, command: cmd };
+      }
+    }
+    return { matched: false, command: '' };
+  }
+
+  function setJarvisState(st, transcript, sub) {
+    J.state = st;
+    const lbl = document.getElementById('jarvisStateLbl');
+    const dot = document.getElementById('jarvisDot');
+    const topBtn = document.getElementById('btnJarvisHud');
+    const micBtn = document.getElementById('btnMicQuick');
+    const talkBtn = document.getElementById('jarvisTalkBtn');
+
+    const map = {
+      idle: { txt: 'ГОТОВ К ДИАЛОГУ', cls: '', dot: '#38bdf8' },
+      standby: { txt: 'ОЖИДАНИЕ: «' + (S.voice.assistantName || 'ДЖАРВИС').toUpperCase() + '»', cls: '', dot: '#38bdf8' },
+      listening: { txt: 'СЛУШАЮ ВАС...', cls: 'listening', dot: '#22d3ee' },
+      thinking: { txt: 'АНАЛИЗ И ВЫПОЛНЕНИЕ...', cls: 'thinking', dot: '#fbbf24' },
+      speaking: { txt: (S.voice.assistantName || 'ДЖАРВИС').toUpperCase() + ' ГОВОРИТ', cls: 'speaking', dot: '#34d399' },
+    };
+    const info = map[st] || map.idle;
+    lbl.textContent = info.txt;
+    lbl.className = 'jarvis-state-lbl' + (info.cls ? ' ' + info.cls : '');
+    dot.style.background = info.dot;
+    dot.style.boxShadow = '0 0 12px ' + info.dot;
+    if (typeof transcript === 'string') document.getElementById('jarvisTranscript').textContent = transcript;
+    if (typeof sub === 'string') document.getElementById('jarvisSub').textContent = sub;
+
+    const live = J.active || st === 'listening' || st === 'standby' || st === 'speaking';
+    topBtn.classList.toggle('has-live', live);
+    micBtn.classList.toggle('live', st === 'listening' || st === 'standby');
+    talkBtn.textContent = st === 'listening'
+      ? (S.voice.sttEngine === 'whisper' ? '✓ Отправить запись' : '🎙 Слушаю...')
+      : st === 'speaking'
+        ? '🎙 Перебить и сказать'
+        : '🎙 Начать слушать';
+  }
+
+  function pickBestBrowserVoice() {
+    if (!window.speechSynthesis) return null;
+    const voices = window.speechSynthesis.getVoices() || [];
+    if (!voices.length) return null;
+    if (S.voice.voiceName) {
+      const exact = voices.find((v) => v.name === S.voice.voiceName);
+      if (exact) return exact;
+    }
+    const langPrefix = (S.voice.lang || 'ru-RU').split('-')[0].toLowerCase();
+    const matching = voices.filter((v) => (v.lang || '').toLowerCase().startsWith(langPrefix));
+    if (langPrefix === 'ru') {
+      // Prefer natural male baritone Jarvis-like voices on Windows Edge / Chrome
+      const preferred = ['dmitry', 'дмитрий', 'pavel', 'павел', 'yuri', 'юрий', 'maxim', 'google русский'];
+      for (const p of preferred) {
+        const hit = matching.find((v) => v.name.toLowerCase().includes(p));
+        if (hit) return hit;
+      }
+    }
+    return matching.find((v) => v.name.toLowerCase().includes('natural')) || matching[0] || voices[0];
+  }
+
+  function stopJarvisSpeech() {
+    J.ttsQueue = [];
+    J.ttsBusy = false;
+    J.streamBuf = '';
+    if (window.speechSynthesis) {
+      try { window.speechSynthesis.cancel(); } catch {}
+    }
+    if (J.ttsAudioEl) {
+      try { J.ttsAudioEl.pause(); J.ttsAudioEl.currentTime = 0; } catch {}
+      J.ttsAudioEl = null;
+    }
+  }
+
+  async function pumpJarvisTts() {
+    if (J.ttsBusy) return;
+    if (!J.ttsQueue.length) {
+      if (J.turnFinished) {
+        J.turnFinished = false;
+        playJarvisTone('done');
+        if (J.active && S.voice.autoListenAfterSpeak && S.voice.mode !== 'ptt') {
+          startJarvisListening(S.voice.mode === 'wake' ? 'standby' : 'listening');
+        } else {
+          setJarvisState('idle', document.getElementById('jarvisTranscript').textContent, 'Нажмите на сферу или Пробел, чтобы ответить');
+        }
+      }
+      return;
+    }
+
+    const sentence = J.ttsQueue.shift();
+    if (!sentence) { pumpJarvisTts(); return; }
+    J.ttsBusy = true;
+    setJarvisState('speaking', sentence, 'Нажмите на сферу или Пробел, чтобы перебить');
+
+    // Pause Web Speech STT while speaking to prevent echo loop (unless barge-in is click/space)
+    if (J.recognition) {
+      try { J.recognition.onend = null; J.recognition.stop(); } catch {}
+      J.recognition = null;
+    }
+
+    const finishOne = () => {
+      J.ttsBusy = false;
+      pumpJarvisTts();
+    };
+
+    if (S.voice.ttsEngine === 'system' || !window.speechSynthesis) {
+      try {
+        const resp = await fetch('/api/voice/speak', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-OllamaCode-Token': TOKEN },
+          body: JSON.stringify({ text: sentence, voiceName: S.voice.voiceName, rate: S.voice.rate, lang: S.voice.lang }),
+        });
+        if (!resp.ok) throw new Error('System TTS HTTP ' + resp.status);
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        audio.volume = S.voice.volume || 1.0;
+        J.ttsAudioEl = audio;
+        audio.onended = () => { URL.revokeObjectURL(url); J.ttsAudioEl = null; finishOne(); };
+        audio.onerror = () => { URL.revokeObjectURL(url); J.ttsAudioEl = null; finishOne(); };
+        await audio.play();
+        return;
+      } catch {
+        // Fallback to browser TTS if system TTS failed
+      }
+    }
+
+    if (!window.speechSynthesis) {
+      finishOne();
+      return;
+    }
+
+    try {
+      const utt = new SpeechSynthesisUtterance(sentence);
+      const voice = pickBestBrowserVoice();
+      if (voice) utt.voice = voice;
+      utt.lang = S.voice.lang || 'ru-RU';
+      utt.rate = S.voice.rate || 1.06;
+      utt.pitch = S.voice.pitch || 0.94;
+      utt.volume = S.voice.volume || 1.0;
+      utt.onend = finishOne;
+      utt.onerror = finishOne;
+      window.speechSynthesis.speak(utt);
+    } catch {
+      finishOne();
+    }
+  }
+
+  function enqueueJarvisSpeech(sentence) {
+    const clean = cleanSpeechTextClient(sentence);
+    if (!clean) return;
+    J.ttsQueue.push(clean);
+    pumpJarvisTts();
+  }
+
+  window.__jarvisSpeakText = (txt) => {
+    stopJarvisSpeech();
+    J.turnFinished = false;
+    const { sentences } = extractClientSentences(txt, true);
+    if (!sentences.length) return;
+    for (const s of sentences) J.ttsQueue.push(s);
+    pumpJarvisTts();
+  };
+
+  window.__jarvisOnTurnStart = (userText) => {
+    stopJarvisSpeech();
+    J.streamBuf = '';
+    J.turnFinished = false;
+    setJarvisState('thinking', '«' + userText + '»', 'Обрабатываю запрос...');
+  };
+
+  window.__jarvisOnTool = (tag) => {
+    setJarvisState('thinking', document.getElementById('jarvisTranscript').textContent, 'Выполняю инструмент: ' + tag + '...');
+  };
+
+  window.__jarvisStreamChunk = (chunk) => {
+    J.streamBuf += chunk || '';
+    const { sentences, remainder } = extractClientSentences(J.streamBuf, false);
+    J.streamBuf = remainder;
+    for (const s of sentences) enqueueJarvisSpeech(s);
+  };
+
+  window.__jarvisOnTurnDone = (fullText) => {
+    const { sentences } = extractClientSentences(J.streamBuf, true);
+    J.streamBuf = '';
+    J.turnFinished = true;
+    if (sentences.length) {
+      for (const s of sentences) enqueueJarvisSpeech(s);
+    } else if (!J.ttsBusy && !J.ttsQueue.length && fullText) {
+      enqueueJarvisSpeech(fullText);
+    } else {
+      pumpJarvisTts();
+    }
+  };
+
+  window.__jarvisOnTurnError = (errMsg) => {
+    J.turnFinished = true;
+    setJarvisState('idle', 'Ошибка: ' + errMsg, 'Нажмите на сферу, чтобы попробовать снова');
+  };
+
+  // --- Microphone Audio Analyser (for live 60fps Arc Reactor FFT wave) ---
+  async function ensureMicAnalyser() {
+    if (J.micStream && J.analyser) return true;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
+    try {
+      const ctx = getAudioCtx();
+      J.micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const src = ctx.createMediaStreamSource(J.micStream);
+      J.analyser = ctx.createAnalyser();
+      J.analyser.fftSize = 128;
+      src.connect(J.analyser);
+      J.freqData = new Uint8Array(J.analyser.frequencyBinCount);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function releaseMicAnalyser() {
+    if (J.micStream) {
+      J.micStream.getTracks().forEach((t) => t.stop());
+      J.micStream = null;
+    }
+    J.analyser = null;
+    J.freqData = null;
+  }
+
+  // --- Offline 16kHz PCM WAV encoder + Whisper STT Recorder ---
+  function encodePcmWav16k(chunks, inputRate) {
+    let totalLen = 0;
+    for (const c of chunks) totalLen += c.length;
+    const merged = new Float32Array(totalLen);
+    let offset = 0;
+    for (const c of chunks) { merged.set(c, offset); offset += c.length; }
+    const ratio = inputRate / 16000;
+    const outLen = Math.max(1, Math.floor(merged.length / ratio));
+    const buf = new ArrayBuffer(44 + outLen * 2);
+    const view = new DataView(buf);
+    const wrStr = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+    wrStr(0, 'RIFF'); view.setUint32(4, 36 + outLen * 2, true); wrStr(8, 'WAVE');
+    wrStr(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true); view.setUint32(24, 16000, true);
+    view.setUint32(28, 32000, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+    wrStr(36, 'data'); view.setUint32(40, outLen * 2, true);
+    for (let i = 0; i < outLen; i++) {
+      const s = Math.max(-1, Math.min(1, merged[Math.floor(i * ratio)] || 0));
+      view.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    }
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 8192) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+    }
+    return btoa(bin);
+  }
+
+  async function startWhisperRecording() {
+    const ok = await ensureMicAnalyser();
+    if (!ok) {
+      setJarvisState('idle', 'Нет доступа к микрофону. Разрешите микрофон в браузере.', '');
+      return;
+    }
+    const ctx = getAudioCtx();
+    J.recChunks = [];
+    J.recSampleRate = ctx.sampleRate || 48000;
+    J.recActive = true;
+    J.recSilentFrames = 0;
+    J.recHadSpeech = false;
+    const src = ctx.createMediaStreamSource(J.micStream);
+    const proc = ctx.createScriptProcessor(4096, 1, 1);
+    proc.onaudioprocess = (ev) => {
+      if (!J.recActive) return;
+      const ch = ev.inputBuffer.getChannelData(0);
+      J.recChunks.push(new Float32Array(ch));
+      let peak = 0;
+      for (let i = 0; i < ch.length; i++) { const a = Math.abs(ch[i]); if (a > peak) peak = a; }
+      if (peak > 0.025) { J.recHadSpeech = true; J.recSilentFrames = 0; }
+      else if (J.recHadSpeech) {
+        J.recSilentFrames++;
+        if (J.recSilentFrames > 14 && S.voice.mode !== 'ptt') {
+          stopWhisperRecordingAndSend();
+        }
+      }
+    };
+    src.connect(proc);
+    proc.connect(ctx.destination);
+    J.recNode = { src, proc };
+    setJarvisState('listening', 'Слушаю (оффлайн whisper.cpp)...', 'Говорите — пауза отправит запрос автоматически');
+  }
+
+  async function stopWhisperRecordingAndSend() {
+    if (!J.recActive) return;
+    J.recActive = false;
+    if (J.recNode) {
+      try { J.recNode.src.disconnect(); J.recNode.proc.disconnect(); } catch {}
+      J.recNode = null;
+    }
+    if (!J.recChunks.length) return;
+    setJarvisState('thinking', 'Распознаю речь локально (whisper.cpp)...', '');
+    try {
+      const wavBase64 = encodePcmWav16k(J.recChunks, J.recSampleRate);
+      const res = await api('/api/voice/transcribe', {
+        method: 'POST',
+        body: { wavBase64, lang: S.voice.lang, modelId: S.voice.whisperModel },
+      });
+      const txt = (res.text || '').trim();
+      if (txt) {
+        handleRecognizedSpeech(txt);
+      } else if (J.active && S.voice.mode !== 'ptt') {
+        startJarvisListening('listening');
+      } else {
+        setJarvisState('idle', 'Речь не распознана. Попробуйте сказать громче.', '');
+      }
+    } catch (err) {
+      setJarvisState('idle', 'Ошибка whisper.cpp: ' + err.message, 'Переключите STT на Web Speech API или установите модель в настройках');
+    }
+  }
+
+  function handleRecognizedSpeech(finalText) {
+    const txt = String(finalText || '').trim();
+    if (!txt) return;
+
+    if (S.voice.mode === 'wake' && !J.wakeArmed) {
+      const hit = matchClientWakeWord(txt);
+      if (!hit.matched) return; // ignore background talk without wake word
+      playJarvisTone('wake');
+      if (!hit.command) {
+        // User said only "Джарвис!" -> acknowledge and listen for command
+        J.wakeArmed = true;
+        setJarvisState('listening', 'Да, ' + (S.voice.addressUser || 'слушаю') + '?', 'Назовите вашу команду...');
+        enqueueJarvisSpeech(S.voice.addressUser ? ('Да, ' + S.voice.addressUser + '?') : 'Слушаю вас.');
+        return;
+      }
+      J.wakeArmed = false;
+      playJarvisTone('send');
+      sendMessage(hit.command, { voiceMode: true });
+      return;
+    }
+
+    J.wakeArmed = false;
+    // Strip optional leading wake word even in continuous mode
+    const maybeWake = matchClientWakeWord(txt);
+    const commandText = maybeWake.matched && maybeWake.command ? maybeWake.command : txt;
+    playJarvisTone('send');
+    sendMessage(commandText, { voiceMode: true });
+  }
+
+  function startJarvisListening(targetState = null) {
+    stopJarvisSpeech();
+    J.active = true;
+    const desired = targetState || (S.voice.mode === 'wake' && !J.wakeArmed ? 'standby' : 'listening');
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (S.voice.sttEngine === 'whisper' || !SpeechRec) {
+      startWhisperRecording();
+      return;
+    }
+
+    if (J.recognition) {
+      try { J.recognition.onend = null; J.recognition.stop(); } catch {}
+      J.recognition = null;
+    }
+
+    ensureMicAnalyser();
+    const rec = new SpeechRec();
+    rec.lang = S.voice.lang || 'ru-RU';
+    rec.interimResults = true;
+    rec.continuous = S.voice.mode === 'wake';
+    rec.maxAlternatives = 1;
+    J.recognition = rec;
+
+    let gotFinal = false;
+
+    rec.onstart = () => {
+      setJarvisState(
+        desired,
+        desired === 'standby'
+          ? 'Скажите «' + (S.voice.assistantName || 'Джарвис') + '» и вашу команду...'
+          : 'Слушаю вас...',
+        S.voice.mode === 'wake' ? 'Режим активации по кодовому слову' : 'Говорите естественно — пауза отправит запрос'
+      );
+    };
+
+    rec.onresult = (ev) => {
+      let interim = '';
+      let finalStr = '';
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const res = ev.results[i];
+        const piece = res[0]?.transcript || '';
+        if (res.isFinal) finalStr += piece + ' ';
+        else interim += piece;
+      }
+      if (interim.trim()) {
+        document.getElementById('jarvisTranscript').textContent = interim.trim();
+        if (!J.hudOpen) document.getElementById('composerStatus').textContent = '🎙 ' + interim.trim().slice(0, 50);
+      }
+      if (finalStr.trim()) {
+        gotFinal = true;
+        if (!J.hudOpen) document.getElementById('composerStatus').textContent = '';
+        if (S.voice.mode === 'wake' && !J.wakeArmed) {
+          const hit = matchClientWakeWord(finalStr);
+          if (!hit.matched) { gotFinal = false; return; }
+        }
+        try { rec.onend = null; rec.stop(); } catch {}
+        J.recognition = null;
+        handleRecognizedSpeech(finalStr.trim());
+      }
+    };
+
+    rec.onerror = (ev) => {
+      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+        J.active = false;
+        setJarvisState('idle', 'Доступ к микрофону запрещён браузером.', 'Разрешите доступ к микрофону и повторите');
+      } else if (ev.error === 'no-speech' && J.active && S.voice.mode !== 'ptt') {
+        // Silently restart listening on silence
+      } else if (ev.error !== 'aborted') {
+        document.getElementById('jarvisSub').textContent = 'Микрофон: ' + ev.error;
+      }
+    };
+
+    rec.onend = () => {
+      J.recognition = null;
+      if (J.active && !gotFinal && !S.isStreaming && !J.ttsBusy && S.voice.mode !== 'ptt') {
+        setTimeout(() => {
+          if (J.active && !S.isStreaming && !J.ttsBusy) startJarvisListening(desired);
+        }, 250);
+      } else if (!gotFinal && !S.isStreaming && !J.ttsBusy) {
+        setJarvisState('idle', document.getElementById('jarvisTranscript').textContent, 'Нажмите на сферу, чтобы говорить');
+      }
+    };
+
+    try { rec.start(); } catch {}
+  }
+
+  function stopJarvisAll() {
+    J.active = false;
+    J.wakeArmed = false;
+    stopJarvisSpeech();
+    if (J.recognition) {
+      try { J.recognition.onend = null; J.recognition.stop(); } catch {}
+      J.recognition = null;
+    }
+    if (J.recActive) {
+      J.recActive = false;
+      if (J.recNode) { try { J.recNode.src.disconnect(); J.recNode.proc.disconnect(); } catch {} J.recNode = null; }
+    }
+    releaseMicAnalyser();
+    document.getElementById('composerStatus').textContent = '';
+    setJarvisState('idle', 'Микрофон выключен. Нажмите на сферу, чтобы снова позвать Джарвиса.', '');
+  }
+
+  // --- 60fps Holographic Arc Reactor Canvas Animation ---
+  function drawJarvisOrb() {
+    if (!J.hudOpen) { J.rafId = null; return; }
+    const canvas = document.getElementById('jarvisCanvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height, cx = W / 2, cy = H / 2;
+    ctx.clearRect(0, 0, W, H);
+
+    // Measure live microphone or synthetic speaking amplitude
+    let amp = 0;
+    if (J.analyser && J.freqData && (J.state === 'listening' || J.state === 'standby')) {
+      J.analyser.getByteFrequencyData(J.freqData);
+      let sum = 0;
+      for (let i = 0; i < J.freqData.length; i++) sum += J.freqData[i];
+      amp = (sum / J.freqData.length) / 255;
+    } else if (J.state === 'speaking') {
+      amp = 0.25 + 0.22 * Math.abs(Math.sin(J.orbPhase * 4.5) * Math.cos(J.orbPhase * 2.1));
+    } else if (J.state === 'thinking') {
+      amp = 0.16 + 0.08 * Math.sin(J.orbPhase * 3.0);
+    } else {
+      amp = 0.04 + 0.02 * Math.sin(J.orbPhase * 1.4);
+    }
+    J.audioLevel += (amp - J.audioLevel) * 0.22;
+    J.orbPhase += J.state === 'thinking' ? 0.045 : J.state === 'speaking' ? 0.032 : 0.018;
+
+    const palette = {
+      idle: { primary: '56,189,248', glow: '14,165,233' },
+      standby: { primary: '56,189,248', glow: '14,165,233' },
+      listening: { primary: '34,211,238', glow: '6,182,212' },
+      thinking: { primary: '251,191,36', glow: '245,158,11' },
+      speaking: { primary: '52,211,153', glow: '16,185,129' },
+    }[J.state] || { primary: '56,189,248', glow: '14,165,233' };
+
+    const baseR = 112 + J.audioLevel * 44;
+
+    // Outer holographic bloom
+    const grad = ctx.createRadialGradient(cx, cy, baseR * 0.15, cx, cy, baseR * 1.85);
+    grad.addColorStop(0, 'rgba(' + palette.primary + ', 0.42)');
+    grad.addColorStop(0.55, 'rgba(' + palette.glow + ', 0.16)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath(); ctx.arc(cx, cy, baseR * 1.85, 0, Math.PI * 2); ctx.fill();
+
+    // Outer segmented telemetry ring
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(J.orbPhase * 0.5);
+    for (let i = 0; i < 36; i++) {
+      const a = (i / 36) * Math.PI * 2;
+      const bar = (J.freqData && J.state === 'listening') ? (J.freqData[i % J.freqData.length] / 255) * 34 : J.audioLevel * 22 * (0.5 + 0.5 * Math.sin(i * 0.9 + J.orbPhase * 5));
+      ctx.strokeStyle = 'rgba(' + palette.primary + ', ' + (0.28 + Math.min(0.65, bar / 36)) + ')';
+      ctx.lineWidth = i % 3 === 0 ? 3 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * (baseR + 30), Math.sin(a) * (baseR + 30));
+      ctx.lineTo(Math.cos(a) * (baseR + 40 + bar), Math.sin(a) * (baseR + 40 + bar));
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Counter-rotating arc reactor rings
+    for (let rIdx = 0; rIdx < 3; rIdx++) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate((rIdx % 2 === 0 ? 1 : -1) * J.orbPhase * (0.9 + rIdx * 0.45));
+      const rad = baseR - rIdx * 22;
+      ctx.strokeStyle = 'rgba(' + palette.primary + ', ' + (0.72 - rIdx * 0.15) + ')';
+      ctx.lineWidth = 3 - rIdx * 0.5;
+      for (let s = 0; s < 3; s++) {
+        const start = s * ((Math.PI * 2) / 3) + 0.15;
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(24, rad), start, start + 1.35);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Glowing inner core
+    const core = ctx.createRadialGradient(cx, cy, 4, cx, cy, 48 + J.audioLevel * 18);
+    core.addColorStop(0, 'rgba(255,255,255,0.95)');
+    core.addColorStop(0.45, 'rgba(' + palette.primary + ',0.78)');
+    core.addColorStop(1, 'rgba(' + palette.glow + ',0)');
+    ctx.fillStyle = core;
+    ctx.beginPath(); ctx.arc(cx, cy, 48 + J.audioLevel * 18, 0, Math.PI * 2); ctx.fill();
+
+    J.rafId = requestAnimationFrame(drawJarvisOrb);
+  }
+
+  function syncJarvisModeButtons() {
+    document.querySelectorAll('#jarvisModeBar .jarvis-mode-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.jmode === S.voice.mode);
+    });
+    document.getElementById('jarvisBrandName').textContent = (S.voice.assistantName || 'J.A.R.V.I.S.').toUpperCase();
+    document.getElementById('jarvisModelLbl').textContent = S.activeModel ? S.activeModel.name : '';
+  }
+
+  function openJarvisHud(autoStart = true) {
+    closeDrawers();
+    J.hudOpen = true;
+    document.getElementById('jarvisOverlay').classList.add('open');
+    syncJarvisModeButtons();
+    if (!J.rafId) drawJarvisOrb();
+    if (autoStart && !J.active) {
+      playJarvisTone('wake');
+      if (S.voice.mode !== 'ptt') startJarvisListening();
+      else setJarvisState('idle', 'Нажмите на сферу или Пробел, чтобы задать вопрос.', 'Режим Push-to-Talk');
+    }
+  }
+
+  function closeJarvisHud() {
+    J.hudOpen = false;
+    document.getElementById('jarvisOverlay').classList.remove('open');
+    if (J.rafId) { cancelAnimationFrame(J.rafId); J.rafId = null; }
+  }
+
+  function onJarvisOrbAction() {
+    if (J.state === 'speaking') {
+      // Barge-In: interrupt Jarvis and immediately listen!
+      playJarvisTone('wake');
+      startJarvisListening('listening');
+    } else if (J.state === 'listening' && S.voice.sttEngine === 'whisper' && J.recActive) {
+      stopWhisperRecordingAndSend();
+    } else if (J.state === 'listening') {
+      stopJarvisAll();
+      playJarvisTone('stop');
+    } else {
+      playJarvisTone('wake');
+      startJarvisListening('listening');
+    }
+  }
+
+  document.getElementById('btnJarvisHud').addEventListener('click', () => openJarvisHud(true));
+  document.getElementById('dlJarvis').addEventListener('click', () => openJarvisHud(true));
+  document.getElementById('jarvisCloseBtn').addEventListener('click', closeJarvisHud);
+  document.getElementById('jarvisOrbWrap').addEventListener('click', onJarvisOrbAction);
+  document.getElementById('jarvisTalkBtn').addEventListener('click', onJarvisOrbAction);
+  document.getElementById('jarvisStopSpeakBtn').addEventListener('click', () => {
+    stopJarvisSpeech();
+    if (S.isStreaming) api('/api/abort', { method: 'POST' }).catch(() => {});
+    setJarvisState('idle', 'Озвучивание остановлено.', 'Нажмите на сферу, чтобы продолжить');
+  });
+  document.getElementById('jarvisStopAllBtn').addEventListener('click', () => {
+    playJarvisTone('stop');
+    stopJarvisAll();
+  });
+  document.querySelectorAll('#jarvisModeBar .jarvis-mode-btn').forEach((b) => {
+    b.addEventListener('click', async () => {
+      S.voice.mode = b.dataset.jmode;
+      syncJarvisModeButtons();
+      await api('/api/voice/config', { method: 'POST', body: { mode: S.voice.mode } }).catch(() => {});
+      if (J.active) {
+        if (S.voice.mode === 'ptt') stopJarvisAll();
+        else startJarvisListening();
+      }
+    });
+  });
+
+  // Quick mic button inside composer box (dictate directly from chat without opening fullscreen HUD)
+  document.getElementById('btnMicQuick').addEventListener('click', () => {
+    if (J.active || J.state === 'listening' || J.state === 'standby') {
+      playJarvisTone('stop');
+      stopJarvisAll();
+    } else {
+      playJarvisTone('wake');
+      startJarvisListening('listening');
+    }
+  });
+
+  // --- Voice Settings Drawer (#drawerVoice) ---
+  function vcNotify(msg, isErr = false) {
+    const b = document.getElementById('vcMsgBar');
+    if (!msg) { b.style.display = 'none'; return; }
+    b.style.display = 'block';
+    b.style.color = isErr ? 'var(--danger)' : 'var(--success)';
+    b.textContent = msg;
+  }
+
+  function populateVoiceSelect() {
+    const sel = document.getElementById('vcVoiceSelect');
+    sel.innerHTML = '<option value="">Авто (лучший мужской голос Джарвиса)</option>';
+    const engine = document.getElementById('vcTtsEngine').value;
+    if (engine === 'system') {
+      const sysVoices = S.voiceStatus?.systemVoices || [];
+      for (const v of sysVoices) {
+        const opt = document.createElement('option');
+        opt.value = v.name;
+        opt.textContent = v.name + (v.lang ? ' (' + v.lang + ')' : '');
+        if (v.name === S.voice.voiceName) opt.selected = true;
+        sel.appendChild(opt);
+      }
+    } else if (window.speechSynthesis) {
+      const voices = window.speechSynthesis.getVoices() || [];
+      for (const v of voices) {
+        const opt = document.createElement('option');
+        opt.value = v.name;
+        opt.textContent = v.name + ' (' + v.lang + ')';
+        if (v.name === S.voice.voiceName) opt.selected = true;
+        sel.appendChild(opt);
+      }
+    }
+  }
+  if (window.speechSynthesis) {
+    window.speechSynthesis.onvoiceschanged = populateVoiceSelect;
+  }
+
+  async function loadVoiceStatus() {
+    try {
+      const res = await api('/api/voice/status');
+      S.voiceStatus = res.voice;
+      if (res.voice?.config) S.voice = { ...S.voice, ...res.voice.config };
+
+      document.getElementById('vcMode').value = S.voice.mode || 'jarvis';
+      document.getElementById('vcName').value = S.voice.assistantName || 'Джарвис';
+      document.getElementById('vcAddress').value = S.voice.addressUser || '';
+      document.getElementById('vcWakeWords').value = (S.voice.wakeWords || []).join(', ');
+      document.getElementById('vcLang').value = S.voice.lang || 'ru-RU';
+      document.getElementById('vcTtsEngine').value = S.voice.ttsEngine || 'browser';
+      document.getElementById('vcSttEngine').value = S.voice.sttEngine || 'browser';
+      document.getElementById('vcRate').value = String(S.voice.rate || 1.06);
+      document.getElementById('vcRateVal').textContent = String(S.voice.rate || 1.06);
+      document.getElementById('vcPitch').value = String(S.voice.pitch || 0.94);
+      document.getElementById('vcPitchVal').textContent = String(S.voice.pitch || 0.94);
+      document.getElementById('vcPersona').checked = S.voice.jarvisPersona !== false;
+      document.getElementById('vcAutoListen').checked = S.voice.autoListenAfterSpeak !== false;
+      document.getElementById('vcBargeIn').checked = S.voice.bargeIn !== false;
+      document.getElementById('vcSoundFx').checked = S.voice.soundFx !== false;
+
+      populateVoiceSelect();
+
+      const wp = res.voice?.whisper || {};
+      const pill = document.getElementById('vcWhisperPill');
+      pill.className = 'pill ' + (wp.installed ? 'green' : '');
+      pill.textContent = wp.installed ? '✓ Установлен' : 'Не установлен';
+
+      const mSel = document.getElementById('vcWhisperModelSel');
+      mSel.innerHTML = '';
+      const installedIds = new Set((wp.installedModels || []).map((m) => m.id));
+      for (const m of (wp.catalog || [])) {
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.textContent = (installedIds.has(m.id) ? '✓ ' : '') + m.name + ' (' + m.sizeLabel + ')';
+        if (m.id === S.voice.whisperModel) opt.selected = true;
+        mSel.appendChild(opt);
+      }
+    } catch (err) {
+      vcNotify('Ошибка загрузки настроек голоса: ' + err.message, true);
+    }
+  }
+
+  function openVoiceSettingsDrawer() {
+    closeJarvisHud();
+    closeDrawers();
+    document.getElementById('drawerVoice').classList.add('open');
+    document.getElementById('drawerBackdrop').classList.add('show');
+    loadVoiceStatus();
+  }
+  document.getElementById('jarvisOpenSettings').addEventListener('click', openVoiceSettingsDrawer);
+  document.getElementById('vcTtsEngine').addEventListener('change', populateVoiceSelect);
+  document.getElementById('vcRate').addEventListener('input', (e) => { document.getElementById('vcRateVal').textContent = e.target.value; });
+  document.getElementById('vcPitch').addEventListener('input', (e) => { document.getElementById('vcPitchVal').textContent = e.target.value; });
+
+  document.getElementById('vcTestBtn').addEventListener('click', () => {
+    S.voice.ttsEngine = document.getElementById('vcTtsEngine').value;
+    S.voice.voiceName = document.getElementById('vcVoiceSelect').value;
+    S.voice.rate = Number(document.getElementById('vcRate').value) || 1.06;
+    S.voice.pitch = Number(document.getElementById('vcPitch').value) || 0.94;
+    S.voice.lang = document.getElementById('vcLang').value;
+    const addr = document.getElementById('vcAddress').value.trim();
+    const nm = document.getElementById('vcName').value.trim() || 'Джарвис';
+    window.__jarvisSpeakText('Здравствуйте' + (addr ? ', ' + addr : '') + '. Все системы ' + nm + ' в норме и готовы к работе.');
+  });
+
+  document.getElementById('vcSaveBtn').addEventListener('click', async () => {
+    const patch = {
+      mode: document.getElementById('vcMode').value,
+      assistantName: document.getElementById('vcName').value.trim() || 'Джарвис',
+      addressUser: document.getElementById('vcAddress').value.trim(),
+      wakeWords: document.getElementById('vcWakeWords').value.split(',').map((s) => s.trim()).filter(Boolean),
+      lang: document.getElementById('vcLang').value,
+      ttsEngine: document.getElementById('vcTtsEngine').value,
+      sttEngine: document.getElementById('vcSttEngine').value,
+      voiceName: document.getElementById('vcVoiceSelect').value,
+      rate: Number(document.getElementById('vcRate').value) || 1.06,
+      pitch: Number(document.getElementById('vcPitch').value) || 0.94,
+      jarvisPersona: document.getElementById('vcPersona').checked,
+      autoListenAfterSpeak: document.getElementById('vcAutoListen').checked,
+      bargeIn: document.getElementById('vcBargeIn').checked,
+      soundFx: document.getElementById('vcSoundFx').checked,
+      whisperModel: document.getElementById('vcWhisperModelSel').value || 'ggml-tiny.bin',
+    };
+    try {
+      const res = await api('/api/voice/config', { method: 'POST', body: patch });
+      S.voice = { ...S.voice, ...res.config };
+      syncJarvisModeButtons();
+      vcNotify('✓ Настройки голоса Джарвиса сохранены!');
+    } catch (err) {
+      vcNotify('✗ ' + err.message, true);
+    }
+  });
+
+  async function runWhisperSse(endpoint, body) {
+    const wrap = document.getElementById('vcWhisperProgWrap');
+    const txt = document.getElementById('vcWhisperProgTxt');
+    const bar = document.getElementById('vcWhisperProgBar');
+    wrap.style.display = 'flex';
+    bar.style.width = '5%';
+    txt.textContent = 'Подготовка...';
+    try {
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-OllamaCode-Token': TOKEN },
+        body: JSON.stringify(body || {}),
+      });
+      const reader = resp.body.getReader();
+      const dec = new TextDecoder('utf-8');
+      let buf = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let sep;
+        while ((sep = buf.indexOf('\\n\\n')) !== -1) {
+          const raw = buf.slice(0, sep);
+          buf = buf.slice(sep + 2);
+          let ev = 'message', ds = '';
+          for (const l of raw.split('\\n')) {
+            if (l.startsWith('event:')) ev = l.slice(6).trim();
+            else if (l.startsWith('data:')) ds += l.slice(5).trim();
+          }
+          if (!ds) continue;
+          const d = JSON.parse(ds);
+          if (ev === 'progress') {
+            bar.style.width = (d.pct || 0) + '%';
+            txt.textContent = d.message || '';
+          } else if (ev === 'done') {
+            bar.style.width = '100%';
+            vcNotify('✓ Готово!');
+            loadVoiceStatus();
+          } else if (ev === 'error') {
+            vcNotify('✗ ' + (d.message || 'Ошибка'), true);
+          }
+        }
+      }
+    } catch (err) {
+      vcNotify('✗ ' + err.message, true);
+    }
+  }
+  document.getElementById('vcInstallWhisperBtn').addEventListener('click', () => runWhisperSse('/api/voice/whisper/install', {}));
+  document.getElementById('vcDlWhisperModelBtn').addEventListener('click', () => runWhisperSse('/api/voice/whisper/download', { modelId: document.getElementById('vcWhisperModelSel').value }));
+
+  // Global keyboard shortcuts (Ctrl+K palette, Alt+V Jarvis HUD, Space inside Jarvis HUD)
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
+    if (e.altKey && e.key.toLowerCase() === 'v') {
+      e.preventDefault();
+      if (J.hudOpen) closeJarvisHud(); else openJarvisHud(true);
+    }
+    if (J.hudOpen && e.code === 'Space' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA') {
+      e.preventDefault();
+      onJarvisOrbAction();
+    }
     if (e.key === 'Escape') {
+      if (J.hudOpen) closeJarvisHud();
       document.getElementById('paletteModal').classList.remove('show');
       closeAllPopovers();
     }

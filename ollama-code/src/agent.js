@@ -11,6 +11,7 @@ import {
   buildAttachmentPayload,
   detectInlineFilesInMessage,
 } from './attachments.js';
+import { buildJarvisVoicePromptHint } from './voice.js';
 
 export class AgentEngine {
   constructor({
@@ -96,6 +97,8 @@ export class AgentEngine {
   async runTurn(userInput, callbacks = {}) {
     const {
       attachments = [],
+      voiceMode = false,
+      voiceConfig = null,
       signal = null,
       onFirstToken = () => {},
       onText = () => {},
@@ -144,7 +147,10 @@ export class AgentEngine {
       );
     }
 
-    const finalUserText = `${(userInput || '').trim() || (allAttachments.length > 0 ? 'Проанализируй прикреплённые файлы.' : '')}${payload.promptAppendix}`;
+    const voiceHint = voiceMode && voiceConfig?.jarvisPersona !== false
+      ? buildJarvisVoicePromptHint(voiceConfig)
+      : '';
+    const finalUserText = `${(userInput || '').trim() || (allAttachments.length > 0 ? 'Проанализируй прикреплённые файлы.' : '')}${payload.promptAppendix}${voiceHint}`;
 
     // Compact ONLY when >75% full to preserve Ollama KV cache across normal turns
     const compactRes = this.context.maybeAutoCompact();

@@ -60,6 +60,15 @@ import {
   parseGitStatusPorcelain,
 } from '../src/github.js';
 import {
+  WHISPER_MODELS,
+  VoiceManager,
+  buildJarvisVoicePromptHint,
+  extractSpokenSentences,
+  matchWakeWord,
+  prepareSpeechText,
+  selectWhisperReleaseAsset,
+} from '../src/voice.js';
+import {
   ImageGenManager,
   extractZipBufferToDir,
   selectSdReleaseAsset,
@@ -2218,6 +2227,147 @@ describe('GitHub Repository Connection & Full Project Control', () => {
     }
   });
 });
+
+// ============================================================================
+// SUITE 14: J.A.R.V.I.S. Voice Mode (Wake Word, Streaming TTS, Persona & Web API)
+// ============================================================================
+describe('J.A.R.V.I.S. Voice Mode (Wake Word, Streaming TTS, Persona & Web API)', () => {
+  it('cleans markdown/code for speech, streams sentences incrementally, matches Jarvis wake words & selects Whisper assets', () => {
+    // 1. prepareSpeechText cleans markdown, tool tags, URLs, and fenced code blocks
+    const raw = '**Готово**, сэр! [Документация](https://example.com) открыта. <github action="status" />\n```js\nconsole.log(123);\n```';
+    const cleaned = prepareSpeechText(raw);
+    assert.ok(cleaned.includes('Готово, сэр!'));
+    assert.ok(cleaned.includes('Документация открыта.'));
+    assert.ok(cleaned.includes('Код выведен на экран.'));
+    assert.equal(cleaned.includes('console.log'), false);
+    assert.equal(cleaned.includes('<github'), false);
+
+    // 2. extractSpokenSentences splits complete sentences without breaking decimals or open code fences
+    const s1 = extractSpokenSentences('Версия 1.2 готова. Проверяю статус репозитория', { flush: false });
+    assert.equal(s1.sentences.length, 1);
+    assert.equal(s1.sentences[0], 'Версия 1.2 готова.');
+    assert.ok(s1.remainder.includes('Проверяю'));
+
+    const sFence = extractSpokenSentences('Вот код:\n```js\nconst a = 1. ', { flush: false });
+    assert.equal(sFence.sentences.length, 0);
+
+    const sFlush = extractSpokenSentences('Финальный хвост без точки', { flush: true });
+    assert.equal(sFlush.sentences.length, 1);
+    assert.equal(sFlush.remainder, '');
+
+    // 3. matchWakeWord detects Russian/English Jarvis triggers and extracts command
+    const w1 = matchWakeWord('Эй Джарвис, проверь статус гитхаба');
+    assert.equal(w1.matched, true);
+    assert.equal(w1.command, 'проверь статус гитхаба');
+
+    const w2 = matchWakeWord('Джарвис');
+    assert.equal(w2.matched, true);
+    assert.equal(w2.command, '');
+
+    const w3 = matchWakeWord('Hey Jarvis, open browser');
+    assert.equal(w3.matched, true);
+    assert.equal(w3.command, 'open browser');
+
+    const w4 = matchWakeWord('просто обычный разговор в комнате');
+    assert.equal(w4.matched, false);
+
+    // 4. selectWhisperReleaseAsset & WHISPER_MODELS catalog & persona prompt hint
+    assert.ok(WHISPER_MODELS.length >= 3);
+    const winAsset = selectWhisperReleaseAsset(
+      [
+        { name: 'whisper-bin-x64.zip', browser_download_url: 'https://example.com/win.zip' },
+        { name: 'whisper-linux-x64.zip', browser_download_url: 'https://example.com/lin.zip' },
+      ],
+      { platform: 'win32', arch: 'x64' }
+    );
+    assert.equal(winAsset.name, 'whisper-bin-x64.zip');
+
+    const hint = buildJarvisVoicePromptHint({ assistantName: 'Джарвис', addressUser: 'сэр' });
+    assert.ok(hint.includes('Голосовой режим Джарвис'));
+    assert.ok(hint.includes('сэр'));
+  });
+
+  it('persists voice settings, exposes /api/voice/* endpoints, injects voiceMode hint on SSE chat & renders Jarvis HUD in Web UI', async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-voice-test-'));
+    const voiceMgr = new VoiceManager({ baseDir: tmp });
+    const mock = createMockOllamaServer();
+    const mockUrl = await mock.start();
+    const web = await startWebServer({
+      workspaceDir: tmp,
+      explicitHost: mockUrl,
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      port: 0,
+      voice: voiceMgr,
+    });
+
+    try {
+      const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+
+      // 1. Web UI contains full Jarvis HUD, canvas reactor, quick mic, voice settings drawer & valid JS
+      const html = buildWebUiHtml({ sessionToken: 't', version: '1.0.0' });
+      assert.ok(html.includes('id="jarvisOverlay"'));
+      assert.ok(html.includes('id="jarvisCanvas"'));
+      assert.ok(html.includes('id="btnJarvisHud"'));
+      assert.ok(html.includes('id="btnMicQuick"'));
+      assert.ok(html.includes('id="dlJarvis"'));
+      assert.ok(html.includes('id="drawerVoice"'));
+      assert.ok(html.includes("cmd: '/jarvis'"));
+      assert.ok(html.includes("cmd: '/voice'"));
+      const m = html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.doesNotThrow(() => new Function(m[1]));
+
+      // 2. GET /api/state and GET /api/voice/status
+      const st = await (await fetch(`${web.url}/api/state`, { headers })).json();
+      assert.equal(st.voice.assistantName, 'Джарвис');
+
+      const vs = await (await fetch(`${web.url}/api/voice/status`, { headers })).json();
+      assert.equal(vs.ok, true);
+      assert.ok(vs.voice.systemTts);
+      assert.ok(Array.isArray(vs.voice.whisper.catalog) && vs.voice.whisper.catalog.length >= 3);
+
+      // 3. POST /api/voice/config persists to voice.json
+      const saved = await (await fetch(`${web.url}/api/voice/config`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ mode: 'wake', assistantName: 'Джарвис', addressUser: 'босс', rate: 1.12 }),
+      })).json();
+      assert.equal(saved.ok, true);
+      assert.equal(saved.config.mode, 'wake');
+      assert.equal(saved.config.addressUser, 'босс');
+      assert.ok(fs.existsSync(path.join(tmp, 'voice.json')));
+
+      // Reload fresh VoiceManager from disk to confirm persistence
+      const reloaded = new VoiceManager({ baseDir: tmp });
+      assert.equal(reloaded.config.mode, 'wake');
+      assert.equal(reloaded.config.addressUser, 'босс');
+
+      // 4. POST /api/chat with voiceMode: true injects Jarvis persona hint in user message without mutating system prompt
+      const chatRes = await fetch(`${web.url}/api/chat`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          sessionId: st.activeSessionId,
+          message: 'Проверь все системы',
+          voiceMode: true,
+        }),
+      });
+      assert.equal(chatRes.status, 200);
+      const sseText = await chatRes.text();
+      assert.ok(sseText.includes('event: done'));
+
+      const chatReqs = mock.state.requests.filter((r) => Array.isArray(r?.messages) && r.messages.length > 0);
+      const lastReq = chatReqs[chatReqs.length - 1];
+      const userMsg = lastReq?.messages?.find((msg) => msg.role === 'user');
+      assert.ok(userMsg && userMsg.content.includes('Голосовой режим Джарвис'));
+      assert.ok(userMsg.content.includes('босс'));
+    } finally {
+      await web.close();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
 
 
 
