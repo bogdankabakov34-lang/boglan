@@ -30,7 +30,29 @@
 
 ---
 
-## Быстрый запуск (без `npm install`!)
+## Готовый `.exe` для Windows (без установки Node.js!)
+
+Готовый автономный файл находится в:
+```
+ollama-code/release/ollamacode.exe
+```
+Его можно просто скопировать в любую папку проекта на Windows 10/11 (x64) и запустить двойным кликом или из терминала:
+```bat
+ollamacode.exe
+ollamacode.exe --dir C:\Projects\my-app
+```
+Node.js для запуска `.exe` **не требуется** — нужен только запущенный **Ollama**.
+
+### Пересборка `.exe` из исходников
+```bash
+cd ollama-code
+npm run build:exe
+```
+Скрипт `scripts/build-exe.mjs` собирает автономный Windows x64 `release/ollamacode.exe` на базе Node.js Single Executable Application (SEA) и автоматически проверяет целостность PE32+-ресурсов.
+
+---
+
+## Быстрый запуск из исходников (без `npm install`!)
 
 Требуется только **Node.js 18+** и установленный **Ollama**.
 

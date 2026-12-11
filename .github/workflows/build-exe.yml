@@ -1,0 +1,44 @@
+name: Build OllamaCode Windows EXE
+
+on:
+  push:
+    paths:
+      - 'ollama-code/**'
+      - '.github/workflows/build-exe.yml'
+  pull_request:
+    paths:
+      - 'ollama-code/**'
+      - '.github/workflows/build-exe.yml'
+  workflow_dispatch:
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run automated tests
+        working-directory: ollama-code
+        run: npm test
+
+      - name: Build standalone Windows x64 ollamacode.exe
+        working-directory: ollama-code
+        run: npm run build:exe
+
+      - name: Smoke-test compiled ollamacode.exe on Windows
+        working-directory: ollama-code
+        run: |
+          .\release\ollamacode.exe --version
+          .\release\ollamacode.exe --help
+
+      - name: Upload ollamacode.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ollamacode-win-x64
+          path: ollama-code/release/ollamacode.exe
