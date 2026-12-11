@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import http from 'node:http';
@@ -53,6 +54,11 @@ import {
   MODEL_LIBRARY,
   shouldShowContextMemoryWarning,
 } from '../src/models-catalog.js';
+import {
+  GitHubManager,
+  parseGitHubRepoRef,
+  parseGitStatusPorcelain,
+} from '../src/github.js';
 import {
   ImageGenManager,
   extractZipBufferToDir,
@@ -1794,6 +1800,425 @@ describe('Model Library (Abliterated), Local Image Gen, Context Warning & Emeral
     }
   });
 });
+
+// ============================================================================
+// SUITE 13: GitHub Repository Connection & Full Project Control
+// ============================================================================
+function runGitRaw(args, cwd) {
+  return new Promise((resolve, reject) => {
+    execFile('git', args, { cwd, windowsHide: true }, (err, stdout, stderr) => {
+      if (err) reject(new Error(`${err.message}: ${stderr}`));
+      else resolve(stdout);
+    });
+  });
+}
+
+function createMockGitHubApiServer(bareCloneUrl) {
+  const state = {
+    repos: [
+      {
+        full_name: 'demo/app',
+        name: 'app',
+        owner: { login: 'demo' },
+        private: true,
+        description: 'Demo project',
+        default_branch: 'main',
+        clone_url: bareCloneUrl,
+        html_url: 'https://github.com/demo/app',
+        language: 'JavaScript',
+        stargazers_count: 12,
+        open_issues_count: 1,
+        updated_at: '2026-12-01T00:00:00Z',
+      },
+    ],
+    issues: [
+      {
+        number: 1,
+        title: 'Initial setup task',
+        state: 'open',
+        user: { login: 'demo' },
+        labels: [{ name: 'enhancement' }],
+        comments: 0,
+        html_url: 'https://github.com/demo/app/issues/1',
+        created_at: '2026-12-01T00:00:00Z',
+      },
+    ],
+    prs: [
+      {
+        number: 10,
+        title: 'Add feature X',
+        state: 'open',
+        draft: false,
+        user: { login: 'demo' },
+        head: { ref: 'feat/x' },
+        base: { ref: 'main' },
+        html_url: 'https://github.com/demo/app/pull/10',
+        created_at: '2026-12-02T00:00:00Z',
+      },
+    ],
+    runs: [
+      {
+        id: 5001,
+        name: 'Build & Test',
+        display_title: 'feat: verify CI',
+        head_branch: 'main',
+        status: 'completed',
+        conclusion: 'success',
+        html_url: 'https://github.com/demo/app/actions/runs/5001',
+        created_at: '2026-12-03T00:00:00Z',
+      },
+    ],
+  };
+
+  const server = http.createServer(async (req, res) => {
+    const auth = req.headers.authorization || '';
+    const send = (code, data) => {
+      res.writeHead(code, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(data));
+    };
+    const readBody = () => new Promise((resolve) => {
+      let s = '';
+      req.on('data', (c) => (s += c));
+      req.on('end', () => {
+        try { resolve(s ? JSON.parse(s) : {}); } catch { resolve({}); }
+      });
+    });
+
+    if (auth && !auth.includes('ghp_test_secret_token_123')) {
+      return send(401, { message: 'Bad credentials' });
+    }
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const p = url.pathname;
+
+    if (req.method === 'GET' && p === '/user') {
+      if (!auth) return send(401, { message: 'Requires authentication' });
+      return send(200, { login: 'demo', name: 'Demo Dev', html_url: 'https://github.com/demo', avatar_url: '' });
+    }
+    if (req.method === 'GET' && p === '/user/repos') {
+      return send(200, state.repos);
+    }
+    if (req.method === 'POST' && p === '/user/repos') {
+      const b = await readBody();
+      const created = {
+        full_name: `demo/${b.name}`,
+        name: b.name,
+        owner: { login: 'demo' },
+        private: Boolean(b.private),
+        description: b.description || '',
+        default_branch: 'main',
+        clone_url: bareCloneUrl,
+        html_url: `https://github.com/demo/${b.name}`,
+        language: 'JavaScript',
+        stargazers_count: 0,
+        open_issues_count: 0,
+        updated_at: '2026-12-10T00:00:00Z',
+      };
+      state.repos.unshift(created);
+      return send(201, created);
+    }
+    if (req.method === 'GET' && p === '/repos/demo/app/issues') {
+      return send(200, state.issues.filter((i) => i.state === 'open'));
+    }
+    if (req.method === 'POST' && p === '/repos/demo/app/issues') {
+      const b = await readBody();
+      const created = {
+        number: state.issues.length + 1,
+        title: b.title,
+        state: 'open',
+        user: { login: 'demo' },
+        labels: [],
+        comments: 0,
+        html_url: `https://github.com/demo/app/issues/${state.issues.length + 1}`,
+        created_at: '2026-12-10T00:00:00Z',
+      };
+      state.issues.push(created);
+      return send(201, created);
+    }
+    if (req.method === 'PATCH' && p.startsWith('/repos/demo/app/issues/')) {
+      const num = Number(p.split('/').pop());
+      const b = await readBody();
+      const found = state.issues.find((i) => i.number === num);
+      if (!found) return send(404, { message: 'Not Found' });
+      found.state = b.state || 'closed';
+      return send(200, found);
+    }
+    if (req.method === 'GET' && p === '/repos/demo/app/pulls') {
+      return send(200, state.prs.filter((pr) => pr.state === 'open'));
+    }
+    if (req.method === 'POST' && p === '/repos/demo/app/pulls') {
+      const b = await readBody();
+      const created = {
+        number: 10 + state.prs.length,
+        title: b.title,
+        state: 'open',
+        draft: false,
+        user: { login: 'demo' },
+        head: { ref: b.head },
+        base: { ref: b.base },
+        html_url: `https://github.com/demo/app/pull/${10 + state.prs.length}`,
+        created_at: '2026-12-10T00:00:00Z',
+      };
+      state.prs.push(created);
+      return send(201, created);
+    }
+    if (req.method === 'PUT' && p.endsWith('/merge')) {
+      const parts = p.split('/');
+      const num = Number(parts[parts.length - 2]);
+      const found = state.prs.find((pr) => pr.number === num);
+      if (found) found.state = 'closed';
+      return send(200, { merged: true, sha: 'abc1234', message: 'Pull Request successfully merged' });
+    }
+    if (req.method === 'GET' && p === '/repos/demo/app/actions/runs') {
+      return send(200, { workflow_runs: state.runs });
+    }
+    return send(404, { message: `Unhandled mock GitHub path: ${req.method} ${p}` });
+  });
+
+  return {
+    state,
+    async start() {
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      return `http://127.0.0.1:${server.address().port}`;
+    },
+    async stop() {
+      await new Promise((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+describe('GitHub Repository Connection & Full Project Control', () => {
+  it('parses GitHub repo refs, porcelain git status, <github> tags, action intents & permissions', () => {
+    // 1. parseGitHubRepoRef
+    assert.deepEqual(
+      parseGitHubRepoRef('octocat/hello-world'),
+      {
+        owner: 'octocat',
+        repo: 'hello-world',
+        fullName: 'octocat/hello-world',
+        cloneUrl: 'https://github.com/octocat/hello-world.git',
+        htmlUrl: 'https://github.com/octocat/hello-world',
+      }
+    );
+    assert.equal(parseGitHubRepoRef('https://github.com/my-org/my-repo.git').fullName, 'my-org/my-repo');
+    assert.equal(parseGitHubRepoRef('git@github.com:my-org/my-repo.git').fullName, 'my-org/my-repo');
+    assert.equal(parseGitHubRepoRef('https://github.com/my-org/my-repo/tree/dev').fullName, 'my-org/my-repo');
+    assert.equal(parseGitHubRepoRef('not a valid repo!'), null);
+
+    // 2. parseGitStatusPorcelain (git status --porcelain=v1 -b)
+    const parsed = parseGitStatusPorcelain([
+      '## feat/github...origin/feat/github [ahead 2, behind 1]',
+      'M  src/app.js',
+      '?? new-file.txt',
+    ].join('\n'));
+    assert.equal(parsed.branch, 'feat/github');
+    assert.equal(parsed.ahead, 2);
+    assert.equal(parsed.behind, 1);
+    assert.equal(parsed.files.length, 2);
+    assert.equal(parsed.files[0].path, 'src/app.js');
+    assert.equal(parsed.files[1].untracked, true);
+
+    // 3. <github> tool tag parsing & intent detection
+    const calls = [];
+    const parser = new StreamingToolParser({ onToolCall: (c) => calls.push(c) });
+    const stream = '<github action="status" /> <github action="commit" message="feat: sync" push="true" />';
+    for (const ch of stream) parser.push(ch);
+    parser.flush();
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].name, 'github');
+    assert.equal(calls[0].arguments.action, 'status');
+    assert.equal(calls[1].arguments.action, 'commit');
+    assert.equal(calls[1].arguments.message, 'feat: sync');
+
+    assert.equal(detectActionIntent('подключи репозиторий github и сделай push'), true);
+    assert.equal(detectActionIntent('проверь git status и создай pull request'), true);
+
+    // 4. PermissionManager enforces read-only vs allow for github_read / github_act
+    const pmRo = new PermissionManager({ workspaceDir: process.cwd(), mode: PERMISSION_MODES.READ_ONLY });
+    assert.equal(pmRo.evaluate('github_read', 'status').decision, 'allow');
+    assert.equal(pmRo.evaluate('github_act', 'push').decision, 'deny');
+
+    const pmAuto = new PermissionManager({ workspaceDir: process.cwd(), mode: PERMISSION_MODES.WORKSPACE_AUTO });
+    assert.equal(pmAuto.evaluate('github_read', 'status').decision, 'allow');
+    assert.equal(pmAuto.evaluate('github_act', 'push').decision, 'allow');
+  });
+
+  it('connects repo via real local git + mock GitHub API without leaking token, controls branches/commits/push/PRs/Issues/Actions & Web API', async () => {
+    const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-gh-test-'));
+    const bareDir = path.join(tmpRoot, 'remote.git');
+    const seedDir = path.join(tmpRoot, 'seed');
+    const projectsDir = path.join(tmpRoot, 'projects');
+    const configFile = path.join(tmpRoot, 'github.json');
+
+    // Create a real local bare git repository with an initial commit on 'main'
+    await fsp.mkdir(bareDir, { recursive: true });
+    await fsp.mkdir(seedDir, { recursive: true });
+    await runGitRaw(['init', '--bare', bareDir], tmpRoot);
+    await runGitRaw(['symbolic-ref', 'HEAD', 'refs/heads/main'], bareDir);
+    await runGitRaw(['init', '-b', 'main'], seedDir);
+    await runGitRaw(['config', 'user.email', 'demo@example.com'], seedDir);
+    await runGitRaw(['config', 'user.name', 'Demo Dev'], seedDir);
+    await fsp.writeFile(path.join(seedDir, 'README.md'), '# Demo Project\n', 'utf8');
+    await runGitRaw(['add', 'README.md'], seedDir);
+    await runGitRaw(['commit', '-m', 'init: seed repo'], seedDir);
+    await runGitRaw(['remote', 'add', 'origin', bareDir], seedDir);
+    await runGitRaw(['push', '-u', 'origin', 'main'], seedDir);
+
+    const ghApi = createMockGitHubApiServer(bareDir);
+    const apiBase = await ghApi.start();
+    const mockOllama = createMockOllamaServer();
+    const mockOllamaUrl = await mockOllama.start();
+
+    const ghMgr = new GitHubManager({
+      configPath: configFile,
+      projectsDir,
+      apiBaseUrl: apiBase,
+    });
+
+    const web = await startWebServer({
+      workspaceDir: tmpRoot,
+      explicitHost: mockOllamaUrl,
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      port: 0,
+      github: ghMgr,
+    });
+
+    try {
+      const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+
+      // 1. Web UI contains GitHub drawer, topbar button, left menu item, /github command & valid JS
+      const html = buildWebUiHtml({ sessionToken: 't', version: '1.0.0' });
+      assert.ok(html.includes('id="btnDrawerGithub"'));
+      assert.ok(html.includes('id="dlGithub"'));
+      assert.ok(html.includes('id="drawerGithub"'));
+      assert.ok(html.includes("cmd: '/github'"));
+      const m = html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.doesNotThrow(() => new Function(m[1]));
+
+      // 2. Authenticate with PAT via /api/github/auth
+      const authRes = await (await fetch(`${web.url}/api/github/auth`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ token: 'ghp_test_secret_token_123' }),
+      })).json();
+      assert.equal(authRes.ok, true);
+      assert.equal(authRes.user.login, 'demo');
+
+      // 3. List repos via /api/github/repos
+      const reposRes = await (await fetch(`${web.url}/api/github/repos`, { headers })).json();
+      assert.equal(reposRes.ok, true);
+      assert.equal(reposRes.repos[0].fullName, 'demo/app');
+
+      // 4. Connect (real git clone of bareDir) via /api/github/connect and verify workspace switched + token NOT in .git/config
+      const connRes = await (await fetch(`${web.url}/api/github/connect`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ repo: 'demo/app', cloneUrl: bareDir, switchWorkspace: true }),
+      })).json();
+      assert.equal(connRes.ok, true);
+      assert.equal(connRes.project.fullName, 'demo/app');
+      assert.ok(fs.existsSync(path.join(connRes.project.localPath, 'README.md')));
+
+      const gitConfigText = await fsp.readFile(path.join(connRes.project.localPath, '.git', 'config'), 'utf8');
+      assert.equal(gitConfigText.includes('ghp_test_secret_token_123'), false, 'Token MUST NEVER be saved in .git/config');
+
+      // Set local git user for commits in the freshly cloned workspace
+      await runGitRaw(['config', 'user.email', 'demo@example.com'], connRes.project.localPath);
+      await runGitRaw(['config', 'user.name', 'Demo Dev'], connRes.project.localPath);
+
+      // 5. Create branch, write file, inspect diff, commit & push via /api/github/git
+      const brRes = await (await fetch(`${web.url}/api/github/git`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'create_branch', branch: 'feat/control' }),
+      })).json();
+      assert.equal(brRes.ok, true);
+      assert.equal(brRes.github.activeRepo.branch, 'feat/control');
+
+      await fsp.writeFile(path.join(connRes.project.localPath, 'app.js'), 'console.log("controlled");\n', 'utf8');
+      const diffRes = await (await fetch(`${web.url}/api/github/git`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'diff' }),
+      })).json();
+      assert.equal(diffRes.ok, true);
+
+      const commitRes = await (await fetch(`${web.url}/api/github/git`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'commit', message: 'feat: add app.js', push: true }),
+      })).json();
+      assert.equal(commitRes.ok, true);
+      assert.equal(commitRes.github.activeRepo.files.length, 0);
+
+      // Verify push actually landed in bare remote
+      const remoteHeads = await runGitRaw(['for-each-ref', '--format=%(refname:short)', 'refs/heads'], bareDir);
+      assert.ok(remoteHeads.includes('feat/control'), `Expected pushed branch in bare remote, got: ${remoteHeads}`);
+
+      // 6. GitHub Issues, PRs & Actions via /api/github/details, /issue, /pr
+      const detBefore = await (await fetch(`${web.url}/api/github/details?repo=demo/app`, { headers })).json();
+      assert.equal(detBefore.ok, true);
+      assert.equal(detBefore.issues.length, 1);
+      assert.equal(detBefore.prs.length, 1);
+      assert.equal(detBefore.runs.length, 1);
+
+      const newIssue = await (await fetch(`${web.url}/api/github/issue`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'create', repo: 'demo/app', title: 'Fix bug #2', body: 'Details' }),
+      })).json();
+      assert.equal(newIssue.ok, true);
+      assert.equal(newIssue.issue.number, 2);
+
+      const closeIssue = await (await fetch(`${web.url}/api/github/issue`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'close', repo: 'demo/app', number: 2 }),
+      })).json();
+      assert.equal(closeIssue.ok, true);
+
+      const newPr = await (await fetch(`${web.url}/api/github/pr`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'create', repo: 'demo/app', title: 'Merge control', head: 'feat/control', base: 'main' }),
+      })).json();
+      assert.equal(newPr.ok, true);
+
+      const mergedPr = await (await fetch(`${web.url}/api/github/pr`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'merge', repo: 'demo/app', number: newPr.pr.number }),
+      })).json();
+      assert.equal(mergedPr.ok, true);
+
+      // 7. ToolExecutor github tool end-to-end
+      const perms = new PermissionManager({ workspaceDir: connRes.project.localPath, mode: PERMISSION_MODES.FULL_COMPUTER });
+      const exec = new ToolExecutor({ permissions: perms, undo: new UndoManager(), github: ghMgr });
+      const stTool = await exec.execute('github', { action: 'status' });
+      assert.equal(stTool.ok, true);
+      assert.ok(stTool.output.includes('feat/control'));
+      const actTool = await exec.execute('github', { action: 'actions', repo: 'demo/app' });
+      assert.equal(actTool.ok, true);
+      assert.ok(actTool.output.includes('Build & Test'));
+
+      // 8. GET /api/state includes github summary
+      const stateRes = await (await fetch(`${web.url}/api/state`, { headers })).json();
+      assert.equal(stateRes.github.authenticated, true);
+      assert.equal(stateRes.github.isGitRepo, true);
+      assert.equal(stateRes.github.branch, 'feat/control');
+
+      // 9. Logout clears token
+      const outRes = await (await fetch(`${web.url}/api/github/logout`, { method: 'POST', headers, body: '{}' })).json();
+      assert.equal(outRes.ok, true);
+      assert.equal(outRes.github.authenticated, false);
+    } finally {
+      await web.close();
+      await mockOllama.stop();
+      await ghApi.stop();
+      await fsp.rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+});
+
 
 
 

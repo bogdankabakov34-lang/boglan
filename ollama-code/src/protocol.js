@@ -208,6 +208,55 @@ export const NATIVE_TOOLS = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'github',
+      description:
+        'Full GitHub & Git project control: status, repos, connect, create_repo, branches, checkout, create_branch, diff, log, commit, push, pull, issues, create_issue, close_issue, prs, create_pr, merge_pr, actions',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: [
+              'status',
+              'repos',
+              'connect',
+              'create_repo',
+              'branches',
+              'checkout',
+              'create_branch',
+              'diff',
+              'log',
+              'commit',
+              'push',
+              'pull',
+              'issues',
+              'create_issue',
+              'close_issue',
+              'prs',
+              'create_pr',
+              'merge_pr',
+              'actions',
+            ],
+          },
+          repo: { type: 'string' },
+          branch: { type: 'string' },
+          base: { type: 'string' },
+          message: { type: 'string' },
+          title: { type: 'string' },
+          body: { type: 'string' },
+          number: { type: 'integer' },
+          query: { type: 'string' },
+          push: { type: 'boolean' },
+          private: { type: 'boolean' },
+          method: { type: 'string' },
+        },
+        required: ['action'],
+      },
+    },
+  },
 ];
 
 const KNOWN_TOOL_NAMES = new Set(NATIVE_TOOLS.map((t) => t.function.name));
@@ -227,27 +276,27 @@ export function buildSystemPrompt({ protocol = 'native', mode = 'agent', workspa
 
   if (protocol === 'native') {
     return [
-      'Ты — локальный AI-агент с полным доступом к ПК и реальному браузеру. Отвечай кратко на языке пользователя.',
+      'Ты — локальный AI-агент с полным доступом к ПК, браузеру и GitHub. Отвечай кратко на языке пользователя.',
       envLine,
       'ПРАВИЛА:',
-      '- Для файлов, папок, команд ОС и сайтов/поиска в браузере ОБЯЗАТЕЛЬНО вызывай инструменты (tools, включая browser).',
-      '- В браузере используй номера элементов [ref] из snapshot для click/type/hover/select или eval для JS.',
-      '- НИКОГДА не пиши «готово / создал / зашёл», если не вызвал инструмент и не получил результат! Перед edit_file вызывай read_file.',
+      '- Для файлов, папок, команд ОС, сайтов и GitHub-проектов ОБЯЗАТЕЛЬНО вызывай инструменты (tools, включая browser и github).',
+      '- В браузере используй [ref] из snapshot; в GitHub используй github (connect/status/commit/push/pull/prs/issues).',
+      '- НИКОГДА не пиши «готово / создал / запушил», если не вызвал инструмент и не получил результат! Перед edit_file вызывай read_file.',
     ].join('\n');
   }
 
   // Fast Tag Protocol with concrete examples so even 3B non-tool models ALWAYS emit real tags!
   return [
-    'Ты — AI-агент с доступом к ПК и браузеру. Отвечай кратко на языке пользователя.',
+    'Ты — AI-агент с доступом к ПК, браузеру и GitHub. Отвечай кратко на языке пользователя.',
     envLine,
-    'Для действий на ПК и в браузере выводи теги (без ```):',
+    'Для действий выводи теги (без ```):',
     '<mkdir path="путь" /> | <delete path="путь" /> | <ls path="." /> | <grep query="текст" path="." />',
     '<move from="откуда" to="куда" /> | <copy from="откуда" to="куда" /> | <read path="файл" start="1" end="150" />',
     '<write path="файл">\nтекст\n</write>',
     '<edit path="файл">\n<old>\nстарый\n</old>\n<new>\nновый\n</new>\n</edit>',
     '<run>команда</run>',
     '<browser action="open|search|click|type|scroll|screenshot|eval|tabs|download" url="..." query="..." ref="1" value="..." />',
-    'Примеры: <mkdir path="test" /> | <browser action="search" query="новости" />',
+    '<github action="status|repos|connect|commit|push|pull|branches|prs|issues|actions" repo="owner/repo" message="..." />',
     'ПРАВИЛО: НЕ пиши «готово/нет интернета» без вызова тега и [Результат ...].',
   ].join('\n');
 }
@@ -289,6 +338,15 @@ export function detectActionIntent(userInput) {
     return true;
   }
 
+  // Direct GitHub / Git repository action intents
+  if (
+    /(?:^|[\s,.;:!?])(закоммить|коммит|запуш|пуш|спул|склонируй|клонируй|подключи\s+репозитор|создай\s+(?:репозитор|ветк|pr|пулл|ишью|issue)|открой\s+pr|покажи\s+(?:репозитор|ветк|коммит|pr|issue|actions)|git\s+(?:status|diff|log|commit|push|pull|clone|checkout|branch)|github|pull\s+request)/i.test(
+      text
+    )
+  ) {
+    return true;
+  }
+
   // Exclude pure conceptual questions unless they also explicitly mention an action verb
   const explicitActionVerbs = [
     /(?:^|[\s,.;:!?])(создай|создать|сделай|сделать|запиши|записать|сохрани|сохранить|добавь|добавить|допиши|дописать|удали|удалить|убери|сотри|переименуй|переименовать|перемести|переместить|перенеси|скопируй|скопировать|измени|изменить|отредактируй|редактируй|поправь|исправь|перезапиши|прочитай|прочти|открой|открыть|запусти|запустить|выполни|выполнить|установи|скачай|очисти|покажи\s+(?:файлы|папк|содержимое|диск|процесс)|найди\s+(?:файл|папк))/i,
@@ -310,7 +368,7 @@ export function detectActionIntent(userInput) {
 }
 
 const EMPTY_TAGS = new Set(['read', 'ls', 'grep', 'delete', 'mkdir', 'move', 'copy']);
-const BLOCK_TAGS = new Set(['write', 'edit', 'run', 'browser', 'tool', 'tool_call']);
+const BLOCK_TAGS = new Set(['write', 'edit', 'run', 'browser', 'github', 'tool', 'tool_call']);
 const ALL_TAGS = [...EMPTY_TAGS, ...BLOCK_TAGS];
 
 /**
@@ -446,6 +504,22 @@ function buildToolCallFromTag(tagName, attrs, body = '') {
       if (args.right === 'true') args.right = true;
       return {
         name: 'browser',
+        arguments: args,
+      };
+    }
+    case 'github': {
+      const args = { ...attrs };
+      const bodyClean = stripOuterSingleNewlines(body).trim();
+      if (bodyClean && !args.body && !args.message) {
+        if (args.action === 'commit') args.message = bodyClean;
+        else args.body = bodyClean;
+      }
+      if (args.number !== undefined) args.number = Number(args.number);
+      if (args.push === 'true') args.push = true;
+      if (args.private === 'true') args.private = true;
+      if (args.private === 'false') args.private = false;
+      return {
+        name: 'github',
         arguments: args,
       };
     }
@@ -594,6 +668,17 @@ export function normalizeToolAlias(name) {
     exec: 'run_command',
     execute: 'run_command',
     run_command: 'run_command',
+    github: 'github',
+    git: 'github',
+    gh: 'github',
+    git_commit: 'github',
+    git_push: 'github',
+    git_pull: 'github',
+    git_status: 'github',
+    git_clone: 'github',
+    clone_repo: 'github',
+    create_pr: 'github',
+    create_issue: 'github',
   };
   return aliases[n] || n;
 }
@@ -689,6 +774,35 @@ export function normalizeToolArguments(toolName, rawArgs = {}, originalToolName 
       else if (src.value !== undefined && (src.ref !== undefined || src.selector)) src.action = 'type';
       else if (src.ref !== undefined || src.selector) src.action = 'click';
       else src.action = 'snapshot';
+    }
+  }
+
+  if (toolName === 'github') {
+    const origLower = String(originalToolName || '').trim().toLowerCase();
+    const aliasActions = {
+      git_commit: 'commit',
+      git_push: 'push',
+      git_pull: 'pull',
+      git_status: 'status',
+      git_clone: 'connect',
+      clone_repo: 'connect',
+      create_pr: 'create_pr',
+      create_issue: 'create_issue',
+    };
+    if (!src.action && aliasActions[origLower]) src.action = aliasActions[origLower];
+    const r = firstDefined(src.repo, src.repository, src.url, src.slug, src.name);
+    if (r !== undefined) src.repo = String(r);
+    const m = firstDefined(src.message, src.msg, src.commit_message);
+    if (m !== undefined) src.message = String(m);
+    const b = firstDefined(src.branch, src.ref, src.head);
+    if (b !== undefined) src.branch = String(b);
+    if (src.number !== undefined && !Number.isNaN(Number(src.number))) {
+      src.number = Number(src.number);
+    }
+    if (!src.action) {
+      if (src.message) src.action = 'commit';
+      else if (src.repo) src.action = 'connect';
+      else src.action = 'status';
     }
   }
 

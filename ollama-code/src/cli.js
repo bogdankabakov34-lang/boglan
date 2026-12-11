@@ -46,6 +46,7 @@ const SLASH_COMMANDS = [
   '/help',
   '/web',
   '/browser',
+  '/github',
   '/attach',
   '/file',
   '/img',
@@ -197,6 +198,7 @@ function printSlashHelp() {
   const lines = [
     `${paint.cyan('/web')}                     Открыть десктопный визуальный интерфейс`,
     `${paint.cyan('/browser')} ${paint.gray('[url|close|headless|visible]')} Управление встроенным браузером`,
+    `${paint.cyan('/github')} ${paint.gray('[login|repos|connect|commit|push|pull|prs|issues]')} Подключение GitHub и контроль проектов`,
     `${paint.cyan('/attach')} ${paint.gray('<путь|clear>')}     Прикрепить фото, PDF, Word, Excel, ZIP или любой файл (также /img, /file)`,
     `${paint.cyan('/model')} ${paint.gray('[имя]')}             Выбрать модель Ollama (стрелки ↑/↓ + автопрогрев)`,
     `${paint.cyan('/pull')} ${paint.gray('<модель>')}           Скачать модель из Ollama (напр.: /pull qwen2.5-coder:7b)`,
@@ -925,6 +927,37 @@ export async function runCli(argv = process.argv.slice(2)) {
               ? `${paint.green('✓')} ${res.summary} (${res.title || ''})`
               : `${paint.red('✗')} ${res.error || 'Не удалось открыть страницу'}`
           );
+          continue;
+        }
+
+        if (cmd === '/github') {
+          const gh = tools.getGitHub();
+          const parts = argStr.trim().split(/\s+/).filter(Boolean);
+          const sub = (parts[0] || 'status').toLowerCase();
+          const rest = argStr.trim().slice(parts[0]?.length || 0).trim();
+          try {
+            if (sub === 'login') {
+              const res = !rest || rest === 'gh'
+                ? await gh.connectFromGhCli()
+                : await gh.connectWithToken(rest);
+              console.log(`${paint.green('✓')} GitHub подключён: ${paint.bold('@' + res.user.login)}`);
+            } else if (sub === 'logout') {
+              await gh.disconnectAccount();
+              console.log(`${paint.green('✓')} Аккаунт GitHub отключён.`);
+            } else if (sub === 'connect' || sub === 'clone') {
+              const out = await tools.execute('github', { action: 'connect', repo: rest });
+              if (out.workspaceChanged) agent.refreshWorkspacePrompt();
+              console.log(out.ok ? `${paint.green('✓')} ${out.output}` : `${paint.red('✗')} ${out.output}`);
+            } else if (sub === 'commit') {
+              const out = await tools.execute('github', { action: 'commit', message: rest });
+              console.log(out.ok ? `${paint.green('✓')} ${out.output}` : `${paint.red('✗')} ${out.output}`);
+            } else {
+              const out = await tools.execute('github', { action: sub, repo: rest || undefined, branch: rest || undefined, query: rest || undefined });
+              console.log(out.ok ? out.output : `${paint.red('✗')} ${out.output}`);
+            }
+          } catch (err) {
+            console.log(`${paint.red('✗')} ${err.message}`);
+          }
           continue;
         }
 

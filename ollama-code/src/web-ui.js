@@ -748,6 +748,43 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   }
   .ig-card-prompt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 
+  /* GitHub Projects & Git Control Drawer */
+  .gh-tabs {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+    background: var(--bg); padding: 4px; border-radius: 9px; border: 1px solid var(--border);
+  }
+  .gh-tab {
+    border: none; background: transparent; color: var(--text-muted);
+    border-radius: 6px; padding: 5px 4px; font-size: 11.5px; font-weight: 600;
+    cursor: pointer; transition: background .12s, color .12s;
+  }
+  .gh-tab:hover { color: var(--text); background: var(--surface-2); }
+  .gh-tab.active { background: var(--accent-soft); color: var(--accent); }
+  .gh-pane { display: none; flex-direction: column; gap: 9px; }
+  .gh-pane.active { display: flex; }
+  .gh-card {
+    border: 1px solid var(--border-strong); background: var(--bg);
+    border-radius: 9px; padding: 8px 10px;
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .gh-card.active-proj { border-color: var(--success); background: var(--success-bg); }
+  .gh-card-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .gh-file-row {
+    display: flex; align-items: center; gap: 7px; font-size: 11.5px;
+    padding: 3px 6px; border-radius: 5px; background: var(--bg);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .gh-st { font-weight: 700; min-width: 20px; text-align: center; }
+  .gh-st.mod { color: var(--warning); }
+  .gh-st.add { color: var(--success); }
+  .gh-st.del { color: var(--danger); }
+  .gh-diff-pre {
+    background: var(--code-bg); color: #d6deeb; border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px; font-size: 11px; line-height: 1.4;
+    max-height: 220px; overflow: auto; white-space: pre; margin: 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
   .input, .select {
     width: 100%; background: var(--surface); border: 1px solid var(--border-strong);
     border-radius: 8px; padding: 7px 10px; font-size: 12.5px; color: var(--text); outline: none;
@@ -868,6 +905,9 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       </button>
       <button class="tb-icon" id="btnDrawerImagine" title="Локальная генерация изображений (без цензуры)">
         <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
+      </button>
+      <button class="tb-icon" id="btnDrawerGithub" title="GitHub: подключение репозиториев и полный контроль проектами">
+        <svg viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>
       </button>
       <button class="tb-icon" id="btnPalette" title="Быстрый поиск и команды (Ctrl+K)">
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.5" y2="16.5"/></svg>
@@ -1066,6 +1106,10 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     <button class="btn" id="dlImagine">
       <svg class="menu-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
       <span>Генерация изображений (без цензуры)</span>
+    </button>
+    <button class="btn" id="dlGithub">
+      <svg class="menu-ico" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>
+      <span>GitHub репозитории и проекты</span>
     </button>
     <button class="btn" id="dlBrowser">
       <svg class="menu-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
@@ -1282,6 +1326,168 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   </div>
 </aside>
 
+<!-- RIGHT DRAWER (GitHub Repositories & Full Project Control) -->
+<aside class="drawer right" id="drawerGithub" style="width:440px">
+  <div class="drawer-head">
+    <span>🐙 GitHub проекты</span>
+    <div style="display:flex;align-items:center;gap:6px">
+      <button class="btn btn-sm" id="ghRefreshAll" title="Обновить статус">↻</button>
+      <button class="tb-icon" id="closeGithub">✕</button>
+    </div>
+  </div>
+  <div class="drawer-body">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <span class="pill" id="ghAccPill">Проверка GitHub...</span>
+      <button class="btn btn-sm btn-danger" id="ghLogoutBtn" style="display:none">Выйти</button>
+    </div>
+
+    <div id="ghMsgBar" style="display:none;font-size:12px;padding:7px 9px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border-strong)"></div>
+
+    <!-- 4 tabs: Projects, Git, PR & Issues, Actions -->
+    <div class="gh-tabs" id="ghTabs">
+      <button class="gh-tab active" data-gh-tab="projects">Проекты</button>
+      <button class="gh-tab" data-gh-tab="git">Git</button>
+      <button class="gh-tab" data-gh-tab="pr">PR & Issues</button>
+      <button class="gh-tab" data-gh-tab="actions">Actions</button>
+    </div>
+
+    <!-- TAB 1: PROJECTS & ACCOUNT -->
+    <div class="gh-pane active" id="ghPane-projects">
+      <!-- Auth box when not authenticated -->
+      <div id="ghAuthBox" class="gh-card" style="gap:7px">
+        <div style="font-size:12.5px;font-weight:600">Подключить аккаунт GitHub</div>
+        <div style="font-size:11.5px;color:var(--text-muted);line-height:1.4">
+          Вставьте Personal Access Token (<code>repo</code>) — он хранится локально и <b>не попадает</b> в <code>.git/config</code>, либо подхватите авторизацию из <code>gh</code> CLI.
+        </div>
+        <div style="display:flex;gap:5px">
+          <input class="input" id="ghTokenInput" type="password" placeholder="ghp_... или github_pat_..." />
+          <button class="btn btn-sm btn-primary" id="ghAuthBtn">Войти</button>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn btn-sm" id="ghCliAuthBtn">⚡ Подхватить из gh CLI</button>
+          <a class="btn btn-sm" style="text-decoration:none" href="https://github.com/settings/tokens/new?scopes=repo,workflow&description=OllamaCode" target="_blank" rel="noopener noreferrer">Создать токен ↗</a>
+        </div>
+      </div>
+
+      <!-- Direct clone / connect any owner/repo or URL -->
+      <div class="section-lbl"><span>Подключить любой репозиторий</span></div>
+      <div style="display:flex;gap:5px">
+        <input class="input" id="ghCloneInput" placeholder="owner/repo или https://github.com/..." />
+        <button class="btn btn-sm btn-primary" id="ghCloneBtn">Подключить</button>
+      </div>
+
+      <!-- Connected local projects -->
+      <div class="section-lbl"><span>Подключённые проекты (<span id="ghConnCount">0</span>)</span></div>
+      <div id="ghConnectedList" style="display:flex;flex-direction:column;gap:6px"></div>
+
+      <!-- Account repos + Create new repo -->
+      <div id="ghMyReposWrap" style="display:none;flex-direction:column;gap:7px">
+        <div class="section-lbl">
+          <span>Мои репозитории GitHub</span>
+          <button class="btn btn-sm" id="ghToggleCreateRepo">+ Новый репо</button>
+        </div>
+
+        <div id="ghCreateRepoForm" class="gh-card" style="display:none;gap:6px">
+          <input class="input" id="ghNewRepoName" placeholder="Имя репозитория (напр.: my-project)" />
+          <input class="input" id="ghNewRepoDesc" placeholder="Описание (необязательно)" />
+          <label style="font-size:12px;color:var(--text-muted);display:flex;align-items:center;gap:6px;cursor:pointer">
+            <input type="checkbox" id="ghNewRepoPrivate" checked /> Приватный репозиторий
+          </label>
+          <button class="btn btn-sm btn-primary" id="ghCreateRepoBtn">Создать и подключить</button>
+        </div>
+
+        <input class="input" id="ghRepoSearch" placeholder="Фильтр репозиториев..." />
+        <div id="ghReposList" style="display:flex;flex-direction:column;gap:6px;max-height:260px;overflow-y:auto"></div>
+      </div>
+    </div>
+
+    <!-- TAB 2: LOCAL GIT CONTROL -->
+    <div class="gh-pane" id="ghPane-git">
+      <div id="ghNoGitBox" class="gh-card" style="display:none;font-size:12px;color:var(--text-muted)">
+        Текущая рабочая папка не является Git-репозиторием. Подключите репозиторий во вкладке «Проекты» или откройте папку с проектом.
+      </div>
+
+      <div id="ghGitControls" style="display:flex;flex-direction:column;gap:9px">
+        <div class="gh-card">
+          <div class="gh-card-row">
+            <strong id="ghActiveRepoName" style="font-size:13px">—</strong>
+            <span class="pill blue" id="ghSyncPill">0↑ 0↓</span>
+          </div>
+          <div style="font-size:11px;color:var(--text-soft);word-break:break-all" id="ghActiveRepoPath"></div>
+        </div>
+
+        <!-- Branches -->
+        <div style="display:grid;grid-template-columns:1fr auto;gap:5px">
+          <select class="select" id="ghBranchSelect"></select>
+          <button class="btn btn-sm" id="ghToggleNewBranch">+ Ветка</button>
+        </div>
+        <div id="ghNewBranchRow" style="display:none;gap:5px">
+          <input class="input" id="ghNewBranchInput" placeholder="Имя новой ветки (напр.: feat/auth)" />
+          <button class="btn btn-sm btn-primary" id="ghCreateBranchBtn">Создать</button>
+        </div>
+
+        <!-- Pull / Push / Diff -->
+        <div style="display:flex;gap:5px;flex-wrap:wrap">
+          <button class="btn btn-sm" id="ghPullBtn">↓ Pull</button>
+          <button class="btn btn-sm btn-primary" id="ghPushBtn">↑ Push</button>
+          <button class="btn btn-sm" id="ghDiffBtn">± Показать Diff</button>
+        </div>
+
+        <pre class="gh-diff-pre" id="ghDiffOut" style="display:none"></pre>
+
+        <!-- Changed files & Commit -->
+        <div class="section-lbl"><span>Изменения (<span id="ghChangesCount">0</span>)</span></div>
+        <div id="ghFilesList" style="display:flex;flex-direction:column;gap:3px;max-height:150px;overflow-y:auto"></div>
+
+        <input class="input" id="ghCommitMsg" placeholder="Сообщение коммита (напр.: feat: add dashboard)" />
+        <div style="display:flex;gap:6px">
+          <button class="btn btn-sm" id="ghCommitBtn" style="flex:1">✓ Commit</button>
+          <button class="btn btn-sm btn-primary" id="ghCommitPushBtn" style="flex:1">↑ Commit & Push</button>
+        </div>
+
+        <div class="section-lbl"><span>Последние коммиты</span></div>
+        <div id="ghCommitsList" style="display:flex;flex-direction:column;gap:5px"></div>
+      </div>
+    </div>
+
+    <!-- TAB 3: PULL REQUESTS & ISSUES -->
+    <div class="gh-pane" id="ghPane-pr">
+      <div class="section-lbl">
+        <span>Pull Requests</span>
+        <button class="btn btn-sm" id="ghToggleNewPr">+ Создать PR</button>
+      </div>
+      <div id="ghNewPrForm" class="gh-card" style="display:none;gap:6px">
+        <input class="input" id="ghPrTitle" placeholder="Заголовок Pull Request" />
+        <input class="input" id="ghPrBase" value="main" placeholder="Целевая ветка (base, напр. main)" />
+        <textarea class="input" id="ghPrBody" rows="2" placeholder="Описание изменений..."></textarea>
+        <button class="btn btn-sm btn-primary" id="ghCreatePrBtn">Создать Pull Request</button>
+      </div>
+      <div id="ghPrList" style="display:flex;flex-direction:column;gap:6px"></div>
+
+      <div class="pop-div"></div>
+      <div class="section-lbl">
+        <span>Issues (Задачи)</span>
+        <button class="btn btn-sm" id="ghToggleNewIssue">+ Новая Issue</button>
+      </div>
+      <div id="ghNewIssueForm" class="gh-card" style="display:none;gap:6px">
+        <input class="input" id="ghIssueTitle" placeholder="Заголовок задачи (Issue)" />
+        <textarea class="input" id="ghIssueBody" rows="2" placeholder="Подробности..."></textarea>
+        <button class="btn btn-sm btn-primary" id="ghCreateIssueBtn">Создать Issue</button>
+      </div>
+      <div id="ghIssuesList" style="display:flex;flex-direction:column;gap:6px"></div>
+    </div>
+
+    <!-- TAB 4: GITHUB ACTIONS CI -->
+    <div class="gh-pane" id="ghPane-actions">
+      <div class="section-lbl">
+        <span>GitHub Actions (CI / Сборки)</span>
+        <button class="btn btn-sm" id="ghReloadDetailsBtn">↻</button>
+      </div>
+      <div id="ghRunsList" style="display:flex;flex-direction:column;gap:6px"></div>
+    </div>
+  </div>
+</aside>
+
 <!-- DRAG & DROP OVERLAY -->
 <div class="drop-overlay" id="dropOverlay">
   <div class="drop-inner">
@@ -1444,6 +1650,9 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     modelCategories: [],
     imageGenCatalog: [],
     imageGen: null,
+    github: null,
+    ghRepos: [],
+    ghTab: 'projects',
     libCategory: 'all',
     libQuery: '',
     activeModel: null,
@@ -1629,17 +1838,20 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     document.getElementById('drawerFiles').classList.remove('open');
     document.getElementById('drawerBrowser').classList.remove('open');
     document.getElementById('drawerImagine').classList.remove('open');
+    document.getElementById('drawerGithub').classList.remove('open');
     document.getElementById('drawerBackdrop').classList.remove('show');
     document.getElementById('btnDrawerLeft').classList.remove('active');
     document.getElementById('btnDrawerFiles').classList.remove('active');
     document.getElementById('btnDrawerBrowser').classList.remove('active');
     document.getElementById('btnDrawerImagine').classList.remove('active');
+    document.getElementById('btnDrawerGithub').classList.remove('active');
   };
   document.getElementById('drawerBackdrop').addEventListener('click', closeDrawers);
   document.getElementById('closeLeft').addEventListener('click', closeDrawers);
   document.getElementById('closeFiles').addEventListener('click', closeDrawers);
   document.getElementById('closeBrowser').addEventListener('click', closeDrawers);
   document.getElementById('closeImagine').addEventListener('click', closeDrawers);
+  document.getElementById('closeGithub').addEventListener('click', closeDrawers);
 
   document.getElementById('btnDrawerLeft').addEventListener('click', () => {
     const isOpen = document.getElementById('drawerLeft').classList.contains('open');
@@ -1949,6 +2161,507 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     if (info.cfg) document.getElementById('igCfg').value = info.cfg;
   });
 
+  // --- GitHub Repositories & Full Project Control Drawer ---
+  function ghNotify(msg, isErr = false) {
+    const bar = document.getElementById('ghMsgBar');
+    if (!msg) { bar.style.display = 'none'; return; }
+    bar.style.display = 'block';
+    bar.style.color = isErr ? 'var(--danger)' : 'var(--success)';
+    bar.textContent = msg;
+  }
+
+  function switchGhTab(tab) {
+    S.ghTab = tab;
+    document.querySelectorAll('#ghTabs .gh-tab').forEach((b) => {
+      b.classList.toggle('active', b.dataset.ghTab === tab);
+    });
+    ['projects', 'git', 'pr', 'actions'].forEach((id) => {
+      const p = document.getElementById('ghPane-' + id);
+      if (p) p.classList.toggle('active', id === tab);
+    });
+    if (tab === 'pr' || tab === 'actions') loadGithubDetails();
+  }
+  document.querySelectorAll('#ghTabs .gh-tab').forEach((b) => {
+    b.addEventListener('click', () => switchGhTab(b.dataset.ghTab));
+  });
+
+  function openGithubDrawer(tab = null) {
+    const isOpen = document.getElementById('drawerGithub').classList.contains('open');
+    closeDrawers();
+    if (!isOpen || tab) {
+      document.getElementById('drawerGithub').classList.add('open');
+      document.getElementById('drawerBackdrop').classList.add('show');
+      document.getElementById('btnDrawerGithub').classList.add('active');
+      if (tab) switchGhTab(tab);
+      loadGithubStatus(true);
+    }
+  }
+  document.getElementById('btnDrawerGithub').addEventListener('click', () => openGithubDrawer());
+  document.getElementById('dlGithub').addEventListener('click', () => { closeDrawers(); openGithubDrawer(); });
+
+  function renderGithubReposList() {
+    const box = document.getElementById('ghReposList');
+    const q = (document.getElementById('ghRepoSearch').value || '').trim().toLowerCase();
+    const list = (S.ghRepos || []).filter((r) => {
+      if (!q) return true;
+      return (r.fullName + ' ' + r.description + ' ' + r.language).toLowerCase().includes(q);
+    });
+    box.innerHTML = '';
+    if (!list.length) {
+      box.innerHTML = '<div style="font-size:12px;color:var(--text-soft);padding:6px 2px">Репозитории не найдены</div>';
+      return;
+    }
+    for (const r of list.slice(0, 40)) {
+      const card = document.createElement('div');
+      card.className = 'gh-card';
+      card.innerHTML =
+        '<div class="gh-card-row">' +
+          '<span style="font-weight:600;font-size:12.5px;word-break:break-all">' + esc(r.fullName) + '</span>' +
+          '<button class="btn btn-sm ' + (r.connected ? '' : 'btn-primary') + '">' + (r.connected ? 'Открыть' : 'Подключить') + '</button>' +
+        '</div>' +
+        '<div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">' +
+          '<span class="pill">' + (r.private ? '🔒 Private' : '🌐 Public') + '</span>' +
+          (r.language ? '<span class="pill blue">' + esc(r.language) + '</span>' : '') +
+          (r.stars ? '<span class="pill">★ ' + r.stars + '</span>' : '') +
+          (r.connected ? '<span class="pill green">✓ Локально</span>' : '') +
+        '</div>' +
+        (r.description ? '<div style="font-size:11.5px;color:var(--text-muted)">' + esc(r.description) + '</div>' : '');
+      card.querySelector('button').addEventListener('click', async () => {
+        if (r.connected && r.localPath) {
+          await switchGithubProject(r.localPath);
+        } else {
+          await connectGithubRepo(r.fullName, r.cloneUrl);
+        }
+      });
+      box.appendChild(card);
+    }
+  }
+
+  function renderGithubDrawer(gh) {
+    S.github = gh || null;
+    const accPill = document.getElementById('ghAccPill');
+    const logoutBtn = document.getElementById('ghLogoutBtn');
+    const authBox = document.getElementById('ghAuthBox');
+    const myReposWrap = document.getElementById('ghMyReposWrap');
+    const btnTop = document.getElementById('btnDrawerGithub');
+
+    const isLive = Boolean(gh?.authenticated || gh?.activeRepo?.isGitRepo || (gh?.connectedRepos?.length || 0) > 0);
+    btnTop.classList.toggle('has-live', isLive);
+
+    if (gh?.authenticated && gh?.user) {
+      accPill.className = 'pill green';
+      accPill.textContent = '● @' + gh.user.login;
+      logoutBtn.style.display = 'inline-flex';
+      authBox.style.display = 'none';
+      myReposWrap.style.display = 'flex';
+    } else if (gh?.authenticated) {
+      accPill.className = 'pill green';
+      accPill.textContent = '● GitHub подключён';
+      logoutBtn.style.display = 'inline-flex';
+      authBox.style.display = 'none';
+      myReposWrap.style.display = 'flex';
+    } else {
+      accPill.className = 'pill';
+      accPill.textContent = gh?.gitInstalled ? 'Без аккаунта (публичные репо)' : 'Git не установлен';
+      logoutBtn.style.display = 'none';
+      authBox.style.display = 'flex';
+      myReposWrap.style.display = 'none';
+    }
+
+    // Connected projects list
+    const conn = gh?.connectedRepos || [];
+    document.getElementById('ghConnCount').textContent = String(conn.length);
+    const connBox = document.getElementById('ghConnectedList');
+    connBox.innerHTML = '';
+    if (!conn.length) {
+      connBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">Пока нет подключённых проектов. Введите <code>owner/repo</code> выше или выберите из списка репозиториев.</div>';
+    } else {
+      for (const p of conn) {
+        const card = document.createElement('div');
+        card.className = 'gh-card' + (p.isActive ? ' active-proj' : '');
+        card.innerHTML =
+          '<div class="gh-card-row">' +
+            '<span style="font-weight:700;font-size:12.5px;word-break:break-all">' + (p.isActive ? '● ' : '') + esc(p.fullName) + '</span>' +
+            '<div style="display:flex;gap:4px;flex-shrink:0">' +
+              (p.isActive
+                ? '<span class="pill green">Активен</span>'
+                : '<button class="btn btn-sm btn-primary" data-act="open">Открыть</button>') +
+              '<button class="btn btn-sm" data-act="rm" title="Убрать из списка">✕</button>' +
+            '</div>' +
+          '</div>' +
+          '<div style="font-size:11px;color:var(--text-soft);word-break:break-all">' + esc(p.localPath) + '</div>';
+        const openB = card.querySelector('[data-act="open"]');
+        if (openB) openB.addEventListener('click', () => switchGithubProject(p.localPath));
+        card.querySelector('[data-act="rm"]').addEventListener('click', async () => {
+          const res = await api('/api/github/disconnect', { method: 'POST', body: { target: p.fullName } });
+          renderGithubDrawer(res.github);
+        });
+        connBox.appendChild(card);
+      }
+    }
+
+    // Local Git tab
+    const active = gh?.activeRepo;
+    const noGit = document.getElementById('ghNoGitBox');
+    const gitCtrl = document.getElementById('ghGitControls');
+    if (!active?.isGitRepo) {
+      noGit.style.display = 'block';
+      gitCtrl.style.display = 'none';
+      return;
+    }
+    noGit.style.display = 'none';
+    gitCtrl.style.display = 'flex';
+
+    document.getElementById('ghActiveRepoName').textContent = active.githubRepo || active.repoRoot;
+    document.getElementById('ghActiveRepoPath').textContent = active.repoRoot || '';
+    document.getElementById('ghSyncPill').textContent = (active.ahead || 0) + '↑ ' + (active.behind || 0) + '↓';
+
+    const brSel = document.getElementById('ghBranchSelect');
+    brSel.innerHTML = '';
+    const branches = active.branches || [];
+    if (branches.length) {
+      for (const b of branches) {
+        const opt = document.createElement('option');
+        opt.value = b.name;
+        opt.textContent = (b.current ? '⎇ ' : '') + b.name;
+        if (b.current) opt.selected = true;
+        brSel.appendChild(opt);
+      }
+    } else if (active.branch) {
+      const opt = document.createElement('option');
+      opt.value = active.branch;
+      opt.textContent = '⎇ ' + active.branch;
+      brSel.appendChild(opt);
+    }
+
+    const files = active.files || [];
+    document.getElementById('ghChangesCount').textContent = String(files.length);
+    const fBox = document.getElementById('ghFilesList');
+    fBox.innerHTML = '';
+    if (!files.length) {
+      fBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">Чистое дерево — все изменения зафиксированы.</div>';
+    } else {
+      for (const f of files.slice(0, 40)) {
+        const stCls = f.untracked || f.status.includes('A') ? 'add' : f.status.includes('D') ? 'del' : 'mod';
+        const row = document.createElement('div');
+        row.className = 'gh-file-row';
+        row.innerHTML = '<span class="gh-st ' + stCls + '">' + esc(f.status) + '</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(f.path) + '</span>';
+        fBox.appendChild(row);
+      }
+    }
+
+    const cBox = document.getElementById('ghCommitsList');
+    cBox.innerHTML = '';
+    const commits = active.commits || [];
+    if (!commits.length) {
+      cBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">Коммитов пока нет</div>';
+    } else {
+      for (const c of commits.slice(0, 8)) {
+        const card = document.createElement('div');
+        card.className = 'gh-card';
+        card.style.padding = '6px 8px';
+        card.innerHTML =
+          '<div style="font-size:12px;font-weight:600">' + esc(c.subject) + '</div>' +
+          '<div style="font-size:11px;color:var(--text-soft)"><code>' + esc(c.hash) + '</code> · ' + esc(c.author) + ' · ' + esc(c.relDate) + '</div>';
+        cBox.appendChild(card);
+      }
+    }
+  }
+
+  async function loadGithubStatus(alsoLoadRepos = false) {
+    try {
+      const res = await api('/api/github/status');
+      renderGithubDrawer(res.github);
+      if (alsoLoadRepos && res.github?.authenticated) {
+        loadGithubRepos();
+      }
+    } catch (err) {
+      ghNotify('Ошибка: ' + err.message, true);
+    }
+  }
+
+  async function loadGithubRepos() {
+    try {
+      const res = await api('/api/github/repos');
+      S.ghRepos = res.repos || [];
+      renderGithubReposList();
+    } catch {}
+  }
+
+  async function connectGithubRepo(repo, cloneUrl = null) {
+    ghNotify('Клонирование и подключение ' + repo + '...');
+    try {
+      const res = await api('/api/github/connect', {
+        method: 'POST',
+        body: { repo, cloneUrl, switchWorkspace: true },
+      });
+      renderGithubDrawer(res.github);
+      await loadState(false);
+      if (res.github?.authenticated) loadGithubRepos();
+      ghNotify('✓ Проект ' + res.project.fullName + ' подключён! Рабочая папка обновлена.');
+      switchGhTab('git');
+    } catch (err) {
+      ghNotify('✗ ' + err.message, true);
+    }
+  }
+
+  async function switchGithubProject(localPath) {
+    try {
+      const res = await api('/api/github/switch', { method: 'POST', body: { localPath } });
+      renderGithubDrawer(res.github);
+      await loadState(false);
+      ghNotify('✓ Переключено на проект: ' + res.workspaceDir);
+      switchGhTab('git');
+    } catch (err) {
+      ghNotify('✗ ' + err.message, true);
+    }
+  }
+
+  async function loadGithubDetails() {
+    const prBox = document.getElementById('ghPrList');
+    const isBox = document.getElementById('ghIssuesList');
+    const rBox = document.getElementById('ghRunsList');
+    prBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">Загрузка...</div>';
+    isBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">Загрузка...</div>';
+    rBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">Загрузка...</div>';
+
+    try {
+      const d = await api('/api/github/details');
+
+      // PRs
+      prBox.innerHTML = '';
+      if (d.prsError) {
+        prBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">' + esc(d.prsError) + '</div>';
+      } else if (!d.prs?.length) {
+        prBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">Открытых Pull Requests нет</div>';
+      } else {
+        for (const p of d.prs) {
+          const card = document.createElement('div');
+          card.className = 'gh-card';
+          card.innerHTML =
+            '<div class="gh-card-row">' +
+              '<a href="' + esc(p.htmlUrl) + '" target="_blank" rel="noopener noreferrer" style="color:var(--text);font-weight:600;font-size:12.5px;text-decoration:none">#' + p.number + ' ' + esc(p.title) + '</a>' +
+              '<button class="btn btn-sm btn-success" data-act="merge">✓ Merge</button>' +
+            '</div>' +
+            '<div style="font-size:11px;color:var(--text-soft)">' + esc(p.head) + ' → ' + esc(p.base) + ' · @' + esc(p.author) + '</div>';
+          card.querySelector('[data-act="merge"]').addEventListener('click', async () => {
+            if (!confirm('Слить PR #' + p.number + '?')) return;
+            try {
+              await api('/api/github/pr', { method: 'POST', body: { action: 'merge', number: p.number } });
+              ghNotify('✓ PR #' + p.number + ' успешно слит!');
+              loadGithubDetails();
+            } catch (err) { ghNotify('✗ ' + err.message, true); }
+          });
+          prBox.appendChild(card);
+        }
+      }
+
+      // Issues
+      isBox.innerHTML = '';
+      if (d.issuesError) {
+        isBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">' + esc(d.issuesError) + '</div>';
+      } else if (!d.issues?.length) {
+        isBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">Открытых Issues нет</div>';
+      } else {
+        for (const i of d.issues) {
+          const card = document.createElement('div');
+          card.className = 'gh-card';
+          card.innerHTML =
+            '<div class="gh-card-row">' +
+              '<a href="' + esc(i.htmlUrl) + '" target="_blank" rel="noopener noreferrer" style="color:var(--text);font-weight:600;font-size:12.5px;text-decoration:none">#' + i.number + ' ' + esc(i.title) + '</a>' +
+              '<button class="btn btn-sm" data-act="close">Закрыть</button>' +
+            '</div>' +
+            '<div style="font-size:11px;color:var(--text-soft)">@' + esc(i.author) + (i.labels?.length ? ' · ' + esc(i.labels.join(', ')) : '') + '</div>';
+          card.querySelector('[data-act="close"]').addEventListener('click', async () => {
+            try {
+              await api('/api/github/issue', { method: 'POST', body: { action: 'close', number: i.number } });
+              ghNotify('✓ Issue #' + i.number + ' закрыта');
+              loadGithubDetails();
+            } catch (err) { ghNotify('✗ ' + err.message, true); }
+          });
+          isBox.appendChild(card);
+        }
+      }
+
+      // Actions runs
+      rBox.innerHTML = '';
+      if (d.runsError) {
+        rBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">' + esc(d.runsError) + '</div>';
+      } else if (!d.runs?.length) {
+        rBox.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">Запусков GitHub Actions пока нет</div>';
+      } else {
+        for (const r of d.runs) {
+          const pillCls = r.conclusion === 'success' ? 'green' : r.conclusion === 'failure' ? 'yellow' : 'blue';
+          const card = document.createElement('div');
+          card.className = 'gh-card';
+          card.innerHTML =
+            '<div class="gh-card-row">' +
+              '<a href="' + esc(r.htmlUrl) + '" target="_blank" rel="noopener noreferrer" style="color:var(--text);font-weight:600;font-size:12.5px;text-decoration:none">' + esc(r.name) + '</a>' +
+              '<span class="pill ' + pillCls + '">' + esc(r.conclusion || r.status) + '</span>' +
+            '</div>' +
+            '<div style="font-size:11px;color:var(--text-soft)">⎇ ' + esc(r.branch) + ' · ' + esc(r.title) + '</div>';
+          rBox.appendChild(card);
+        }
+      }
+    } catch (err) {
+      ghNotify('✗ ' + err.message, true);
+    }
+  }
+
+  document.getElementById('ghRefreshAll').addEventListener('click', () => { ghNotify(''); loadGithubStatus(true); });
+  document.getElementById('ghRepoSearch').addEventListener('input', renderGithubReposList);
+  document.getElementById('ghAuthBtn').addEventListener('click', async () => {
+    const tok = document.getElementById('ghTokenInput').value.trim();
+    if (!tok) return;
+    ghNotify('Проверка токена GitHub...');
+    try {
+      const res = await api('/api/github/auth', { method: 'POST', body: { token: tok } });
+      document.getElementById('ghTokenInput').value = '';
+      renderGithubDrawer(res.github);
+      loadGithubRepos();
+      ghNotify('✓ Аккаунт @' + res.user.login + ' подключён!');
+    } catch (err) { ghNotify('✗ ' + err.message, true); }
+  });
+  document.getElementById('ghCliAuthBtn').addEventListener('click', async () => {
+    ghNotify('Поиск авторизации gh CLI...');
+    try {
+      const res = await api('/api/github/auth', { method: 'POST', body: { fromGhCli: true } });
+      renderGithubDrawer(res.github);
+      loadGithubRepos();
+      ghNotify('✓ Подхвачен аккаунт @' + res.user.login + ' из gh CLI!');
+    } catch (err) { ghNotify('✗ ' + err.message, true); }
+  });
+  document.getElementById('ghLogoutBtn').addEventListener('click', async () => {
+    const res = await api('/api/github/logout', { method: 'POST', body: {} });
+    S.ghRepos = [];
+    renderGithubDrawer(res.github);
+    ghNotify('Вы вышли из аккаунта GitHub.');
+  });
+  document.getElementById('ghCloneBtn').addEventListener('click', () => {
+    const v = document.getElementById('ghCloneInput').value.trim();
+    if (v) connectGithubRepo(v);
+  });
+  document.getElementById('ghToggleCreateRepo').addEventListener('click', () => {
+    const f = document.getElementById('ghCreateRepoForm');
+    f.style.display = f.style.display === 'none' ? 'flex' : 'none';
+  });
+  document.getElementById('ghCreateRepoBtn').addEventListener('click', async () => {
+    const name = document.getElementById('ghNewRepoName').value.trim();
+    if (!name) return;
+    ghNotify('Создание репозитория ' + name + '...');
+    try {
+      const res = await api('/api/github/create-repo', {
+        method: 'POST',
+        body: {
+          name,
+          description: document.getElementById('ghNewRepoDesc').value.trim(),
+          isPrivate: document.getElementById('ghNewRepoPrivate').checked,
+        },
+      });
+      document.getElementById('ghNewRepoName').value = '';
+      document.getElementById('ghCreateRepoForm').style.display = 'none';
+      renderGithubDrawer(res.github);
+      await loadState(false);
+      loadGithubRepos();
+      ghNotify('✓ Репозиторий ' + res.repo.fullName + ' создан и подключён!');
+    } catch (err) { ghNotify('✗ ' + err.message, true); }
+  });
+  document.getElementById('ghBranchSelect').addEventListener('change', async (e) => {
+    try {
+      const res = await api('/api/github/git', { method: 'POST', body: { action: 'checkout', branch: e.target.value } });
+      renderGithubDrawer(res.github);
+      ghNotify('✓ Ветка переключена: ' + e.target.value);
+    } catch (err) { ghNotify('✗ ' + err.message, true); loadGithubStatus(false); }
+  });
+  document.getElementById('ghToggleNewBranch').addEventListener('click', () => {
+    const r = document.getElementById('ghNewBranchRow');
+    r.style.display = r.style.display === 'none' ? 'flex' : 'none';
+  });
+  document.getElementById('ghCreateBranchBtn').addEventListener('click', async () => {
+    const b = document.getElementById('ghNewBranchInput').value.trim();
+    if (!b) return;
+    try {
+      const res = await api('/api/github/git', { method: 'POST', body: { action: 'create_branch', branch: b } });
+      document.getElementById('ghNewBranchInput').value = '';
+      document.getElementById('ghNewBranchRow').style.display = 'none';
+      renderGithubDrawer(res.github);
+      ghNotify('✓ Создана и выбрана ветка: ' + b);
+    } catch (err) { ghNotify('✗ ' + err.message, true); }
+  });
+  document.getElementById('ghPullBtn').addEventListener('click', async () => {
+    ghNotify('Выполняю git pull...');
+    try {
+      const res = await api('/api/github/git', { method: 'POST', body: { action: 'pull' } });
+      renderGithubDrawer(res.github);
+      ghNotify('✓ Pull выполнен: ' + (res.result?.output || '').split('\\n')[0]);
+    } catch (err) { ghNotify('✗ ' + err.message, true); }
+  });
+  document.getElementById('ghPushBtn').addEventListener('click', async () => {
+    ghNotify('Выполняю git push...');
+    try {
+      const res = await api('/api/github/git', { method: 'POST', body: { action: 'push' } });
+      renderGithubDrawer(res.github);
+      ghNotify('✓ Push выполнен успешно!');
+    } catch (err) { ghNotify('✗ ' + err.message, true); }
+  });
+  document.getElementById('ghDiffBtn').addEventListener('click', async () => {
+    const pre = document.getElementById('ghDiffOut');
+    if (pre.style.display !== 'none') { pre.style.display = 'none'; return; }
+    try {
+      const res = await api('/api/github/git', { method: 'POST', body: { action: 'diff' } });
+      pre.textContent = res.result?.diff || '(нет изменений)';
+      pre.style.display = 'block';
+    } catch (err) { ghNotify('✗ ' + err.message, true); }
+  });
+  const doCommit = async (andPush) => {
+    const msg = document.getElementById('ghCommitMsg').value.trim();
+    if (!msg) { ghNotify('Введите сообщение коммита.', true); return; }
+    ghNotify(andPush ? 'Коммит и отправка на GitHub...' : 'Создание коммита...');
+    try {
+      const res = await api('/api/github/git', { method: 'POST', body: { action: 'commit', message: msg, push: andPush } });
+      document.getElementById('ghCommitMsg').value = '';
+      renderGithubDrawer(res.github);
+      ghNotify(andPush ? '✓ Изменения закоммичены и отправлены на GitHub!' : '✓ Коммит создан!');
+    } catch (err) { ghNotify('✗ ' + err.message, true); }
+  };
+  document.getElementById('ghCommitBtn').addEventListener('click', () => doCommit(false));
+  document.getElementById('ghCommitPushBtn').addEventListener('click', () => doCommit(true));
+  document.getElementById('ghToggleNewPr').addEventListener('click', () => {
+    const f = document.getElementById('ghNewPrForm');
+    f.style.display = f.style.display === 'none' ? 'flex' : 'none';
+  });
+  document.getElementById('ghCreatePrBtn').addEventListener('click', async () => {
+    const title = document.getElementById('ghPrTitle').value.trim();
+    const base = document.getElementById('ghPrBase').value.trim() || 'main';
+    const body = document.getElementById('ghPrBody').value.trim();
+    try {
+      const res = await api('/api/github/pr', { method: 'POST', body: { action: 'create', title, base, body } });
+      document.getElementById('ghPrTitle').value = '';
+      document.getElementById('ghPrBody').value = '';
+      document.getElementById('ghNewPrForm').style.display = 'none';
+      ghNotify('✓ Создан Pull Request #' + res.pr.number);
+      loadGithubDetails();
+    } catch (err) { ghNotify('✗ ' + err.message, true); }
+  });
+  document.getElementById('ghToggleNewIssue').addEventListener('click', () => {
+    const f = document.getElementById('ghNewIssueForm');
+    f.style.display = f.style.display === 'none' ? 'flex' : 'none';
+  });
+  document.getElementById('ghCreateIssueBtn').addEventListener('click', async () => {
+    const title = document.getElementById('ghIssueTitle').value.trim();
+    const body = document.getElementById('ghIssueBody').value.trim();
+    if (!title) return;
+    try {
+      const res = await api('/api/github/issue', { method: 'POST', body: { action: 'create', title, body } });
+      document.getElementById('ghIssueTitle').value = '';
+      document.getElementById('ghIssueBody').value = '';
+      document.getElementById('ghNewIssueForm').style.display = 'none';
+      ghNotify('✓ Создана Issue #' + res.issue.number);
+      loadGithubDetails();
+    } catch (err) { ghNotify('✗ ' + err.message, true); }
+  });
+  document.getElementById('ghReloadDetailsBtn').addEventListener('click', loadGithubDetails);
+
   function renderBrowserDrawer(br) {
     S.browser = br || { running: false };
     document.getElementById('btnDrawerBrowser').classList.toggle('has-live', Boolean(S.browser.running));
@@ -2157,6 +2870,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     S.activeSessionId = s.activeSessionId;
     S.activeMessages = s.activeMessages || [];
     S.browser = s.browser || { running: false };
+    S.github = s.github || null;
 
     renderChrome();
     renderTabs();
@@ -2172,6 +2886,10 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 
   function renderChrome() {
     document.getElementById('btnDrawerBrowser').classList.toggle('has-live', Boolean(S.browser?.running));
+    document.getElementById('btnDrawerGithub').classList.toggle(
+      'has-live',
+      Boolean(S.github?.authenticated || S.github?.isGitRepo || (S.github?.connectedCount || 0) > 0)
+    );
     // Bottom-left model badge
     const mName = !S.connected
       ? 'Ollama не запущена'
@@ -2181,9 +2899,10 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     document.getElementById('modelNameFoot').textContent = mName;
     document.getElementById('modelSq').textContent = S.activeModel ? S.activeModel.name[0].toUpperCase() : '!';
 
-    // Bottom-right clickable workspace path
-    document.getElementById('btnPathTrigger').textContent = S.workspaceDir || '';
-    document.getElementById('btnPathTrigger').title = S.workspaceDir || '';
+    // Bottom-right clickable workspace path (with git branch indicator when inside a GitHub/Git repo)
+    const ghBranch = S.github?.isGitRepo && S.github?.branch ? ' [⎇ ' + S.github.branch + ']' : '';
+    document.getElementById('btnPathTrigger').textContent = (S.workspaceDir || '') + ghBranch;
+    document.getElementById('btnPathTrigger').title = (S.workspaceDir || '') + (S.github?.repo ? ' (' + S.github.repo + ')' : '');
 
     // Top permission pill
     const pNames = {
@@ -2534,13 +3253,13 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     const icons = {
       create_folder: '📁', write_file: '📄', edit_file: '✏️', move_file: '➜',
       copy_file: '❐', delete_file: '🗑', read_file: '📖', list_files: '📂',
-      search_files: '🔎', run_command: '💻', browser: '🌐',
+      search_files: '🔎', run_command: '💻', browser: '🌐', github: '🐙',
     };
     const names = {
       create_folder: 'Папка создана', write_file: 'Файл записан', edit_file: 'Файл изменён',
       move_file: 'Перемещено', copy_file: 'Скопировано', delete_file: 'Удалено',
       read_file: 'Прочитан файл', list_files: 'Список файлов', search_files: 'Поиск', run_command: 'Команда ПК',
-      browser: 'Браузер',
+      browser: 'Браузер', github: 'GitHub',
     };
     const brActionIcons = {
       open: '🌐', search: '🔎', snapshot: '📄', click: '🖱', hover: '👆', type: '⌨',
@@ -2551,14 +3270,16 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     const card = document.createElement('div');
     card.className = 'tool-card' + (result.denied ? ' warn' : !result.ok ? ' err' : '');
     const isBr = call.name === 'browser';
+    const isGh = call.name === 'github';
     const brSub = result.browserAction || call.arguments?.action || '';
+    const ghSub = result.githubAction || call.arguments?.action || '';
     const icon = isBr ? (brActionIcons[brSub] || '🌐') : (icons[call.name] || '🛠');
-    const title = isBr ? (preview?.summary || result.displayPath || 'Браузер') : (names[call.name] || call.name);
-    const badge = isBr ? ('browser:' + (brSub || 'act')) : call.name;
+    const title = isBr || isGh ? (preview?.summary || result.displayPath || (isGh ? 'GitHub' : 'Браузер')) : (names[call.name] || call.name);
+    const badge = isBr ? ('browser:' + (brSub || 'act')) : isGh ? ('github:' + (ghSub || 'status')) : call.name;
     const p = isBr
       ? (result.browserUrl || preview?.url || result.fullPath || '')
       : (result.fullPath || preview?.targetPath || preview?.displayPath || '');
-    const out = call.name === 'run_command' ? (result.output || '') : String(result.output || '').split('\\n')[0];
+    const out = call.name === 'run_command' || isGh ? (result.output || '') : String(result.output || '').split('\\n')[0];
 
     let diffHtml = '';
     if (result.ok && result.diff?.lines?.length) {
@@ -2670,6 +3391,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   // --- Interactive / Commands & @ Context Popovers ---
   const SLASH_CMDS = [
     { cmd: '/new', desc: 'Новая сессия чата', run: () => createNewSession() },
+    { cmd: '/github', desc: 'Подключить GitHub репозиторий и управлять проектами (🐙)', run: () => openGithubDrawer() },
     { cmd: '/imagine', desc: 'Студия локальной генерации изображений (🎨)', run: () => openImagineDrawer() },
     { cmd: '/library', desc: 'Библиотека моделей (Abliterated, Код, Vision, Фото)', run: () => openPullModal('all') },
     { cmd: '/browser', desc: 'Открыть панель управления браузером (🌐)', run: () => openBrowserDrawer() },
@@ -2866,7 +3588,13 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
             document.getElementById('btnDrawerBrowser').classList.toggle('has-live', Boolean(d.browser.running));
             if (document.getElementById('drawerBrowser').classList.contains('open')) loadBrowserStatus();
           }
-          if (typeof d.undoCount === 'number') { S.undoCount = d.undoCount; renderChrome(); }
+          if (d.workspaceDir) S.workspaceDir = d.workspaceDir;
+          if (d.github) {
+            S.github = d.github;
+            if (document.getElementById('drawerGithub').classList.contains('open')) loadGithubStatus(false);
+          }
+          if (typeof d.undoCount === 'number') S.undoCount = d.undoCount;
+          renderChrome();
           const parts = [
             '<span class="sp-hi">⚡ ' + (Number(m.tokPerSec) || 0).toFixed(1) + ' ток/с</span>',
             (m.evalCount || 0) + ' ток.',
