@@ -1,0 +1,28 @@
+{
+  "name": "ollama-code",
+  "version": "1.0.0",
+  "description": "Быстрый локальный AI-кодер по типу OpenCode для моделей Ollama (3B–10B) с автопоиском моделей, запросом прав доступа и скоростью консоли",
+  "type": "module",
+  "main": "src/cli.js",
+  "bin": {
+    "ollama-code": "bin/ollamacode.js",
+    "ollamacode": "bin/ollamacode.js"
+  },
+  "scripts": {
+    "start": "node bin/ollamacode.js",
+    "test": "node --test test/run-tests.js test/e2e-cli.test.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "ollama",
+    "opencode",
+    "ai",
+    "coding-agent",
+    "cli",
+    "local-llm",
+    "3b-10b"
+  ],
+  "license": "MIT"
+}
