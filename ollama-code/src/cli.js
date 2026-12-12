@@ -44,7 +44,7 @@ import {
   setTheme,
 } from './ui.js';
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 
 const SLASH_COMMANDS = [
   '/help',

@@ -192,7 +192,7 @@ export async function startWebServer({
     });
   const ghMgr = github || new GitHubManager();
   const tools = new ToolExecutor({ permissions, undoManager: undo, browser, github: ghMgr, storage: store, mcp: mcpMgr });
-  const imgGen = imageGen || new ImageGenManager();
+  const imgGen = imageGen || new ImageGenManager({ ...(storageDir ? { baseDir: storageDir } : {}), telemetry });
   const voiceMgr = voice || new VoiceManager();
 
   // Auto-connect any saved MCP servers in background
@@ -432,6 +432,38 @@ export async function startWebServer({
         return;
       }
 
+      // GET /api/imagegen/hardware — detect CPU, RAM, all GPUs & recommended resource profile
+      if (req.method === 'GET' && pathname === '/api/imagegen/hardware') {
+        const hardware = await imgGen.detectHardwareProfile();
+        sendJson(res, 200, { ok: true, hardware, settings: imgGen.getSettings() });
+        return;
+      }
+
+      // POST /api/imagegen/settings — save engine choice & CPU/RAM/VRAM resource sliders
+      if (req.method === 'POST' && pathname === '/api/imagegen/settings') {
+        const body = await readJsonBody(req);
+        const settings = imgGen.saveSettings(body || {});
+        const st = await imgGen.getStatus();
+        st.gallery = (st.gallery || []).map((g) => ({
+          ...g,
+          imageUrl: `/api/imagegen/file/${encodeURIComponent(g.id)}?token=${sessionToken}`,
+        }));
+        sendJson(res, 200, { ok: true, settings, imageGen: st });
+        return;
+      }
+
+      // POST /api/imagegen/auto-config — 1-click auto-tune sliders & backend for user's PC hardware
+      if (req.method === 'POST' && pathname === '/api/imagegen/auto-config') {
+        const out = await imgGen.applyHardwareAutoConfig();
+        const st = await imgGen.getStatus();
+        st.gallery = (st.gallery || []).map((g) => ({
+          ...g,
+          imageUrl: `/api/imagegen/file/${encodeURIComponent(g.id)}?token=${sessionToken}`,
+        }));
+        sendJson(res, 200, { ok: true, ...out, imageGen: st });
+        return;
+      }
+
       // POST /api/imagegen/install-engine — SSE download & extract stable-diffusion.cpp
       if (req.method === 'POST' && pathname === '/api/imagegen/install-engine') {
         const body = await readJsonBody(req);
@@ -548,13 +580,22 @@ export async function startWebServer({
             steps: body.steps,
             cfg: body.cfg ?? body.cfgScale,
             seed: body.seed,
+            settingsOverride: body.settings && typeof body.settings === 'object' ? body.settings : null,
+            onBeforeGpuGen: async () => {
+              if (!client || typeof client.listRunningModels !== 'function') return;
+              const running = await client.listRunningModels().catch(() => []);
+              for (const rm of running) {
+                const name = rm.name || rm.model;
+                if (name) await client.unloadModel(name).catch(() => {});
+              }
+            },
             onProgress: (ev) => sendSse(res, 'progress', ev),
             signal: ctrl.signal,
           });
           out.imageUrl = `/api/imagegen/file/${encodeURIComponent(out.id)}?token=${sessionToken}`;
           sendSse(res, 'done', out);
         } catch (err) {
-          sendSse(res, 'error', { message: err.message });
+          sendSse(res, 'error', { message: err.message, diagnosis: err.diagnosis || null });
         } finally {
           if (!res.writableEnded) res.end();
         }

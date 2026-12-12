@@ -1161,6 +1161,65 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   }
   .mcp-out-box.show { display: block; }
 
+  /* Image Studio Hardware & Resource Sliders */
+  .ig-hw-box {
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    border-radius: 10px;
+    padding: 10px 11px;
+    display: flex; flex-direction: column; gap: 6px;
+    font-size: 11.5px;
+  }
+  .ig-hw-strip {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 9px; border-radius: 9px;
+    background: var(--surface-2); border: 1px solid var(--border);
+    font-size: 11.5px; color: var(--text-muted);
+  }
+  .ig-slider-row {
+    display: flex; flex-direction: column; gap: 4px;
+    padding: 8px 10px; border-radius: 9px;
+    background: var(--surface-2); border: 1px solid var(--border);
+  }
+  .ig-slider-head {
+    display: flex; justify-content: space-between; align-items: center; gap: 6px;
+    font-size: 12px; font-weight: 500;
+  }
+  .ig-slider-val {
+    font-size: 11.5px; color: var(--accent); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .ig-slider-row input[type="range"] {
+    width: 100%; accent-color: var(--accent); cursor: pointer;
+  }
+  .ig-preset-bar {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+  }
+  .ig-est-box {
+    border: 1px solid var(--border); background: var(--bg); border-radius: 9px;
+    padding: 8px 10px; font-size: 11.5px; display: flex; flex-direction: column; gap: 4px;
+  }
+  .ig-est-box.warn { border-color: var(--warning); background: rgba(251, 191, 36, 0.08); }
+  .ig-err-helper {
+    border: 1px solid rgba(248, 113, 113, 0.45);
+    background: rgba(248, 113, 113, 0.08);
+    border-radius: 10px;
+    padding: 9px 10px;
+    display: none; flex-direction: column; gap: 7px;
+    font-size: 11.5px; line-height: 1.45;
+  }
+  .ig-err-helper.show { display: flex; }
+  .ig-variant-grid {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px;
+  }
+  .ig-variant-btn {
+    border: 1px solid var(--border); background: var(--surface-2); border-radius: 8px;
+    padding: 7px 8px; text-align: left; cursor: pointer; color: var(--text);
+    display: flex; flex-direction: column; gap: 2px; font-size: 11.5px;
+    transition: border-color .14s, background .14s;
+  }
+  .ig-variant-btn:hover { border-color: var(--accent); background: var(--surface-hover); }
+  .ig-variant-btn.installed { border-color: rgba(74, 222, 128, 0.45); }
+
   /* Floating Scroll-to-Bottom Button */
   .scroll-bottom-btn {
     position: fixed;
@@ -1862,85 +1921,316 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 </aside>
 
 <!-- RIGHT DRAWER (🎨 Local Uncensored Image Generation Studio) -->
-<aside class="drawer right" id="drawerImagine" style="width:410px">
+<aside class="drawer right" id="drawerImagine" style="width:455px">
   <div class="drawer-head">
     <span>🎨 Генерация изображений</span>
-    <button class="tb-icon" id="closeImagine">✕</button>
+    <div style="display:flex;gap:6px;align-items:center">
+      <button class="btn btn-sm" id="igOpenLibBtn">+ Модели</button>
+      <button class="tb-icon" id="closeImagine">✕</button>
+    </div>
   </div>
-  <div class="drawer-body">
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-      <span class="pill" id="igEnginePill">Проверка движка...</span>
-      <button class="btn btn-sm" id="igOpenLibBtn">+ Скачать модели</button>
-    </div>
-
-    <!-- One-click engine installer when stable-diffusion.cpp is not yet installed -->
-    <div id="igInstallBox" style="display:none;border:1px solid var(--border-strong);border-radius:10px;padding:10px;background:var(--bg);flex-direction:column;gap:8px">
-      <div style="font-size:12px;color:var(--text);font-weight:600">Локальный движок (без Python и ограничений)</div>
-      <div style="font-size:11.5px;color:var(--text-muted);line-height:1.4">
-        Скачайте <code>stable-diffusion.cpp</code> в 1 клик (работает на Windows / Linux / macOS прямо на вашей видеокарте Vulkan или процессоре CPU), либо запустите Forge / Automatic1111 на порту 7860.
+  <div class="studio-tabs" style="padding:10px 14px 0">
+    <button class="studio-tab active" data-ig-tab="gen">✨ Генерация</button>
+    <button class="studio-tab" data-ig-tab="config">⚙️ Движок и Ресурсы</button>
+  </div>
+  <div class="drawer-body" style="padding-top:10px">
+    <!-- TAB 1: GENERATION -->
+    <div id="igPaneGen" style="display:flex;flex-direction:column;gap:10px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <span class="pill" id="igEnginePill">Проверка движка...</span>
+        <button class="btn btn-sm" id="igOpenConfigQuickBtn">⚙️ Настроить ресурсы</button>
       </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap">
-        <button class="btn btn-sm btn-primary" id="igInstallVulkan">⬇ Установить Vulkan GPU (~31 МБ)</button>
-        <button class="btn btn-sm" id="igInstallCpu">⬇ Только CPU (~19 МБ)</button>
+
+      <div class="ig-hw-strip" id="igHwQuickStrip">
+        <span id="igHwQuickText">Определение железа ПК...</span>
+        <span class="ig-slider-val" id="igQuickEstText">—</span>
       </div>
-    </div>
 
-    <div>
-      <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Локальная модель (.safetensors / .gguf)</div>
-      <select class="select" id="igModelSelect"></select>
-    </div>
+      <!-- One-click engine installer when stable-diffusion.cpp is not yet installed -->
+      <div id="igInstallBox" style="display:none;border:1px solid var(--border-strong);border-radius:10px;padding:10px;background:var(--bg);flex-direction:column;gap:8px">
+        <div style="font-size:12px;color:var(--text);font-weight:600">Локальный движок не установлен</div>
+        <div style="font-size:11.5px;color:var(--text-muted);line-height:1.4">
+          Выберите сборку под вашу видеокарту (Vulkan — AMD/Intel/NVIDIA, CUDA 12 — NVIDIA, CPU — без видеодрайвера) или укажите Forge / ComfyUI во вкладке «⚙️ Движок и Ресурсы».
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn btn-sm btn-primary" id="igInstallVulkan">🎮 Vulkan GPU</button>
+          <button class="btn btn-sm" id="igInstallCudaQuick">🟢 CUDA 12 (NVIDIA)</button>
+          <button class="btn btn-sm" id="igInstallCpu">🖥️ CPU (~19 МБ)</button>
+        </div>
+      </div>
 
-    <div>
-      <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Промпт (описание изображения, лучше на англ.)</div>
-      <textarea class="input" id="igPrompt" rows="3" placeholder="cinematic portrait of a cyberpunk samurai in neon rain, 8k, photorealistic, sharp focus" style="resize:vertical"></textarea>
-    </div>
-
-    <div>
-      <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Негативный промпт (что исключить)</div>
-      <input class="input" id="igNegPrompt" value="blurry, lowres, bad anatomy, worst quality, watermark, deformed" />
-    </div>
-
-    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px">
       <div>
-        <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Размер</div>
-        <select class="select" id="igSize">
-          <option value="512x512">512×512</option>
-          <option value="512x768">512×768</option>
-          <option value="768x512">768×512</option>
-          <option value="1024x1024">1024×1024</option>
-          <option value="832x1216">832×1216</option>
-        </select>
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Локальная модель (.safetensors / .gguf)</div>
+        <select class="select" id="igModelSelect"></select>
       </div>
+
       <div>
-        <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Шаги</div>
-        <input class="input" id="igSteps" type="number" min="1" max="80" value="20" />
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Промпт (описание изображения, лучше на англ.)</div>
+        <textarea class="input" id="igPrompt" rows="3" placeholder="cinematic portrait of a cyberpunk samurai in neon rain, 8k, photorealistic, sharp focus" style="resize:vertical"></textarea>
       </div>
+
       <div>
-        <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">CFG / Сид</div>
-        <div style="display:flex;gap:4px">
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Негативный промпт (что исключить)</div>
+        <input class="input" id="igNegPrompt" value="blurry, lowres, bad anatomy, worst quality, watermark, deformed" />
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px">
+        <div>
+          <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Размер</div>
+          <select class="select" id="igSize">
+            <option value="512x512" selected>512×512</option>
+            <option value="512x768">512×768</option>
+            <option value="768x512">768×512</option>
+            <option value="768x768">768×768</option>
+            <option value="1024x1024">1024×1024</option>
+            <option value="832x1216">832×1216</option>
+          </select>
+        </div>
+        <div>
+          <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Шаги</div>
+          <input class="input" id="igSteps" type="number" min="1" max="80" value="20" />
+        </div>
+        <div>
+          <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">CFG</div>
           <input class="input" id="igCfg" type="number" step="0.5" min="1" max="20" value="7" title="CFG Scale" />
         </div>
       </div>
+
+      <div style="display:flex;gap:6px;align-items:center">
+        <input class="input" id="igSeed" type="number" value="-1" placeholder="Seed (-1 = случайный)" style="max-width:130px" title="Seed (-1 = случайный)" />
+        <button class="btn btn-primary" id="igGenBtn" style="flex:1">✨ Сгенерировать</button>
+      </div>
+
+      <div id="igProgWrap" style="display:none;flex-direction:column;gap:5px">
+        <div style="font-size:11.5px;color:var(--text-muted)" id="igProgTxt">Генерация...</div>
+        <div class="progress-track"><div class="progress-fill" id="igProgBar"></div></div>
+      </div>
+
+      <div class="ig-err-helper" id="igErrorHelper">
+        <div style="font-weight:600;color:var(--danger)" id="igErrTitle">Ошибка генерации</div>
+        <div id="igErrMsg" style="color:var(--text)"></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn btn-sm btn-primary" id="igFixLowVramBtn">🛡️ Эконом VRAM (Offload + Q8)</button>
+          <button class="btn btn-sm" id="igFixCpuBtn">🖥️ На CPU</button>
+          <button class="btn btn-sm" id="igFixConfigBtn">⚙️ Настройки</button>
+        </div>
+      </div>
+
+      <div class="section-lbl">
+        <span>Галерея (<span id="igCount">0</span>)</span>
+        <div style="display:flex;gap:4px">
+          <button class="btn btn-sm btn-danger" id="igClearBtn" style="display:none" title="Удалить все сгенерированные изображения">🗑 Очистить</button>
+          <button class="btn btn-sm" id="igRefreshBtn" title="Обновить галерею">↻</button>
+        </div>
+      </div>
+      <div class="ig-gallery" id="igGallery"></div>
     </div>
 
-    <div style="display:flex;gap:6px;align-items:center">
-      <input class="input" id="igSeed" type="number" value="-1" placeholder="Seed (-1 = случайный)" style="max-width:130px" title="Seed (-1 = случайный)" />
-      <button class="btn btn-primary" id="igGenBtn" style="flex:1">✨ Сгенерировать</button>
-    </div>
+    <!-- TAB 2: HARDWARE, BACKEND & RESOURCE SLIDERS -->
+    <div id="igPaneConfig" style="display:none;flex-direction:column;gap:10px">
+      <!-- Auto-detected PC hardware card -->
+      <div class="ig-hw-box" id="igHwCard">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+          <span style="font-weight:600;font-size:12.5px">💻 Характеристики вашего ПК</span>
+          <div style="display:flex;gap:4px">
+            <button class="btn btn-sm" id="igHwRescanBtn" title="Повторно просканировать CPU, RAM и GPU">↻</button>
+            <button class="btn btn-sm btn-primary" id="igAutoTuneBtn">✨ Автонастройка</button>
+          </div>
+        </div>
+        <div id="igHwDetails" style="color:var(--text-muted);line-height:1.5">Определение процессора, ОЗУ и видеокарт...</div>
+        <div id="igHwRecBadge" style="color:var(--accent);font-size:11.5px"></div>
+      </div>
 
-    <div id="igProgWrap" style="display:none;flex-direction:column;gap:5px">
-      <div style="font-size:11.5px;color:var(--text-muted)" id="igProgTxt">Генерация...</div>
-      <div class="progress-track"><div class="progress-fill" id="igProgBar"></div></div>
-    </div>
+      <!-- Backend / Generation Engine selector -->
+      <div>
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">🔧 Чем генерировать изображения (движок)</div>
+        <select class="select" id="igBackendSelect">
+          <option value="auto">⚡ Автовыбор (под ваш ПК)</option>
+          <option value="vulkan">🎮 Vulkan GPU (AMD / Intel / NVIDIA)</option>
+          <option value="cuda12">🟢 CUDA 12 GPU (NVIDIA — быстрее и стабильнее)</option>
+          <option value="rocm">🔴 ROCm GPU (AMD)</option>
+          <option value="cpu">🖥️ CPU (Процессор — без видеодрайвера)</option>
+          <option value="a1111">🌐 WebUI Forge / Automatic1111 (API)</option>
+          <option value="comfyui">🧩 ComfyUI (API)</option>
+          <option value="openai_api">🔌 Локальный OpenAI Image API</option>
+        </select>
+      </div>
 
-    <div class="section-lbl">
-      <span>Галерея (<span id="igCount">0</span>)</span>
-      <div style="display:flex;gap:4px">
-        <button class="btn btn-sm btn-danger" id="igClearBtn" style="display:none" title="Удалить все сгенерированные изображения">🗑 Очистить</button>
-        <button class="btn btn-sm" id="igRefreshBtn" title="Обновить галерею">↻</button>
+      <!-- GPU Device selector -->
+      <div id="igGpuSelectRow">
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">🎯 Видеокарта (если их несколько — выберите дискретную!)</div>
+        <select class="select" id="igGpuSelect"><option value="0">GPU 0 (авто)</option></select>
+      </div>
+
+      <!-- External API URLs -->
+      <div id="igExternalUrlBox" style="display:none;flex-direction:column;gap:8px;padding:9px 10px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2)">
+        <div id="igA1111UrlWrap" style="display:none">
+          <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">URL WebUI Forge / Automatic1111 (запущен с --api)</div>
+          <input class="input" id="igA1111Url" value="http://127.0.0.1:7860" placeholder="http://127.0.0.1:7860" />
+        </div>
+        <div id="igComfyUrlWrap" style="display:none">
+          <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">URL ComfyUI</div>
+          <input class="input" id="igComfyUrl" value="http://127.0.0.1:8188" placeholder="http://127.0.0.1:8188" />
+        </div>
+        <div id="igOpenaiUrlWrap" style="display:none;flex-direction:column;gap:6px">
+          <div style="font-size:11px;color:var(--text-soft)">URL OpenAI-совместимого Image API</div>
+          <input class="input" id="igOpenaiUrl" value="http://127.0.0.1:8080/v1/images/generations" placeholder="http://127.0.0.1:8080/v1/images/generations" />
+          <input class="input" id="igOpenaiModel" placeholder="Имя модели (необязательно)" />
+        </div>
+      </div>
+
+      <!-- 1-click engine installers (all 4 coexist!) -->
+      <div>
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:4px">📦 Встроенные движки (можно установить несколько и переключать)</div>
+        <div class="ig-variant-grid">
+          <button class="ig-variant-btn" id="igInstallVarVulkan" data-install-variant="vulkan">
+            <strong>🎮 Vulkan GPU</strong>
+            <span style="font-size:11px;color:var(--text-muted)" id="igVarStatusVulkan">Проверка...</span>
+          </button>
+          <button class="ig-variant-btn" id="igInstallVarCuda" data-install-variant="cuda12">
+            <strong>🟢 CUDA 12 (NVIDIA)</strong>
+            <span style="font-size:11px;color:var(--text-muted)" id="igVarStatusCuda">Проверка...</span>
+          </button>
+          <button class="ig-variant-btn" id="igInstallVarCpu" data-install-variant="cpu">
+            <strong>🖥️ CPU (Процессор)</strong>
+            <span style="font-size:11px;color:var(--text-muted)" id="igVarStatusCpu">Проверка...</span>
+          </button>
+          <button class="ig-variant-btn" id="igInstallVarRocm" data-install-variant="rocm">
+            <strong>🔴 ROCm (AMD)</strong>
+            <span style="font-size:11px;color:var(--text-muted)" id="igVarStatusRocm">Проверка...</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="igCfgProgWrap" style="display:none;flex-direction:column;gap:5px">
+        <div style="font-size:11.5px;color:var(--text-muted)" id="igCfgProgTxt">Установка...</div>
+        <div class="progress-track"><div class="progress-fill" id="igCfgProgBar"></div></div>
+      </div>
+
+      <!-- Quick Resource Presets -->
+      <div>
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:4px">⚡ Быстрые профили нагрузки</div>
+        <div class="ig-preset-bar">
+          <button class="btn btn-sm" data-ig-preset="safe">🛡 Эконом</button>
+          <button class="btn btn-sm" data-ig-preset="balanced">⚖️ Баланс</button>
+          <button class="btn btn-sm" data-ig-preset="max">🚀 Макс.</button>
+          <button class="btn btn-sm" data-ig-preset="cpu">🖥️ CPU</button>
+        </div>
+      </div>
+
+      <!-- Interactive Resource Sliders -->
+      <div class="ig-slider-row">
+        <div class="ig-slider-head">
+          <span>🎮 Лимит GPU / Видеопамять (VRAM)</span>
+          <span class="ig-slider-val" id="igVramVal">70%</span>
+        </div>
+        <input type="range" id="igVramSlider" min="0" max="100" step="5" value="70" />
+        <div style="font-size:11px;color:var(--text-muted)" id="igVramHint">0% = только CPU · ≤45% = выгрузка в RAM + Q8 · &gt;75% = макс. скорость GPU</div>
+      </div>
+
+      <div class="ig-slider-row">
+        <div class="ig-slider-head">
+          <span>🧮 Потоки процессора (CPU)</span>
+          <span class="ig-slider-val" id="igCpuVal">4 / 8</span>
+        </div>
+        <input type="range" id="igCpuSlider" min="1" max="16" step="1" value="4" />
+      </div>
+
+      <div class="ig-slider-row">
+        <div class="ig-slider-head">
+          <span>🧠 Бюджет оперативной памяти (RAM)</span>
+          <span class="ig-slider-val" id="igRamVal">70%</span>
+        </div>
+        <input type="range" id="igRamSlider" min="20" max="95" step="5" value="70" />
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+        <div>
+          <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Сжатие весов (RAM/VRAM)</div>
+          <select class="select" id="igQuantSelect">
+            <option value="auto">Авто (по ползунку)</option>
+            <option value="f16">FP16 (оригинал)</option>
+            <option value="q8_0">Q8_0 (−42% памяти)</option>
+            <option value="q5_0">Q5_0 (−56% памяти)</option>
+            <option value="q4_k">Q4_K (−64% памяти)</option>
+          </select>
+        </div>
+        <div>
+          <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Семплер</div>
+          <select class="select" id="igSamplerSelect">
+            <option value="euler_a">Euler a (универсал)</option>
+            <option value="euler">Euler</option>
+            <option value="dpm++2m">DPM++ 2M</option>
+            <option value="dpm++2s_a">DPM++ 2S a</option>
+            <option value="lcm">LCM (быстрый)</option>
+            <option value="heun">Heun</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Live Real-time Resource Forecast -->
+      <div class="ig-est-box" id="igEstBox">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <span style="font-weight:600">📊 Прогноз потребления</span>
+          <span class="ig-slider-val" id="igEstNumbers">VRAM ~— · RAM ~—</span>
+        </div>
+        <div style="color:var(--text-muted)" id="igEstFlags">Активные оптимизации: Flash Attention, VAE Tiling</div>
+        <div id="igEstWarn" style="color:var(--warning);display:none"></div>
+      </div>
+
+      <!-- Advanced memory & stability switches -->
+      <details style="border:1px solid var(--border);border-radius:10px;padding:8px 10px;background:var(--surface-2)">
+        <summary style="cursor:pointer;font-size:12px;font-weight:500">🛡️ Тонкие флаги стабильности и памяти</summary>
+        <div style="display:flex;flex-direction:column;gap:7px;margin-top:8px;font-size:12px">
+          <label style="display:flex;align-items:center;gap:7px;cursor:pointer">
+            <input type="checkbox" id="igFlagFa" checked />
+            <span>Flash Attention (<code>--diffusion-fa</code>) — в 2–4× меньше буфер VRAM</span>
+          </label>
+          <label style="display:flex;align-items:center;gap:7px;cursor:pointer">
+            <input type="checkbox" id="igFlagTiling" checked />
+            <span>VAE Tiling (<code>--vae-tiling</code>) — декодирование плитками</span>
+          </label>
+          <label style="display:flex;align-items:center;gap:7px;cursor:pointer">
+            <input type="checkbox" id="igFlagUnloadOllama" checked />
+            <span>Выгружать LLM Ollama из VRAM перед генерацией</span>
+          </label>
+          <label style="display:flex;align-items:center;gap:7px;cursor:pointer">
+            <input type="checkbox" id="igFlagAutoFallback" checked />
+            <span>Авто-спасение при вылете (эконом VRAM → CPU)</span>
+          </label>
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:2px">
+            <div>
+              <div style="font-size:10.5px;color:var(--text-soft);margin-bottom:2px">Offload в RAM</div>
+              <select class="select" id="igFlagOffload">
+                <option value="auto">Авто</option>
+                <option value="on">Вкл</option>
+                <option value="off">Выкл</option>
+              </select>
+            </div>
+            <div>
+              <div style="font-size:10.5px;color:var(--text-soft);margin-bottom:2px">CLIP на CPU</div>
+              <select class="select" id="igFlagClipCpu">
+                <option value="auto">Авто</option>
+                <option value="on">Вкл</option>
+                <option value="off">Выкл</option>
+              </select>
+            </div>
+            <div>
+              <div style="font-size:10.5px;color:var(--text-soft);margin-bottom:2px">VAE на CPU</div>
+              <select class="select" id="igFlagVaeCpu">
+                <option value="auto">Авто</option>
+                <option value="on">Вкл</option>
+                <option value="off">Выкл</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-primary" id="igSaveConfigBtn" style="flex:1">💾 Сохранить и вернуться к генерации</button>
       </div>
     </div>
-    <div class="ig-gallery" id="igGallery"></div>
   </div>
 </aside>
 
@@ -3145,19 +3435,224 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     }
   }
 
-  // --- Local Uncensored Image Generation Studio (🎨 Right Drawer) ---
-  function openImagineDrawer() {
+  // --- Local Uncensored Image Generation Studio (🎨 Right Drawer, v1.4.0) ---
+  function switchImagineTab(tab = 'gen') {
+    const isCfg = tab === 'config';
+    document.querySelectorAll('[data-ig-tab]').forEach((b) => b.classList.toggle('active', b.dataset.igTab === tab));
+    document.getElementById('igPaneGen').style.display = isCfg ? 'none' : 'flex';
+    document.getElementById('igPaneConfig').style.display = isCfg ? 'flex' : 'none';
+  }
+  document.querySelectorAll('[data-ig-tab]').forEach((b) => {
+    b.addEventListener('click', () => switchImagineTab(b.dataset.igTab));
+  });
+  document.getElementById('igOpenConfigQuickBtn').addEventListener('click', () => switchImagineTab('config'));
+  document.getElementById('igFixConfigBtn').addEventListener('click', () => switchImagineTab('config'));
+
+  function openImagineDrawer(tab = 'gen') {
     const isOpen = document.getElementById('drawerImagine').classList.contains('open');
     closeDrawers();
     if (!isOpen) {
       document.getElementById('drawerImagine').classList.add('open');
       document.getElementById('drawerBackdrop').classList.add('show');
       document.getElementById('btnDrawerImagine').classList.add('active');
+      switchImagineTab(tab);
       loadImageGenStatus();
     }
   }
-  document.getElementById('btnDrawerImagine').addEventListener('click', openImagineDrawer);
-  document.getElementById('dlImagine').addEventListener('click', () => { closeDrawers(); openImagineDrawer(); });
+  document.getElementById('btnDrawerImagine').addEventListener('click', () => openImagineDrawer('gen'));
+  document.getElementById('dlImagine').addEventListener('click', () => { closeDrawers(); openImagineDrawer('gen'); });
+
+  function readImagineConfigFromForm() {
+    const tri = (id) => {
+      const v = document.getElementById(id).value;
+      return v === 'on' ? true : v === 'off' ? false : null;
+    };
+    return {
+      backend: document.getElementById('igBackendSelect').value || 'auto',
+      gpuDeviceIndex: Number(document.getElementById('igGpuSelect').value) || 0,
+      a1111Url: document.getElementById('igA1111Url').value.trim(),
+      comfyUrl: document.getElementById('igComfyUrl').value.trim(),
+      openaiImageUrl: document.getElementById('igOpenaiUrl').value.trim(),
+      openaiImageModel: document.getElementById('igOpenaiModel').value.trim(),
+      vramLimitPct: Number(document.getElementById('igVramSlider').value),
+      cpuThreads: Number(document.getElementById('igCpuSlider').value) || 4,
+      ramLimitPct: Number(document.getElementById('igRamSlider').value) || 70,
+      quantType: document.getElementById('igQuantSelect').value || 'auto',
+      sampler: document.getElementById('igSamplerSelect').value || 'euler_a',
+      diffusionFa: document.getElementById('igFlagFa').checked,
+      vaeTiling: document.getElementById('igFlagTiling').checked,
+      unloadOllamaBeforeGen: document.getElementById('igFlagUnloadOllama').checked,
+      autoFallbackOnError: document.getElementById('igFlagAutoFallback').checked,
+      offloadToCpu: tri('igFlagOffload'),
+      clipOnCpu: tri('igFlagClipCpu'),
+      vaeOnCpu: tri('igFlagVaeCpu'),
+    };
+  }
+
+  function updateImagineBackendFieldVisibility() {
+    const b = document.getElementById('igBackendSelect').value;
+    const isExt = b === 'a1111' || b === 'comfyui' || b === 'openai_api';
+    document.getElementById('igExternalUrlBox').style.display = isExt ? 'flex' : 'none';
+    document.getElementById('igA1111UrlWrap').style.display = b === 'a1111' ? 'block' : 'none';
+    document.getElementById('igComfyUrlWrap').style.display = b === 'comfyui' ? 'block' : 'none';
+    document.getElementById('igOpenaiUrlWrap').style.display = b === 'openai_api' ? 'flex' : 'none';
+    document.getElementById('igGpuSelectRow').style.display = (b === 'cpu' || isExt) ? 'none' : 'block';
+  }
+
+  function updateImagineResourcePreview() {
+    const hw = S.imageGen?.hardware || { cpuCores: 4, ramTotalGb: 8, vramGb: 0, primaryGpu: null };
+    const cfg = readImagineConfigFromForm();
+    const totalVram = Number(hw.vramGb) || 0;
+    const totalRam = Number(hw.ramTotalGb) || 8;
+    const cores = Math.max(1, Number(hw.cpuCores) || 4);
+
+    // Slider labels
+    const vramBudgetGb = totalVram > 0 ? ((totalVram * cfg.vramLimitPct) / 100).toFixed(1) : '0.0';
+    document.getElementById('igVramVal').textContent =
+      cfg.vramLimitPct === 0
+        ? '0% (CPU)'
+        : cfg.vramLimitPct + '%' + (totalVram > 0 ? ' (' + vramBudgetGb + ' / ' + totalVram + ' ГБ)' : '');
+    const cpuPct = Math.round((cfg.cpuThreads / cores) * 100);
+    document.getElementById('igCpuVal').textContent = cfg.cpuThreads + ' / ' + cores + ' (' + cpuPct + '%)';
+    const ramBudgetGb = ((totalRam * cfg.ramLimitPct) / 100).toFixed(1);
+    document.getElementById('igRamVal').textContent = cfg.ramLimitPct + '% (' + ramBudgetGb + ' / ' + totalRam + ' ГБ)';
+
+    // Live resource estimation matching backend formula
+    const [w, h] = String(document.getElementById('igSize').value || '512x512').split('x').map(Number);
+    const selFile = document.getElementById('igModelSelect').value;
+    const modInfo = (S.imageGen?.installedModels || []).find((m) => m.filename === selFile);
+    const isSdxl = (modInfo?.arch === 'sdxl') || w >= 1024 || h >= 1024;
+    const isCpu = cfg.backend === 'cpu' || cfg.vramLimitPct === 0 || (!hw.primaryGpu && cfg.backend === 'auto');
+    const budgetNum = Number(vramBudgetGb) || 0;
+    const autoLow = !isCpu && (cfg.vramLimitPct <= 45 || (budgetNum > 0 && budgetNum <= 3.8));
+    const autoMed = !isCpu && !autoLow && (cfg.vramLimitPct <= 72 || (budgetNum > 0 && budgetNum <= 6.5));
+    const offload = cfg.offloadToCpu !== null ? cfg.offloadToCpu : (autoLow || (isSdxl && autoMed));
+    const clipCpu = cfg.clipOnCpu !== null ? cfg.clipOnCpu : (autoLow || autoMed);
+    const vaeCpu = cfg.vaeOnCpu !== null ? cfg.vaeOnCpu : autoLow;
+    let quant = cfg.quantType;
+    if (quant === 'auto') quant = isCpu ? (totalRam >= 14 ? 'q8_0' : 'q4_k') : (autoLow ? 'q8_0' : 'f16');
+
+    const qMul = quant === 'q4_k' ? 0.36 : quant === 'q5_0' ? 0.44 : quant === 'q8_0' ? 0.58 : 1.0;
+    const baseW = (isSdxl ? 6.2 : 2.0) * qMul;
+    const pxF = Math.max(0.5, (w * h) / (512 * 512));
+    const graphGb = (isSdxl ? 1.4 : 0.95) * Math.min(2.2, Math.sqrt(pxF)) * (cfg.diffusionFa ? 0.35 : 1.0);
+    const vaeGb = (cfg.vaeTiling ? 0.25 : 0.85) * Math.min(2.0, pxF * 0.5);
+    const clipGb = isSdxl ? 1.3 : 0.45;
+    const estVram = isCpu ? 0 : Number(((offload ? baseW * 0.28 : baseW) + graphGb + (vaeCpu ? 0 : vaeGb) + (clipCpu ? 0 : clipGb)).toFixed(1));
+    const estRam = isCpu
+      ? Number((baseW + graphGb + vaeGb + clipGb + 0.5).toFixed(1))
+      : Number(((offload ? baseW * 0.9 : baseW * 0.25) + (vaeCpu ? vaeGb : 0) + (clipCpu ? clipGb : 0) + 0.7).toFixed(1));
+
+    const flags = [];
+    if (cfg.diffusionFa) flags.push('FlashAttn');
+    if (cfg.vaeTiling) flags.push('VAE-Tiling');
+    if (!isCpu && offload) flags.push('Offload→RAM');
+    if (!isCpu && clipCpu) flags.push('CLIP→CPU');
+    if (!isCpu && vaeCpu) flags.push('VAE→CPU');
+    flags.push(quant.toUpperCase());
+
+    document.getElementById('igEstNumbers').textContent = 'VRAM ~' + estVram + ' ГБ · RAM ~' + estRam + ' ГБ';
+    document.getElementById('igEstFlags').textContent = 'Режим: ' + (isCpu ? 'CPU · ' : 'GPU · ') + flags.join(' · ');
+
+    const warnEl = document.getElementById('igEstWarn');
+    const estBox = document.getElementById('igEstBox');
+    let warnMsg = '';
+    if (!isCpu && totalVram > 0 && estVram > totalVram * 0.92) {
+      warnMsg = '⚠ Прогноз VRAM (~' + estVram + ' ГБ) близок к пределу видеокарты (' + totalVram + ' ГБ). Уменьшите ползунок GPU или размер картинки.';
+    } else if (estRam > totalRam * 0.88) {
+      warnMsg = '⚠ Прогноз RAM (~' + estRam + ' ГБ) близок к пределу ОЗУ (' + totalRam + ' ГБ). Выберите сжатие Q8_0 или Q4_K.';
+    }
+    warnEl.style.display = warnMsg ? 'block' : 'none';
+    warnEl.textContent = warnMsg;
+    estBox.classList.toggle('warn', Boolean(warnMsg));
+
+    // Also update compact strip on Tab 1
+    const bLabelMap = { auto: 'Авто', vulkan: 'Vulkan', cuda12: 'CUDA 12', rocm: 'ROCm', cpu: 'CPU', a1111: 'Forge/A1111', comfyui: 'ComfyUI', openai_api: 'Image API' };
+    const gpuName = hw.primaryGpu ? hw.primaryGpu.name + (totalVram > 0 ? ' (' + totalVram + ' ГБ)' : '') : 'CPU (' + cores + ' пот.)';
+    document.getElementById('igHwQuickText').textContent = (bLabelMap[cfg.backend] || cfg.backend) + ' · ' + gpuName;
+    document.getElementById('igQuickEstText').textContent = (isCpu ? 'RAM ~' + estRam + ' ГБ' : 'VRAM ~' + estVram + ' ГБ') + ' · ' + cfg.cpuThreads + ' пот.';
+  }
+
+  function populateImagineConfigForm(ig) {
+    const hw = ig?.hardware || {};
+    const cfg = ig?.settings || {};
+    const variants = ig?.installedVariants || {};
+
+    // Hardware details card
+    const cores = Math.max(1, Number(hw.cpuCores) || 4);
+    const gpuLines = (hw.gpus && hw.gpus.length > 0)
+      ? hw.gpus.map((g) => '• GPU ' + g.index + ': <strong>' + esc(g.name) + '</strong>' + (g.vramTotalMb ? ' (' + (g.vramTotalMb / 1024).toFixed(1) + ' ГБ VRAM)' : '') + (g.integrated ? ' [встроенная]' : '')).join('<br>')
+      : '• Видеокарта с поддержкой ускорения не обнаружена (доступен CPU-движок)';
+    document.getElementById('igHwDetails').innerHTML =
+      '<div><strong>CPU:</strong> ' + esc(hw.cpuModel || 'CPU') + ' (' + cores + ' потоков)</div>' +
+      '<div><strong>RAM:</strong> ' + (hw.ramFreeGb ?? '?') + ' ГБ свободно из ' + (hw.ramTotalGb ?? '?') + ' ГБ</div>' +
+      '<div><strong>GPU:</strong><br>' + gpuLines + '</div>';
+    document.getElementById('igHwRecBadge').textContent = hw.summary ? '💡 ' + hw.summary : '';
+
+    // GPU selector dropdown
+    const gpuSel = document.getElementById('igGpuSelect');
+    gpuSel.innerHTML = '';
+    if (hw.gpus && hw.gpus.length > 0) {
+      for (const g of hw.gpus) {
+        const opt = document.createElement('option');
+        opt.value = String(g.index);
+        opt.textContent = 'GPU ' + g.index + ': ' + g.name + (g.vramTotalMb ? ' (' + (g.vramTotalMb / 1024).toFixed(1) + ' ГБ)' : '') + (g.integrated ? ' [встроенная]' : ' [дискретная]');
+        gpuSel.appendChild(opt);
+      }
+    } else {
+      const opt = document.createElement('option');
+      opt.value = '0';
+      opt.textContent = 'GPU 0 (авто)';
+      gpuSel.appendChild(opt);
+    }
+
+    // Variant installer badges
+    const setVarUi = (btnId, lblId, isInst, sizeHint) => {
+      const btn = document.getElementById(btnId);
+      const lbl = document.getElementById(lblId);
+      if (!btn || !lbl) return;
+      btn.classList.toggle('installed', Boolean(isInst));
+      lbl.textContent = isInst ? '✓ Установлен (переустановить)' : '⬇ Установить (' + sizeHint + ')';
+      lbl.style.color = isInst ? 'var(--success)' : 'var(--text-muted)';
+    };
+    setVarUi('igInstallVarVulkan', 'igVarStatusVulkan', variants.vulkan, '~28 МБ');
+    setVarUi('igInstallVarCuda', 'igVarStatusCuda', variants.cuda12, '~45 МБ');
+    setVarUi('igInstallVarCpu', 'igVarStatusCpu', variants.cpu, '~19 МБ');
+    setVarUi('igInstallVarRocm', 'igVarStatusRocm', variants.rocm, '~35 МБ');
+
+    // Fill form inputs from saved settings
+    document.getElementById('igBackendSelect').value = cfg.backend || 'auto';
+    if ([...gpuSel.options].some((o) => o.value === String(cfg.gpuDeviceIndex ?? 0))) {
+      gpuSel.value = String(cfg.gpuDeviceIndex ?? 0);
+    }
+    document.getElementById('igA1111Url').value = cfg.a1111Url || 'http://127.0.0.1:7860';
+    document.getElementById('igComfyUrl').value = cfg.comfyUrl || 'http://127.0.0.1:8188';
+    document.getElementById('igOpenaiUrl').value = cfg.openaiImageUrl || 'http://127.0.0.1:8080/v1/images/generations';
+    document.getElementById('igOpenaiModel').value = cfg.openaiImageModel || '';
+
+    const cpuSlider = document.getElementById('igCpuSlider');
+    cpuSlider.max = String(cores);
+    cpuSlider.value = String(Math.min(cores, Math.max(1, Number(cfg.cpuThreads) || Math.round(cores * 0.75))));
+    document.getElementById('igVramSlider').value = String(cfg.vramLimitPct ?? 70);
+    document.getElementById('igRamSlider').value = String(cfg.ramLimitPct ?? 70);
+    document.getElementById('igQuantSelect').value = cfg.quantType || 'auto';
+    document.getElementById('igSamplerSelect').value = cfg.sampler || 'euler_a';
+
+    document.getElementById('igFlagFa').checked = cfg.diffusionFa !== false;
+    document.getElementById('igFlagTiling').checked = cfg.vaeTiling !== false;
+    document.getElementById('igFlagUnloadOllama').checked = cfg.unloadOllamaBeforeGen !== false;
+    document.getElementById('igFlagAutoFallback').checked = cfg.autoFallbackOnError !== false;
+
+    const setTri = (id, val) => {
+      document.getElementById(id).value = val === true ? 'on' : val === false ? 'off' : 'auto';
+    };
+    setTri('igFlagOffload', cfg.offloadToCpu);
+    setTri('igFlagClipCpu', cfg.clipOnCpu);
+    setTri('igFlagVaeCpu', cfg.vaeOnCpu);
+
+    updateImagineBackendFieldVisibility();
+    updateImagineResourcePreview();
+  }
 
   function renderImageStudio(ig) {
     S.imageGen = ig || null;
@@ -3170,17 +3665,29 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 
     const hasSd = ig?.engine === 'sd-cpp';
     const hasWebui = ig?.engine === 'a1111';
-    const hasEngine = hasSd || hasWebui;
+    const hasComfy = ig?.engine === 'comfyui';
+    const chosenB = ig?.settings?.backend || 'auto';
+    const hasEngine = hasSd || hasWebui || hasComfy || chosenB === 'openai_api';
     const models = ig?.installedModels || [];
-    btnTop.classList.toggle('has-live', hasEngine && models.length > 0);
+    const instVars = ig?.installedVariants || {};
+    const instList = Object.entries(instVars).filter(([, v]) => v).map(([k]) => k.toUpperCase());
+    btnTop.classList.toggle('has-live', hasEngine && (models.length > 0 || hasWebui || hasComfy || chosenB === 'openai_api'));
 
     if (hasSd) {
       pill.className = 'pill green';
-      pill.textContent = '● stable-diffusion.cpp готов';
+      pill.textContent = '● sd.cpp готов' + (instList.length ? ' (' + instList.join(', ') + ')' : '');
       installBox.style.display = 'none';
     } else if (hasWebui) {
       pill.className = 'pill green';
       pill.textContent = '● Forge / A1111 активен';
+      installBox.style.display = 'none';
+    } else if (hasComfy) {
+      pill.className = 'pill green';
+      pill.textContent = '● ComfyUI активен';
+      installBox.style.display = 'none';
+    } else if (chosenB === 'openai_api') {
+      pill.className = 'pill green';
+      pill.textContent = '● Внешний Image API';
       installBox.style.display = 'none';
     } else {
       pill.className = 'pill yellow';
@@ -3188,11 +3695,10 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       installBox.style.display = 'flex';
     }
 
-    // Also update library banner if open
     const libSub = document.getElementById('libIgEngineSub');
     if (libSub) {
       libSub.textContent = hasSd
-        ? ' ✓ установлен (stable-diffusion.cpp готов к генерации)'
+        ? ' ✓ установлен (' + (instList.join(', ') || 'stable-diffusion.cpp') + ')'
         : hasWebui
           ? ' ✓ активен локальный WebUI (порт 7860)'
           : ' не установлен — нажмите кнопку справа для 1-клик установки';
@@ -3203,7 +3709,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     if (models.length === 0) {
       const opt = document.createElement('option');
       opt.value = '';
-      opt.textContent = 'Нет скачанных моделей — нажмите «+ Скачать модели»';
+      opt.textContent = 'Нет скачанных моделей — нажмите «+ Модели»';
       sel.appendChild(opt);
     } else {
       for (const m of models) {
@@ -3214,6 +3720,8 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       }
       if (prevVal && models.some((m) => m.filename === prevVal)) sel.value = prevVal;
     }
+
+    populateImagineConfigForm(ig);
 
     const imgs = ig?.gallery || [];
     cnt.textContent = String(imgs.length);
@@ -3227,10 +3735,11 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         const imgUrl = item.imageUrl || ('/api/imagegen/file/' + encodeURIComponent(item.id) + '?token=' + encodeURIComponent(TOKEN));
         const card = document.createElement('div');
         card.className = 'ig-card';
+        const metaTip = (item.prompt || '') + (item.backendUsed ? ' [' + item.backendUsed + ']' : '');
         card.innerHTML =
-          '<img src="' + esc(imgUrl) + '" alt="' + esc(item.prompt || '') + '" title="' + esc(item.prompt || '') + '" />' +
+          '<img src="' + esc(imgUrl) + '" alt="' + esc(item.prompt || '') + '" title="' + esc(metaTip) + '" />' +
           '<div class="ig-card-foot">' +
-            '<span class="ig-card-prompt" title="' + esc(item.prompt || '') + '">' + esc(item.prompt || item.id) + '</span>' +
+            '<span class="ig-card-prompt" title="' + esc(metaTip) + '">' + esc(item.prompt || item.id) + '</span>' +
             '<div style="display:flex;gap:3px;flex-shrink:0">' +
               '<button class="btn btn-sm" data-ig-act="attach" style="padding:2px 6px;font-size:10.5px" title="Прикрепить в чат">📎</button>' +
               '<button class="btn btn-sm btn-danger" data-ig-act="delete" style="padding:2px 6px;font-size:10.5px" title="Удалить картинку">🗑</button>' +
@@ -3242,6 +3751,79 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         gallery.appendChild(card);
       }
     }
+  }
+
+  async function saveImagineSettings(patch = null, returnToGen = false) {
+    const payload = patch || readImagineConfigFromForm();
+    try {
+      const res = await api('/api/imagegen/settings', { method: 'POST', body: payload });
+      if (res.imageGen) renderImageStudio(res.imageGen);
+      if (returnToGen) switchImagineTab('gen');
+      return res;
+    } catch (err) {
+      alert('Не удалось сохранить настройки: ' + err.message);
+      return null;
+    }
+  }
+
+  async function autoTuneImagineHardware() {
+    const btn = document.getElementById('igAutoTuneBtn');
+    btn.disabled = true;
+    try {
+      const res = await api('/api/imagegen/auto-config', { method: 'POST', body: {} });
+      if (res.imageGen) renderImageStudio(res.imageGen);
+      const badge = document.getElementById('igHwRecBadge');
+      if (badge && res.hardware) {
+        badge.textContent = '✓ Применено: ' + res.hardware.profileName + ' — ' + res.hardware.summary;
+      }
+    } catch (err) {
+      alert('Ошибка автонастройки: ' + err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function applyImaginePreset(preset) {
+    const cores = Math.max(1, Number(S.imageGen?.hardware?.cpuCores) || 4);
+    if (preset === 'safe') {
+      document.getElementById('igVramSlider').value = '35';
+      document.getElementById('igCpuSlider').value = String(Math.max(1, Math.round(cores * 0.6)));
+      document.getElementById('igRamSlider').value = '65';
+      document.getElementById('igQuantSelect').value = 'q8_0';
+      document.getElementById('igFlagFa').checked = true;
+      document.getElementById('igFlagTiling').checked = true;
+      document.getElementById('igFlagOffload').value = 'on';
+      document.getElementById('igFlagClipCpu').value = 'on';
+      document.getElementById('igFlagVaeCpu').value = 'on';
+    } else if (preset === 'balanced') {
+      document.getElementById('igVramSlider').value = '70';
+      document.getElementById('igCpuSlider').value = String(Math.max(1, Math.round(cores * 0.75)));
+      document.getElementById('igRamSlider').value = '75';
+      document.getElementById('igQuantSelect').value = 'auto';
+      document.getElementById('igFlagFa').checked = true;
+      document.getElementById('igFlagTiling').checked = true;
+      document.getElementById('igFlagOffload').value = 'auto';
+      document.getElementById('igFlagClipCpu').value = 'auto';
+      document.getElementById('igFlagVaeCpu').value = 'auto';
+    } else if (preset === 'max') {
+      document.getElementById('igVramSlider').value = '95';
+      document.getElementById('igCpuSlider').value = String(cores);
+      document.getElementById('igRamSlider').value = '90';
+      document.getElementById('igQuantSelect').value = 'f16';
+      document.getElementById('igFlagFa').checked = true;
+      document.getElementById('igFlagTiling').checked = false;
+      document.getElementById('igFlagOffload').value = 'off';
+      document.getElementById('igFlagClipCpu').value = 'off';
+      document.getElementById('igFlagVaeCpu').value = 'off';
+    } else if (preset === 'cpu') {
+      document.getElementById('igBackendSelect').value = 'cpu';
+      document.getElementById('igVramSlider').value = '0';
+      document.getElementById('igCpuSlider').value = String(Math.max(1, Math.round(cores * 0.85)));
+      document.getElementById('igRamSlider').value = '75';
+      document.getElementById('igQuantSelect').value = 'q8_0';
+    }
+    updateImagineBackendFieldVisibility();
+    updateImagineResourcePreview();
   }
 
   async function deleteGeneratedImage(id) {
@@ -3278,11 +3860,12 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 
   async function installImageEngine(variant = 'vulkan', targetWrap = 'ig') {
     const isLib = targetWrap === 'lib';
-    const w = document.getElementById(isLib ? 'pullProgWrap' : 'igProgWrap');
-    const t = document.getElementById(isLib ? 'pullProgTxt' : 'igProgTxt');
-    const b = document.getElementById(isLib ? 'pullProgBar' : 'igProgBar');
+    const isCfg = targetWrap === 'cfg';
+    const w = document.getElementById(isLib ? 'pullProgWrap' : isCfg ? 'igCfgProgWrap' : 'igProgWrap');
+    const t = document.getElementById(isLib ? 'pullProgTxt' : isCfg ? 'igCfgProgTxt' : 'igProgTxt');
+    const b = document.getElementById(isLib ? 'pullProgBar' : isCfg ? 'igCfgProgBar' : 'igProgBar');
     w.style.display = 'flex';
-    t.textContent = 'Подготовка загрузки stable-diffusion.cpp (' + variant + ')...';
+    t.textContent = 'Подготовка загрузки stable-diffusion.cpp (' + variant.toUpperCase() + ')...';
     b.style.width = '5%';
     try {
       await readSseStream('/api/imagegen/install-engine', { variant }, (ev, d) => {
@@ -3291,7 +3874,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
           t.textContent = d.status || 'Установка...';
         } else if (ev === 'done') {
           b.style.width = '100%';
-          t.textContent = '✓ Движок ' + (d.release || d.asset || 'stable-diffusion.cpp') + ' установлен!';
+          t.textContent = '✓ Движок ' + (d.variant || variant).toUpperCase() + ' установлен!';
         } else if (ev === 'error') {
           t.textContent = '✗ ' + (d.message || 'Ошибка установки');
         }
@@ -3351,6 +3934,15 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     }
   }
 
+  function showImagineErrorHelper(message, diagnosis = null) {
+    const box = document.getElementById('igErrorHelper');
+    document.getElementById('igErrTitle').textContent = diagnosis?.shortTitle || 'Ошибка генерации изображения';
+    document.getElementById('igErrMsg').textContent = message || 'Неизвестная ошибка';
+    const hasCpu = Boolean(S.imageGen?.installedVariants?.cpu);
+    document.getElementById('igFixCpuBtn').textContent = hasCpu ? '🖥️ Переключить на CPU' : '⬇ Установить CPU-движок';
+    box.classList.add('show');
+  }
+
   async function generateLocalImage() {
     const prompt = document.getElementById('igPrompt').value.trim();
     if (!prompt) { alert('Введите описание (промпт) изображения.'); return; }
@@ -3365,6 +3957,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     const w = document.getElementById('igProgWrap');
     const t = document.getElementById('igProgTxt');
     const b = document.getElementById('igProgBar');
+    document.getElementById('igErrorHelper').classList.remove('show');
     btn.disabled = true;
     w.style.display = 'flex';
     b.style.width = '5%';
@@ -3379,35 +3972,74 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
           t.textContent = d.status || 'Генерация...';
         } else if (ev === 'done') {
           b.style.width = '100%';
-          t.textContent = '✓ Готово за ' + ((d.elapsedMs || 0) / 1000).toFixed(1) + 'с!';
+          t.textContent = '✓ Готово за ' + ((d.elapsedMs || 0) / 1000).toFixed(1) + 'с' + (d.backendUsed ? ' (' + d.backendUsed + ')' : '') + '!';
         } else if (ev === 'error') {
-          t.textContent = '✗ ' + (d.message || 'Ошибка генерации');
+          t.textContent = '✗ ' + (d.diagnosis?.shortTitle || d.message || 'Ошибка генерации');
+          showImagineErrorHelper(d.message, d.diagnosis || null);
         }
       });
       await loadImageGenStatus();
     } catch (err) {
       t.textContent = '✗ ' + err.message;
+      showImagineErrorHelper(err.message, null);
     } finally {
       btn.disabled = false;
     }
   }
 
   document.getElementById('igInstallVulkan').addEventListener('click', () => installImageEngine('vulkan', 'ig'));
+  document.getElementById('igInstallCudaQuick').addEventListener('click', () => installImageEngine('cuda12', 'ig'));
   document.getElementById('igInstallCpu').addEventListener('click', () => installImageEngine('cpu', 'ig'));
+  document.querySelectorAll('[data-install-variant]').forEach((btn) => {
+    btn.addEventListener('click', () => installImageEngine(btn.dataset.installVariant, 'cfg'));
+  });
+  document.querySelectorAll('[data-ig-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => applyImaginePreset(btn.dataset.igPreset));
+  });
+  ['igBackendSelect', 'igGpuSelect', 'igVramSlider', 'igCpuSlider', 'igRamSlider', 'igQuantSelect', 'igSamplerSelect', 'igFlagFa', 'igFlagTiling', 'igFlagOffload', 'igFlagClipCpu', 'igFlagVaeCpu', 'igSize'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('input', () => { updateImagineBackendFieldVisibility(); updateImagineResourcePreview(); });
+    el.addEventListener('change', () => { updateImagineBackendFieldVisibility(); updateImagineResourcePreview(); });
+  });
+  document.getElementById('igSaveConfigBtn').addEventListener('click', () => saveImagineSettings(null, true));
+  document.getElementById('igAutoTuneBtn').addEventListener('click', autoTuneImagineHardware);
+  document.getElementById('igHwRescanBtn').addEventListener('click', loadImageGenStatus);
+
+  document.getElementById('igFixLowVramBtn').addEventListener('click', async () => {
+    applyImaginePreset('safe');
+    await saveImagineSettings(null, false);
+    document.getElementById('igSize').value = '512x512';
+    document.getElementById('igErrorHelper').classList.remove('show');
+    generateLocalImage();
+  });
+  document.getElementById('igFixCpuBtn').addEventListener('click', async () => {
+    const hasCpu = Boolean(S.imageGen?.installedVariants?.cpu);
+    if (!hasCpu) {
+      await installImageEngine('cpu', 'ig');
+    }
+    applyImaginePreset('cpu');
+    await saveImagineSettings(null, false);
+    document.getElementById('igErrorHelper').classList.remove('show');
+    generateLocalImage();
+  });
+
   document.getElementById('igOpenLibBtn').addEventListener('click', () => { closeDrawers(); openPullModal('image-gen'); });
   document.getElementById('igGenBtn').addEventListener('click', generateLocalImage);
   document.getElementById('igRefreshBtn').addEventListener('click', loadImageGenStatus);
   document.getElementById('igModelSelect').addEventListener('change', (e) => {
     const fn = e.target.value;
     const info = (S.imageGen?.installedModels || []).find((m) => m.filename === fn);
-    if (!info) return;
-    if (info.width && info.height) {
-      const sz = info.width + 'x' + info.height;
-      const sel = document.getElementById('igSize');
-      if ([...sel.options].some((o) => o.value === sz)) sel.value = sz;
+    if (info) {
+      if (info.width && info.height) {
+        const sz = info.width + 'x' + info.height;
+        const sel = document.getElementById('igSize');
+        if ([...sel.options].some((o) => o.value === sz)) sel.value = sz;
+      }
+      if (info.steps) document.getElementById('igSteps').value = info.steps;
+      if (info.cfg) document.getElementById('igCfg').value = info.cfg;
     }
-    if (info.steps) document.getElementById('igSteps').value = info.steps;
-    if (info.cfg) document.getElementById('igCfg').value = info.cfg;
+    updateImagineResourcePreview();
   });
 
   // --- GitHub Repositories & Full Project Control Drawer ---

@@ -49,7 +49,7 @@ import {
 import { buildWebUiHtml } from '../src/web-ui.js';
 import { startWebServer } from '../src/web-server.js';
 import { AppStorage, exportSessionContent } from '../src/storage.js';
-import { SystemTelemetry } from '../src/telemetry.js';
+import { SystemTelemetry, detectGpuVendor, isIntegratedGpuName, mergeDetectedGpus } from '../src/telemetry.js';
 import { MCP_PRESETS, McpManager, discoverExternalMcpConfigs } from '../src/mcp.js';
 import {
   IMAGE_GEN_MODELS,
@@ -73,8 +73,13 @@ import {
 } from '../src/voice.js';
 import {
   ImageGenManager,
+  buildHardwareRecommendation,
+  buildSdCliArgs,
+  diagnoseSdError,
+  estimateResourceUsage,
   extractZipBufferToDir,
   selectSdReleaseAsset,
+  stripAnsiAndControl,
 } from '../src/image-gen.js';
 import {
   StreamingMarkdownRenderer,
@@ -3272,6 +3277,312 @@ describe('20. MCP Hub Web API (/api/mcp/*) & Minimalist Web UI v1.3.0 Audit', ()
       assert.ok(html.includes('id="mcpServersList"'));
       assert.ok(html.includes('id="mcpJsonInput"'));
       assert.ok(html.includes('id="mcpAddCustomBtn"'));
+
+      const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(scriptMatch);
+      assert.doesNotThrow(() => new Function(scriptMatch[1]));
+      const bodyPart = html.slice(0, html.indexOf('<script>'));
+      const htmlIds = new Set([...bodyPart.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+      const jsRefs = [...scriptMatch[1].matchAll(/getElementById\('([^']+)'\)/g)].map((m) => m[1]);
+      const missingIds = [...new Set(jsRefs.filter((id) => !htmlIds.has(id)))];
+      assert.deepEqual(missingIds, [], `Missing HTML element IDs referenced in JS: ${missingIds.join(', ')}`);
+    } finally {
+      await web.close();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+// =========================================================================
+// Suite 21: v1.4.0 Image Generation Crash Fixes, Multi-GPU Hardware & Resource Sliders
+// =========================================================================
+describe('Suite 21: v1.4.0 ImageGen Hardware Detection, Resource Sliders & Crash Auto-Recovery', () => {
+  it('strips ANSI control garbage and diagnoses Vulkan0 OOM & 0xC0000409 driver crashes cleanly', () => {
+    const dirty = '\x1b[s\x1b[K |#####| 191/686 - 1018.42it/s\r\n_reserve_n_impl: failed to allocate Vulkan0 buffer of size 1168954372';
+    const cleaned = stripAnsiAndControl(dirty);
+    assert.ok(!cleaned.includes('\x1b'), 'Must remove ESC sequences');
+    assert.ok(!cleaned.includes('|#####|'), 'Must remove ASCII progress bar noise');
+    assert.ok(cleaned.includes('failed to allocate Vulkan0 buffer'));
+
+    const diagOom = diagnoseSdError(1, dirty, { backend: 'vulkan', hasCpuFallback: true });
+    assert.equal(diagOom.category, 'vram_oom');
+    assert.equal(diagOom.retryableWithLowVram, true);
+    assert.equal(diagOom.retryableWithCpu, true);
+    assert.match(diagOom.shortTitle, /VRAM.*1\.09 ГБ/i);
+
+    const diagCrash = diagnoseSdError(3221226505, 'loading 686/1131 tensors', { backend: 'vulkan', hasCpuFallback: false });
+    assert.equal(diagCrash.category, 'driver_crash');
+    assert.equal(diagCrash.retryableWithLowVram, true);
+    assert.equal(diagCrash.retryableWithCpu, true);
+    assert.match(diagCrash.shortTitle, /0xC0000409/);
+    assert.match(diagCrash.message, /CUDA 12|CPU/);
+  });
+
+  it('detects multi-GPU vendors, distinguishes iGPU vs dGPU, and computes hardware profiles & CLI flags', () => {
+    assert.equal(detectGpuVendor('NVIDIA GeForce RTX 3060'), 'nvidia');
+    assert.equal(detectGpuVendor('AMD Radeon RX 6600 XT'), 'amd');
+    assert.equal(detectGpuVendor('Intel(R) UHD Graphics 770'), 'intel');
+    assert.equal(isIntegratedGpuName('Intel(R) UHD Graphics 770'), true);
+    assert.equal(isIntegratedGpuName('AMD Radeon(TM) Graphics'), true);
+    assert.equal(isIntegratedGpuName('NVIDIA GeForce RTX 4070'), false);
+
+    const merged = mergeDetectedGpus(
+      [{ index: 0, name: 'NVIDIA GeForce RTX 3060', vendor: 'nvidia', integrated: false, vramTotalMb: 12288, vramUsedMb: 1024 }],
+      [
+        { index: 0, name: 'Intel(R) UHD Graphics 770', vendor: 'intel', integrated: true, vramTotalMb: 1024, vramUsedMb: 0 },
+        { index: 1, name: 'NVIDIA GeForce RTX 3060', vendor: 'nvidia', integrated: false, vramTotalMb: 4095, vramUsedMb: 0 },
+      ]
+    );
+    assert.equal(merged.length, 2, 'Must deduplicate identical NVIDIA GPU while keeping Intel iGPU');
+    assert.equal(merged[0].vramTotalMb, 12288, 'Must keep accurate 12GB VRAM from nvidia-smi');
+
+    const rec4 = buildHardwareRecommendation({
+      cpu: { model: 'Ryzen 5 5600', cores: 12 },
+      ram: { totalBytes: 16 * 1024 ** 3, freeBytes: 10 * 1024 ** 3 },
+      gpus: [{ index: 0, name: 'NVIDIA GeForce GTX 1650', vendor: 'nvidia', integrated: false, vramTotalMb: 4096 }],
+    });
+    assert.equal(rec4.recommendedBackend, 'cuda12');
+    assert.equal(rec4.recommendedSettings.offloadToCpu, true);
+    assert.equal(rec4.recommendedSettings.diffusionFa, true);
+    assert.equal(rec4.recommendedSettings.quantType, 'q8_0');
+
+    const rec12 = buildHardwareRecommendation({
+      cpu: { model: 'Core i7-13700K', cores: 24 },
+      ram: { totalBytes: 32 * 1024 ** 3, freeBytes: 24 * 1024 ** 3 },
+      gpus: merged,
+    });
+    assert.equal(rec12.primaryGpu.name, 'NVIDIA GeForce RTX 3060');
+    assert.equal(rec12.recommendedSettings.offloadToCpu, false);
+    assert.equal(rec12.recommendedSettings.vramLimitPct, 85);
+
+    const recCpu = buildHardwareRecommendation({
+      cpu: { model: 'Intel Core i5', cores: 8 },
+      ram: { totalBytes: 8 * 1024 ** 3, freeBytes: 4 * 1024 ** 3 },
+      gpus: [],
+    });
+    assert.equal(recCpu.recommendedBackend, 'cpu');
+    assert.equal(recCpu.recommendedSettings.vramLimitPct, 0);
+
+    const planHigh = buildSdCliArgs({
+      modelPath: 'model.safetensors',
+      outPath: 'out.png',
+      prompt: 'cat',
+      width: 512,
+      height: 512,
+      steps: 20,
+      settings: { vramLimitPct: 85, cpuThreads: 6, diffusionFa: true, vaeTiling: true, quantType: 'f16', sampler: 'dpm++2m' },
+      hw: rec12,
+      backend: 'vulkan',
+      forceSafeMode: false,
+    });
+    assert.ok(planHigh.args.includes('--diffusion-fa'));
+    assert.ok(planHigh.args.includes('--vae-tiling'));
+    assert.ok(planHigh.args.includes('-t') && planHigh.args[planHigh.args.indexOf('-t') + 1] === '6');
+    assert.ok(planHigh.args.includes('--sampling-method') && planHigh.args[planHigh.args.indexOf('--sampling-method') + 1] === 'dpm++2m');
+    assert.ok(!planHigh.args.includes('--offload-to-cpu'));
+
+    const planSafe = buildSdCliArgs({
+      modelPath: 'model.safetensors',
+      outPath: 'out.png',
+      prompt: 'cat',
+      width: 512,
+      height: 512,
+      steps: 20,
+      settings: { vramLimitPct: 85, cpuThreads: 6 },
+      hw: rec4,
+      backend: 'vulkan',
+      forceSafeMode: true,
+    });
+    assert.ok(planSafe.args.includes('--offload-to-cpu'));
+    assert.ok(planSafe.args.includes('--clip-on-cpu'));
+    assert.ok(planSafe.args.includes('--vae-on-cpu'));
+    assert.ok(planSafe.args.includes('--type') && planSafe.args[planSafe.args.indexOf('--type') + 1] === 'q8_0');
+
+    const est = estimateResourceUsage({
+      width: 1024,
+      height: 1024,
+      modelArch: 'sdxl',
+      settings: { vramLimitPct: 95, offloadToCpu: false, quantType: 'f16', diffusionFa: false },
+      hw: rec4,
+    });
+    assert.ok(est.estimatedVramGb > 4, 'SDXL FP16 without offload must exceed 4GB estimate');
+    assert.ok(Boolean(est.warning), 'Must warn user when estimate exceeds card VRAM');
+  });
+
+  it('auto-recovers from Vulkan0 OOM via safe-mode retry AND falls back to CPU engine on 0xC0000409 crash', async () => {
+    const tmp = await makeTempDir('ollamacode-ig-recover-');
+    try {
+      const binDir = path.join(tmp, 'sd-bin');
+      const modelsDir = path.join(tmp, 'image-models');
+      const outDir = path.join(tmp, 'generated-images');
+      await fsp.mkdir(path.join(binDir, 'vulkan'), { recursive: true });
+      await fsp.mkdir(path.join(binDir, 'cpu'), { recursive: true });
+      await fsp.mkdir(modelsDir, { recursive: true });
+      await fsp.writeFile(path.join(modelsDir, 'test_sd15.safetensors'), 'fake-model');
+
+      const binName = process.platform === 'win32' ? 'sd-cli.exe' : 'sd-cli';
+      const fakePng = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+        'base64'
+      );
+
+      const vkBin = path.join(binDir, 'vulkan', binName);
+      const cpuBin = path.join(binDir, 'cpu', binName);
+      await fsp.writeFile(vkBin, 'stub');
+      await fsp.writeFile(cpuBin, 'stub');
+
+      const mgr = new ImageGenManager({ baseDir: tmp, binDir, modelsDir, outDir });
+      const found = mgr.findInstalledSdBinaries();
+      assert.equal(found.vulkan, vkBin);
+      assert.equal(found.cpu, cpuBin);
+
+      mgr.saveSettings({
+        backend: 'vulkan',
+        vramLimitPct: 90,
+        offloadToCpu: false,
+        clipOnCpu: false,
+        vaeOnCpu: false,
+        quantType: 'f16',
+        autoFallbackOnError: true,
+        unloadOllamaBeforeGen: true,
+      });
+      assert.ok(fs.existsSync(mgr.configPath), 'Settings must persist to imagegen-config.json');
+
+      let unloadCalled = 0;
+      const callsA = [];
+      mgr._runSdCliOnce = async ({ cliArgs, outPath, backend }) => {
+        callsA.push({ backend, cliArgs });
+        if (callsA.length === 1) {
+          return { ok: false, exitCode: 1, rawStderr: '_reserve_n_impl: failed to allocate Vulkan0 buffer of size 1168954372' };
+        }
+        assert.ok(cliArgs.includes('--offload-to-cpu'), 'Retry must enable --offload-to-cpu');
+        assert.ok(cliArgs.includes('--diffusion-fa'), 'Retry must enable --diffusion-fa');
+        assert.ok(cliArgs.includes('--type') && cliArgs.includes('q8_0'), 'Retry must quantize to q8_0');
+        await fsp.writeFile(outPath, fakePng);
+        return { ok: true };
+      };
+
+      const resA = await mgr.generateImage({
+        prompt: 'cyberpunk owl',
+        modelFile: 'test_sd15.safetensors',
+        width: 512,
+        height: 512,
+        steps: 10,
+        onBeforeGpuGen: async () => { unloadCalled++; },
+      });
+      assert.equal(resA.ok, true);
+      assert.equal(unloadCalled, 1, 'Must call onBeforeGpuGen to unload Ollama LLM from VRAM');
+      assert.equal(callsA.length, 2);
+      assert.match(resA.backendUsed, /vulkan.*эконом/i);
+      assert.ok(fs.existsSync(resA.path));
+
+      const callsB = [];
+      mgr._runSdCliOnce = async ({ sdBin, outPath, backend }) => {
+        callsB.push({ backend, sdBin });
+        if (backend !== 'cpu') {
+          return { ok: false, exitCode: 3221226505, rawStderr: 'loading 686/1131 tensors' };
+        }
+        assert.equal(sdBin, cpuBin, 'CPU fallback must execute sd-bin/cpu binary');
+        await fsp.writeFile(outPath, fakePng);
+        return { ok: true };
+      };
+
+      const resB = await mgr.generateImage({
+        prompt: 'mountain sunset',
+        modelFile: 'test_sd15.safetensors',
+        width: 512,
+        height: 512,
+        steps: 10,
+      });
+      assert.equal(resB.ok, true);
+      assert.equal(callsB.length, 3, 'Should try vulkan normal -> vulkan safe -> cpu fallback');
+      assert.match(resB.backendUsed, /cpu/i);
+      assert.ok(fs.existsSync(resB.path));
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('exposes /api/imagegen/hardware, /api/imagegen/settings, /api/imagegen/auto-config & passes Web UI v1.4.0 audit', async () => {
+    const tmp = await makeTempDir('ollamacode-ig-api-');
+    const mock = createMockOllamaServer();
+    const baseUrl = await mock.start();
+    const web = await startWebServer({
+      explicitHost: baseUrl,
+      workspaceDir: tmp,
+      storageDir: path.join(tmp, 'store'),
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      version: '1.4.0',
+      port: 0,
+    });
+    const headers = { 'Content-Type': 'application/json', 'x-ollamacode-token': web.sessionToken };
+
+    try {
+      const hwRes = await (await fetch(`${web.url}/api/imagegen/hardware`, { headers })).json();
+      assert.equal(hwRes.ok, true);
+      assert.ok(hwRes.hardware.cpuCores >= 1);
+      assert.ok(hwRes.hardware.ramTotalGb > 0);
+      assert.ok(Array.isArray(hwRes.hardware.gpus));
+      assert.ok(typeof hwRes.hardware.recommendedBackend === 'string');
+
+      const setRes = await (
+        await fetch(`${web.url}/api/imagegen/settings`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            backend: 'cuda12',
+            vramLimitPct: 40,
+            cpuThreads: 2,
+            ramLimitPct: 60,
+            quantType: 'q8_0',
+            sampler: 'dpm++2m',
+            unloadOllamaBeforeGen: true,
+            autoFallbackOnError: true,
+          }),
+        })
+      ).json();
+      assert.equal(setRes.ok, true);
+      assert.equal(setRes.settings.backend, 'cuda12');
+      assert.equal(setRes.settings.vramLimitPct, 40);
+      assert.equal(setRes.settings.cpuThreads, 2);
+      assert.equal(setRes.settings.quantType, 'q8_0');
+      assert.equal(setRes.settings.sampler, 'dpm++2m');
+      assert.ok(setRes.imageGen.hardware);
+      assert.ok(setRes.imageGen.estimate);
+
+      const autoRes = await (
+        await fetch(`${web.url}/api/imagegen/auto-config`, { method: 'POST', headers, body: '{}' })
+      ).json();
+      assert.equal(autoRes.ok, true);
+      assert.equal(autoRes.settings.backend, 'auto');
+      assert.equal(autoRes.settings.diffusionFa, true);
+
+      const html = await (await fetch(`${web.url}/`)).text();
+      for (const reqId of [
+        'igPaneGen',
+        'igPaneConfig',
+        'igHwCard',
+        'igAutoTuneBtn',
+        'igBackendSelect',
+        'igGpuSelect',
+        'igVramSlider',
+        'igCpuSlider',
+        'igRamSlider',
+        'igQuantSelect',
+        'igSamplerSelect',
+        'igEstBox',
+        'igFlagFa',
+        'igFlagTiling',
+        'igFlagUnloadOllama',
+        'igFlagAutoFallback',
+        'igErrorHelper',
+        'igFixLowVramBtn',
+        'igFixCpuBtn',
+        'igSaveConfigBtn',
+      ]) {
+        assert.ok(html.includes(`id="${reqId}"`), `Missing v1.4.0 UI element: ${reqId}`);
+      }
 
       const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
       assert.ok(scriptMatch);
