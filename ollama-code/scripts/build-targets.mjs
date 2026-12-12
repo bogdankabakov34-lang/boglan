@@ -194,6 +194,30 @@ export function verifyLinuxSeaElf(binPath, expectedBlob, expectedArch = 'x64') {
   return { bytes: buf.length, sha256 };
 }
 
+/**
+ * Convert a 64-bit Node.js SEA blob (sizeof(size_t) == 8) to 32-bit format (sizeof(size_t) == 4)
+ * when cross-compiling win-x86 from a 64-bit Linux/macOS host.
+ * Format: [magic:u32][flags:u32][execArgvExt:u8][pathLen:size_t][path][codeLen:size_t][code]
+ */
+export function convertSeaBlob64To32(blob64) {
+  assert.ok(blob64.length > 25, 'SEA blob too small');
+  const header = blob64.subarray(0, 9); // magic(4) + flags(4) + execArgvExtension(1)
+  const pathLen = Number(blob64.readBigUInt64LE(9));
+  const pathStart = 17;
+  const pathBytes = blob64.subarray(pathStart, pathStart + pathLen);
+  const codeLenOff = pathStart + pathLen;
+  const codeLen = Number(blob64.readBigUInt64LE(codeLenOff));
+  const codeStart = codeLenOff + 8;
+  const codeBytes = blob64.subarray(codeStart, codeStart + codeLen);
+  const tail = blob64.subarray(codeStart + codeLen);
+
+  const pLen32 = Buffer.alloc(4);
+  pLen32.writeUInt32LE(pathLen, 0);
+  const cLen32 = Buffer.alloc(4);
+  cLen32.writeUInt32LE(codeLen, 0);
+  return Buffer.concat([header, pLen32, pathBytes, cLen32, codeBytes, tail]);
+}
+
 async function fetchNpmNodeBinary(pkgName, nodeVersion, tmpDir, expectedBinRel) {
   const pkgSpec = `${pkgName}@${nodeVersion}`;
   console.log(`  Загрузка официального Node.js (${pkgSpec})...`);
@@ -384,11 +408,41 @@ async function main() {
           process.platform === 'win32' && process.arch === 'ia32'
             ? process.execPath
             : await fetchNpmNodeBinary('node-win-x86', nodeVersion, tmpDir, 'node.exe');
+
+        // 32-bit Windows Node.js uses 4-byte size_t in SEA blobs!
+        // On Windows (x64 WOW64 or ia32), run the 32-bit node.exe itself to generate an exact native 32-bit SEA blob.
+        // On 64-bit Linux/macOS cross-builds, convert the 64-bit SEA blob to 32-bit size_t layout.
+        let seaBlob32;
+        if (process.platform === 'win32') {
+          const blob32Path = path.join(tmpDir, 'sea-prep-x86.blob');
+          const cfg32Path = path.join(tmpDir, 'sea-config-x86.json');
+          await fsp.writeFile(
+            cfg32Path,
+            JSON.stringify(
+              {
+                main: bundlePath,
+                output: blob32Path,
+                disableExperimentalSEAWarning: true,
+                useSnapshot: false,
+                useCodeCache: false,
+              },
+              null,
+              2
+            )
+          );
+          console.log('  Генерация нативного 32-битного SEA blob через 32-bit node.exe (WOW64)...');
+          run(baseBin, ['--experimental-sea-config', cfg32Path], { cwd: tmpDir });
+          seaBlob32 = await fsp.readFile(blob32Path);
+        } else {
+          console.log('  Конвертация SEA blob в 32-битный формат (size_t = 32-bit)...');
+          seaBlob32 = convertSeaBlob64To32(seaBlob);
+        }
+
         const cleaned = stripPeAuthenticode(await fsp.readFile(baseBin));
         const outFile = path.join(OUTPUT_DIR, 'ollamacode-win-x86.exe');
         await fsp.writeFile(outFile, cleaned);
-        await postjectMod.inject(outFile, 'NODE_SEA_BLOB', seaBlob, { sentinelFuse: FUSE_BASE, overwrite: true });
-        const info = verifyWindowsSeaPe(outFile, seaBlob, 'x86');
+        await postjectMod.inject(outFile, 'NODE_SEA_BLOB', seaBlob32, { sentinelFuse: FUSE_BASE, overwrite: true });
+        const info = verifyWindowsSeaPe(outFile, seaBlob32, 'x86');
         results.push({ target, file: outFile, arch: 'Windows 10 x32 / Windows 11 x32 WOW64 (PE32 i386)', ...info });
       }
 
