@@ -269,6 +269,8 @@ export class PermissionManager {
     const isBrowserAct = action === 'browser_act';
     const isGithubRead = action === 'github_read';
     const isGithubAct = action === 'github_act';
+    const isMemoryRead = action === 'memory_read';
+    const isMemoryWrite = action === 'memory_write';
     const isMutatingFileOp =
       action === 'write' || action === 'edit' || action === 'mkdir' || action === 'move' || action === 'copy';
     const isDeleteOp = action === 'delete';
@@ -388,6 +390,32 @@ export class PermissionManager {
       return {
         decision: 'ask',
         reason: 'Операция Git/GitHub (клонирование, коммит, push, PR, Issue)',
+        insideWorkspace: true,
+        resolvedPath: targetPath,
+      };
+    }
+
+    // Long-term AI memory (safe local ~/.ollamacode/memory.json)
+    if (isMemoryRead || isMemoryWrite) {
+      if (isMemoryRead) {
+        return {
+          decision: 'allow',
+          reason: 'Чтение долговременной памяти ассистента',
+          insideWorkspace: true,
+          resolvedPath: targetPath,
+        };
+      }
+      if (this.mode === PERMISSION_MODES.READ_ONLY) {
+        return {
+          decision: 'deny',
+          reason: 'Режим «Только чтение»: сохранение новых записей в память отключено.',
+          insideWorkspace: true,
+          resolvedPath: targetPath,
+        };
+      }
+      return {
+        decision: 'allow',
+        reason: 'Сохранение факта в локальную долговременную память',
         insideWorkspace: true,
         resolvedPath: targetPath,
       };

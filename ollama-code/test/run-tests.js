@@ -48,6 +48,8 @@ import {
 } from '../src/attachments.js';
 import { buildWebUiHtml } from '../src/web-ui.js';
 import { startWebServer } from '../src/web-server.js';
+import { AppStorage, exportSessionContent } from '../src/storage.js';
+import { SystemTelemetry } from '../src/telemetry.js';
 import {
   IMAGE_GEN_MODELS,
   MODEL_CATEGORIES,
@@ -978,6 +980,7 @@ describe('Visual Desktop Web UI & SSE Backend (startWebServer)', () => {
       explicitHost: mockUrl,
       permMode: PERMISSION_MODES.FULL_COMPUTER,
       port: 0,
+      storageDir: path.join(tmp, '.oc-store'),
     });
 
     try {
@@ -1467,6 +1470,7 @@ describe('Full Browser Control (CDP WebSocket, HTTP Fallback, Protocol & Web API
       permMode: PERMISSION_MODES.FULL_COMPUTER,
       port: 0,
       browser: br,
+      storageDir: path.join(tmp, '.oc-store'),
     });
 
     try {
@@ -1768,6 +1772,7 @@ describe('Model Library (Abliterated), Local Image Gen, Context Warning & Emeral
       explicitHost: mockUrl,
       permMode: PERMISSION_MODES.FULL_COMPUTER,
       port: 0,
+      storageDir: path.join(tmp, '.oc-store'),
     });
 
     try {
@@ -2089,6 +2094,7 @@ describe('GitHub Repository Connection & Full Project Control', () => {
       permMode: PERMISSION_MODES.FULL_COMPUTER,
       port: 0,
       github: ghMgr,
+      storageDir: path.join(tmpRoot, '.oc-store'),
     });
 
     try {
@@ -2298,6 +2304,7 @@ describe('J.A.R.V.I.S. Voice Mode (Wake Word, Streaming TTS, Persona & Web API)'
       permMode: PERMISSION_MODES.FULL_COMPUTER,
       port: 0,
       voice: voiceMgr,
+      storageDir: path.join(tmp, '.oc-store'),
     });
 
     try {
@@ -2442,6 +2449,7 @@ describe('Anti-Repetition Auto-Reset for Small LLMs & Generated Image Deletion',
       explicitHost: mockUrl,
       permMode: PERMISSION_MODES.FULL_COMPUTER,
       port: 0,
+      storageDir: path.join(tmp, '.oc-store'),
     });
 
     try {
@@ -2512,6 +2520,7 @@ describe('Anti-Repetition Auto-Reset for Small LLMs & Generated Image Deletion',
       permMode: PERMISSION_MODES.FULL_COMPUTER,
       port: 0,
       imageGen: imgGen,
+      storageDir: path.join(tmp, '.oc-store'),
     });
 
     try {
@@ -2565,6 +2574,350 @@ describe('Anti-Repetition Auto-Reset for Small LLMs & Generated Image Deletion',
     }
   });
 });
+
+// ============================================================================
+// 16. STORAGE: PERSISTENT SESSIONS, MEMORY TOOL, PERSONAS, PROMPTS & EXPORT
+// ============================================================================
+describe('16. AppStorage, Long-Term Memory Tool, Personas, Prompts & Export', () => {
+  it('persists memories, custom personas, quick prompts, arena leaderboard & exports MD/HTML/JSON', async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'ollamacode-storage-'));
+    try {
+      const s1 = new AppStorage({ baseDir: tmp });
+      const m1 = s1.addMemory({ text: 'Предпочитаю Python и FastAPI', category: 'stack' });
+      assert.equal(m1.duplicate, false);
+      const mDup = s1.addMemory({ text: 'предпочитаю python и fastapi', category: 'stack' });
+      assert.equal(mDup.duplicate, true);
+      assert.equal(s1.listMemories().length, 1);
+      assert.ok(s1.buildMemoryPromptBlock().includes('Предпочитаю Python и FastAPI'));
+
+      const customPer = s1.saveCustomPersona({
+        name: 'Rust Гуру',
+        emoji: '🦀',
+        prompt: 'Пиши идиоматичный безопасный Rust.',
+        temperature: 0.25,
+      });
+      s1.selectPersona(customPer.id);
+
+      const customPrm = s1.addPrompt({ title: 'Оптимизация', text: 'Ускорь этот код в 5 раз' });
+      s1.recordArenaVote({ modelA: 'qwen3:8b', modelB: 'llama3.2:3b', winner: 'a', speedA: 52.4, speedB: 78.1 });
+
+      // Reload from disk in a brand-new AppStorage instance
+      const s2 = new AppStorage({ baseDir: tmp });
+      assert.equal(s2.listMemories().length, 1);
+      assert.equal(s2.getActivePersona().name, 'Rust Гуру');
+      assert.ok(s2.listPrompts().some((p) => p.id === customPrm.id));
+      const lb = s2.getArenaStats();
+      assert.equal(lb.totalBattles, 1);
+      assert.equal(lb.leaderboard[0].model, 'qwen3:8b');
+      assert.equal(lb.leaderboard[0].wins, 1);
+
+      // Export session in MD, HTML and JSON
+      const fakeSess = {
+        id: 's_demo',
+        title: 'Тестовый чат',
+        createdAt: '2026-12-10T10:00:00Z',
+        messages: [
+          { role: 'user', text: 'Привет, мир!' },
+          { role: 'assistant', text: 'Здравствуйте! Готов помочь.', thinking: 'Думаю...' },
+        ],
+      };
+      const expMd = exportSessionContent(fakeSess, 'md');
+      assert.equal(expMd.ext, 'md');
+      assert.ok(expMd.content.includes('# Тестовый чат'));
+      assert.ok(expMd.content.includes('Привет, мир!'));
+
+      const expHtml = exportSessionContent(fakeSess, 'html');
+      assert.equal(expHtml.ext, 'html');
+      assert.ok(expHtml.content.includes('<!doctype html>'));
+      assert.ok(expHtml.content.includes('Размышления модели'));
+
+      const expJson = exportSessionContent(fakeSess, 'json');
+      assert.equal(expJson.ext, 'json');
+      assert.equal(JSON.parse(expJson.content).messages.length, 2);
+
+      // Cleanup custom items
+      assert.equal(s2.deleteMemory(m1.item.id), true);
+      assert.equal(s2.deleteCustomPersona(customPer.id), true);
+      assert.equal(s2.deletePrompt(customPrm.id), true);
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('executes the memory tool via tag parser & ToolExecutor and detects memory intent', async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'ollamacode-memtool-'));
+    try {
+      assert.equal(detectActionIntent('Запомни, что я люблю TypeScript'), true);
+      assert.equal(detectActionIntent('что ты помнишь обо мне?'), true);
+
+      const calls = [];
+      const parser = new StreamingToolParser({ onToolCall: (c) => calls.push(c) });
+      parser.push('Хорошо! <memory action="save" category="prefs">Люблю тёмную тему и Rust</memory>');
+      parser.flush();
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].name, 'memory');
+      assert.equal(calls[0].arguments.action, 'save');
+      assert.equal(calls[0].arguments.text, 'Люблю тёмную тему и Rust');
+
+      const store = new AppStorage({ baseDir: tmp });
+      const perms = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.FULL_COMPUTER });
+      const executor = new ToolExecutor({ permissions: perms, storage: store });
+
+      const saveRes = await executor.execute('memory', calls[0].arguments);
+      assert.equal(saveRes.ok, true);
+      assert.equal(saveRes.memoryChanged, true);
+
+      const searchRes = await executor.execute('memory', { action: 'search', query: 'Rust' });
+      assert.equal(searchRes.ok, true);
+      assert.ok(searchRes.output.includes('Люблю тёмную тему и Rust'));
+
+      const sysPrompt = buildSystemPrompt({
+        protocol: 'native',
+        mode: 'agent',
+        workspaceDir: tmp,
+        personaPrompt: 'Ты Senior Архитектор',
+        memoryBlock: store.buildMemoryPromptBlock(),
+      });
+      assert.ok(sysPrompt.includes('Ты Senior Архитектор'));
+      assert.ok(sysPrompt.includes('Люблю тёмную тему и Rust'));
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+// ============================================================================
+// 17. HARDWARE TELEMETRY, VRAM UNLOAD, PERSISTENT WEB SESSIONS & STUDIO API
+// ============================================================================
+describe('17. Hardware Telemetry, VRAM Unload, Persistent Sessions & Studio Web API', () => {
+  it('collects CPU/RAM/Ollama VRAM telemetry, unloads model, persists sessions & serves Studio/Artifact endpoints', async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'ollamacode-ult-web-'));
+    const storageDir = path.join(tmp, 'app-data');
+    const workspaceDir = path.join(tmp, 'work');
+    await fsp.mkdir(workspaceDir, { recursive: true });
+
+    const mock = createMockOllamaServer();
+    const baseUrl = await mock.start();
+    const web1 = await startWebServer({
+      workspaceDir,
+      explicitHost: baseUrl,
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      port: 0,
+      storageDir,
+    });
+    let web1Closed = false;
+
+    try {
+      const headers = { 'X-OllamaCode-Token': web1.sessionToken, 'Content-Type': 'application/json' };
+
+      // 1. Hardware telemetry + running Ollama models + unload from VRAM
+      const tel1 = await (await fetch(`${web1.url}/api/system/telemetry`, { headers })).json();
+      assert.equal(tel1.ok, true);
+      assert.ok(tel1.telemetry.cpu.cores >= 1);
+      assert.ok(tel1.telemetry.ram.totalBytes > 0);
+      assert.ok(tel1.telemetry.runningModels.some((m) => m.name === 'qwen2.5-coder:7b'));
+
+      const unload = await (await fetch(`${web1.url}/api/ollama/unload`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ model: 'qwen2.5-coder:7b' }),
+      })).json();
+      assert.equal(unload.ok, true);
+
+      const tel2 = await (await fetch(`${web1.url}/api/system/telemetry`, { headers })).json();
+      assert.equal(tel2.telemetry.runningModels.some((m) => m.name === 'qwen2.5-coder:7b'), false);
+
+      // 2. Long-term memory, personas & quick prompts CRUD over HTTP
+      const memAdd = await (await fetch(`${web1.url}/api/memory`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ text: 'Мой проект называется OllamaCode', category: 'project' }),
+      })).json();
+      assert.equal(memAdd.ok, true);
+      assert.equal(memAdd.memoryCount, 1);
+
+      const perSel = await (await fetch(`${web1.url}/api/personas/select`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ id: 'architect' }),
+      })).json();
+      assert.equal(perSel.ok, true);
+      assert.equal(perSel.activePersonaId, 'architect');
+
+      const prmAdd = await (await fetch(`${web1.url}/api/prompts`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ title: 'Тест шаблон', text: 'Проверь код' }),
+      })).json();
+      assert.equal(prmAdd.ok, true);
+
+      // 3. Save live artifact directly to workspace disk
+      const artSave = await (await fetch(`${web1.url}/api/artifacts/save`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ filename: '../escape/demo-game.html', content: '<h1>Neon Game</h1>' }),
+      })).json();
+      assert.equal(artSave.ok, true);
+      // Must strip path traversal and write inside workspaceDir
+      assert.equal(fs.existsSync(path.join(workspaceDir, 'demo-game.html')), true);
+
+      // 4. Create, rename, duplicate, export & compact sessions
+      const sNew = await (await fetch(`${web1.url}/api/sessions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ title: 'Важная работа' }),
+      })).json();
+      assert.equal(sNew.ok, true);
+
+      const dup = await (await fetch(`${web1.url}/api/sessions/duplicate`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ sessionId: sNew.activeSessionId }),
+      })).json();
+      assert.equal(dup.ok, true);
+      assert.ok(dup.session.title.includes('(копия)'));
+
+      const expRes = await fetch(
+        `${web1.url}/api/sessions/export?sessionId=${encodeURIComponent(dup.activeSessionId)}&format=md&token=${web1.sessionToken}`
+      );
+      assert.equal(expRes.status, 200);
+      assert.ok((await expRes.text()).includes('# Важная работа (копия)'));
+
+      const cmp = await (await fetch(`${web1.url}/api/compact`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ keepRecent: 4 }),
+      })).json();
+      assert.equal(cmp.ok, true);
+
+      // 5. Generation options (temperature / topP / repeatPenalty)
+      const genSet = await (await fetch(`${web1.url}/api/model`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ temperature: 0.75, topP: 0.95, repeatPenalty: 1.15 }),
+      })).json();
+      assert.equal(genSet.ok, true);
+      assert.equal(genSet.generationOptions.temperature, 0.75);
+      assert.equal(genSet.generationOptions.repeatPenalty, 1.15);
+
+      await web1.close();
+      web1Closed = true;
+
+      // 6. Restart Web Server with same storageDir -> sessions, memory & persona MUST survive!
+      const web2 = await startWebServer({
+        workspaceDir,
+        explicitHost: baseUrl,
+        permMode: PERMISSION_MODES.FULL_COMPUTER,
+        port: 0,
+        storageDir,
+      });
+      try {
+        const st2 = await (await fetch(`${web2.url}/api/state`, {
+          headers: { 'X-OllamaCode-Token': web2.sessionToken },
+        })).json();
+        assert.ok(st2.sessions.some((s) => s.title === 'Важная работа'));
+        assert.ok(st2.sessions.some((s) => s.title.includes('(копия)')));
+        assert.equal(st2.memoryCount, 1);
+        assert.equal(st2.activePersonaId, 'architect');
+      } finally {
+        await web2.close();
+      }
+    } finally {
+      if (!web1Closed) await web1.close();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+// ============================================================================
+// 18. MODEL ARENA (PARALLEL 2-MODEL BATTLE) & FULL WEB UI v1.2.0 AUDIT
+// ============================================================================
+describe('18. Model Arena Parallel SSE Battle & Web UI v1.2.0 Integrity Audit', () => {
+  it('streams 2 local models in parallel on Model Arena, records leaderboard votes, and verifies complete Web UI integrity', async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'ollamacode-arena-'));
+    const mock = createMockOllamaServer({
+      customChatHandler: (body) => ({
+        content: `Ответ от модели ${body.model}: битва прошла успешно!`,
+        tokDelayMs: 1,
+      }),
+    });
+    const baseUrl = await mock.start();
+    const web = await startWebServer({
+      workspaceDir: tmp,
+      explicitHost: baseUrl,
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      port: 0,
+      storageDir: path.join(tmp, 'store'),
+    });
+
+    try {
+      const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+
+      // 1. Stream parallel 2-model battle via POST /api/arena/stream
+      const resp = await fetch(`${web.url}/api/arena/stream`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          modelA: 'qwen2.5-coder:7b',
+          modelB: 'llama3.2:3b',
+          prompt: 'Напиши приветствие',
+        }),
+      });
+      assert.equal(resp.status, 200);
+      const sseText = await resp.text();
+      assert.ok(sseText.includes('event: done_a'));
+      assert.ok(sseText.includes('event: done_b'));
+      assert.ok(sseText.includes('event: all_done'));
+      assert.ok(sseText.includes('qwen2.5-coder:7b'));
+      assert.ok(sseText.includes('llama3.2:3b'));
+
+      // 2. Vote for winner & check leaderboard
+      const vote = await (await fetch(`${web.url}/api/arena/vote`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          modelA: 'qwen2.5-coder:7b',
+          modelB: 'llama3.2:3b',
+          winner: 'a',
+          prompt: 'Напиши приветствие',
+          speedA: 64.2,
+          speedB: 82.0,
+        }),
+      })).json();
+      assert.equal(vote.ok, true);
+      assert.equal(vote.stats.totalBattles, 1);
+      assert.equal(vote.stats.leaderboard[0].model, 'qwen2.5-coder:7b');
+      assert.equal(vote.stats.leaderboard[0].wins, 1);
+
+      // 3. Full Web UI v1.2.0 Integrity Audit (valid JS + ZERO missing getElementById IDs + all new features present)
+      const html = buildWebUiHtml({ sessionToken: 'tok', version: '1.2.0' });
+      assert.ok(html.includes('data-theme="cyber"') || html.includes('[data-theme="cyber"]'));
+      assert.ok(html.includes('id="drawerStudio"'));
+      assert.ok(html.includes('id="drawerMonitor"'));
+      assert.ok(html.includes('id="arenaModal"'));
+      assert.ok(html.includes('id="artifactModal"'));
+      assert.ok(html.includes('id="btnScrollBottom"'));
+      assert.ok(html.includes('renderMermaidToSvg'));
+      assert.ok(html.includes('highlightCode'));
+
+      const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(scriptMatch, 'Inline script tag missing');
+      assert.doesNotThrow(() => new Function(scriptMatch[1]));
+
+      const bodyPart = html.slice(0, html.indexOf('<script>'));
+      const htmlIds = new Set([...bodyPart.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+      const jsRefs = [...scriptMatch[1].matchAll(/getElementById\('([^']+)'\)/g)].map((m) => m[1]);
+      const missingIds = [...new Set(jsRefs.filter((id) => !htmlIds.has(id)))];
+      assert.deepEqual(missingIds, [], `Missing HTML element IDs referenced in JS: ${missingIds.join(', ')}`);
+    } finally {
+      await web.close();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
 
 
 

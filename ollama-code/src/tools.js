@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { BrowserController, normalizeBrowserAction, READ_ONLY_BROWSER_ACTIONS } from './browser.js';
 import { GitHubManager } from './github.js';
+import { AppStorage } from './storage.js';
 
 const READ_ONLY_GITHUB_ACTIONS = new Set([
   'status',
@@ -427,11 +428,19 @@ export class UndoManager {
 }
 
 export class ToolExecutor {
-  constructor({ permissions, undoManager = new UndoManager(), browser = null, github = null }) {
+  constructor({ permissions, undoManager = new UndoManager(), browser = null, github = null, storage = null }) {
     this.permissions = permissions;
     this.undo = undoManager;
     this.browser = browser;
     this.github = github;
+    this.storage = storage;
+  }
+
+  getStorage() {
+    if (!this.storage) {
+      this.storage = new AppStorage();
+    }
+    return this.storage;
   }
 
   getGitHub() {
@@ -479,6 +488,10 @@ export class ToolExecutor {
       case 'github': {
         const sub = String(args.action || 'status').toLowerCase();
         return READ_ONLY_GITHUB_ACTIONS.has(sub) ? 'github_read' : 'github_act';
+      }
+      case 'memory': {
+        const sub = String(args.action || 'list').toLowerCase();
+        return sub === 'list' || sub === 'search' ? 'memory_read' : 'memory_write';
       }
       default: return 'run';
     }
@@ -676,6 +689,23 @@ export class ToolExecutor {
       };
     }
 
+    if (toolName === 'memory') {
+      const sub = String(args.action || 'list').toLowerCase();
+      const labels = {
+        save: `Память ИИ: запомнить «${String(args.text || '').slice(0, 80)}»`,
+        list: 'Память ИИ: просмотр сохранённых фактов',
+        search: `Память ИИ: поиск «${args.query || args.text || ''}»`,
+        delete: `Память ИИ: удалить запись ${args.id || args.query || ''}`.trim(),
+      };
+      return {
+        action,
+        targetPath: this.permissions.workspaceDir,
+        displayPath: 'Долговременная память',
+        summary: labels[sub] || `Память ИИ: ${sub}`,
+        diff: null,
+      };
+    }
+
     if (toolName === 'run_command') {
       return {
         action,
@@ -714,8 +744,61 @@ export class ToolExecutor {
       case 'run_command': return this._runCommand(args, signal);
       case 'browser': return this._browser(args);
       case 'github': return this._github(args);
+      case 'memory': return this._memory(args);
       default:
         return { ok: false, output: `Неизвестный инструмент: ${toolName}` };
+    }
+  }
+
+  async _memory(args = {}) {
+    const store = this.getStorage();
+    const sub = String(args.action || (args.text ? 'save' : 'list')).toLowerCase();
+    try {
+      if (sub === 'save' || sub === 'add' || sub === 'remember') {
+        const text = String(args.text || args.fact || args.content || '').trim();
+        if (!text) return { ok: false, output: 'Укажите текст факта (text) для сохранения в память.' };
+        const res = store.addMemory({
+          text,
+          category: args.category || 'general',
+          source: 'ai',
+        });
+        return {
+          ok: true,
+          memoryChanged: true,
+          output: res.duplicate
+            ? `Факт уже есть в памяти [${res.item.id}]: ${res.item.text}`
+            : `Запомнено навсегда [${res.item.id}]: ${res.item.text}`,
+        };
+      }
+      if (sub === 'delete' || sub === 'remove' || sub === 'forget') {
+        const id = String(args.id || '').trim();
+        if (!id && args.query) {
+          const matches = store.searchMemories(args.query);
+          if (matches.length === 0) return { ok: false, output: `В памяти ничего не найдено по запросу «${args.query}».` };
+          store.deleteMemory(matches[0].id);
+          return { ok: true, memoryChanged: true, output: `Удалено из памяти: ${matches[0].text}` };
+        }
+        const ok = store.deleteMemory(id);
+        return ok
+          ? { ok: true, memoryChanged: true, output: `Запись ${id} удалена из памяти.` }
+          : { ok: false, output: `Запись ${id} не найдена.` };
+      }
+      if (sub === 'search' || sub === 'find') {
+        const items = store.searchMemories(args.query || args.text || '');
+        if (items.length === 0) return { ok: true, output: 'Подходящих записей в долговременной памяти нет.' };
+        return {
+          ok: true,
+          output: items.slice(0, 20).map((m) => `[${m.id}] (${m.category}) ${m.text}`).join('\n'),
+        };
+      }
+      const items = store.listMemories();
+      if (items.length === 0) return { ok: true, output: 'Долговременная память пока пуста.' };
+      return {
+        ok: true,
+        output: `Записей в памяти (${items.length}):\n` + items.slice(0, 25).map((m) => `[${m.id}] (${m.category}) ${m.text}`).join('\n'),
+      };
+    } catch (err) {
+      return { ok: false, output: `Ошибка памяти: ${err.message}` };
     }
   }
 

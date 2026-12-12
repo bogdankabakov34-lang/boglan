@@ -61,6 +61,59 @@ export class ContextManager {
     this.lastKnownPromptTokens = 0;
   }
 
+  /**
+   * Export lightweight serializable history for disk persistence (strips raw base64 images to keep file lean).
+   */
+  exportHistory() {
+    return this.history.slice(-80).map((m) => {
+      const copy = { role: m.role, content: typeof m.content === 'string' ? m.content : '' };
+      if (m.tool_name) copy.tool_name = m.tool_name;
+      if (m.tool_call_id) copy.tool_call_id = m.tool_call_id;
+      if (Array.isArray(m.tool_calls) && m.tool_calls.length > 0) copy.tool_calls = m.tool_calls;
+      return copy;
+    });
+  }
+
+  /**
+   * Restore serialized history from disk.
+   */
+  importHistory(items) {
+    if (!Array.isArray(items)) return;
+    this.history = items
+      .filter((m) => m && typeof m.role === 'string')
+      .slice(-80)
+      .map((m) => {
+        const copy = { role: m.role, content: typeof m.content === 'string' ? m.content : '' };
+        if (m.tool_name) copy.tool_name = m.tool_name;
+        if (m.tool_call_id) copy.tool_call_id = m.tool_call_id;
+        if (Array.isArray(m.tool_calls) && m.tool_calls.length > 0) copy.tool_calls = m.tool_calls;
+        return copy;
+      });
+  }
+
+  /**
+   * Truncate history right before the N-th user message (0-based, excluding synthetic [Результат ...] turns).
+   * Enables clean message editing and assistant response regeneration!
+   */
+  truncateBeforeUserTurn(userTurnIndex) {
+    if (userTurnIndex <= 0) {
+      this.history = [];
+      return;
+    }
+    let seen = 0;
+    for (let i = 0; i < this.history.length; i++) {
+      const m = this.history[i];
+      const isRealUser = m.role === 'user' && !(m.content || '').startsWith('[Результат ') && !(m.content || '').startsWith('[Сводка ');
+      if (isRealUser) {
+        if (seen === userTurnIndex) {
+          this.history = this.history.slice(0, i);
+          return;
+        }
+        seen++;
+      }
+    }
+  }
+
   appendUser(content, images = null) {
     const msg = { role: 'user', content };
     if (Array.isArray(images) && images.length > 0) {

@@ -17,6 +17,8 @@ import { AgentEngine } from './agent.js';
 import { processDiskFile } from './attachments.js';
 import { MODEL_LIBRARY, shouldShowContextMemoryWarning } from './models-catalog.js';
 import { VoiceManager } from './voice.js';
+import { AppStorage } from './storage.js';
+import { SystemTelemetry } from './telemetry.js';
 import { openInBrowser, startWebServer } from './web-server.js';
 import {
   LinePrompt,
@@ -41,13 +43,17 @@ import {
   setTheme,
 } from './ui.js';
 
-const VERSION = '1.0.0';
+const VERSION = '1.2.0';
 
 const SLASH_COMMANDS = [
   '/help',
   '/web',
   '/jarvis',
   '/voice',
+  '/memory',
+  '/persona',
+  '/stats',
+  '/unload',
   '/browser',
   '/github',
   '/attach',
@@ -799,6 +805,9 @@ export async function runCli(argv = process.argv.slice(2)) {
   let activeModel = initialModel;
 
   const context = new ContextManager({ numCtx: initialCtx });
+  const appStorage = new AppStorage();
+  const sysTelemetry = new SystemTelemetry();
+  tools.storage = appStorage;
   const agent = new AgentEngine({
     client,
     permissions,
@@ -809,6 +818,8 @@ export async function runCli(argv = process.argv.slice(2)) {
     requestedProtocol: opts.protocol,
     think: opts.think,
     numCtx: initialCtx,
+    storage: appStorage,
+    persona: appStorage.getActivePersona(),
   });
 
   if (activeModel) {
@@ -1364,6 +1375,86 @@ export async function runCli(argv = process.argv.slice(2)) {
             console.log(`${paint.red('✗')} Ошибка бенчмарка: ${err.message}`);
           } finally {
             activeAbortController = null;
+          }
+          continue;
+        }
+
+        if (cmd === '/memory') {
+          const sub = rest.trim();
+          if (!sub || sub === 'list') {
+            const items = appStorage.listMemories();
+            if (items.length === 0) {
+              console.log(`${paint.gray('Долговременная память пуста. Добавьте факт:')} ${paint.cyan('/memory add <факт>')}`);
+            } else {
+              const lines = items.slice(0, 20).map((m) => `${paint.cyan(m.id)} ${paint.gray(`[${m.category}]`)} ${m.text}`);
+              console.log(renderPanel(`ДОЛГОВРЕМЕННАЯ ПАМЯТЬ (${items.length})`, lines, c.primary));
+            }
+          } else if (sub.startsWith('add ')) {
+            const added = appStorage.addMemory({ text: sub.slice(4).trim(), category: 'cli' });
+            agent.refreshWorkspacePrompt();
+            console.log(`${paint.green('✓')} Запомнено [${added.item.id}]: ${added.item.text}`);
+          } else if (sub.startsWith('del ')) {
+            const ok = appStorage.deleteMemory(sub.slice(4).trim());
+            agent.refreshWorkspacePrompt();
+            console.log(ok ? `${paint.green('✓')} Запись удалена.` : `${paint.yellow('!')} Запись не найдена.`);
+          } else if (sub === 'clear') {
+            const n = appStorage.clearMemories();
+            agent.refreshWorkspacePrompt();
+            console.log(`${paint.green('✓')} Очищено записей памяти: ${n}`);
+          } else {
+            const added = appStorage.addMemory({ text: sub, category: 'cli' });
+            agent.refreshWorkspacePrompt();
+            console.log(`${paint.green('✓')} Запомнено [${added.item.id}]: ${added.item.text}`);
+          }
+          continue;
+        }
+
+        if (cmd === '/persona') {
+          const personas = appStorage.listPersonas();
+          const arg = rest.trim().toLowerCase();
+          if (!arg) {
+            const activeId = agent.persona?.id || 'default';
+            const lines = personas.map((p) => `${p.id === activeId ? paint.green('●') : paint.gray('○')} ${p.emoji} ${paint.bold(p.id)} — ${p.name}`);
+            lines.push(paint.gray('Переключить: /persona <id>'));
+            console.log(renderPanel('ПЕРСОНЫ ИИ', lines, c.accent));
+          } else {
+            const found = personas.find((p) => p.id.toLowerCase() === arg || p.name.toLowerCase().includes(arg));
+            if (!found) {
+              console.log(`${paint.yellow('!')} Персона не найдена: ${rest}`);
+            } else {
+              appStorage.selectPersona(found.id);
+              agent.setPersona(found);
+              console.log(`${paint.green('✓')} Активная персона: ${found.emoji} ${paint.bold(found.name)}`);
+            }
+          }
+          continue;
+        }
+
+        if (cmd === '/stats') {
+          const t = await sysTelemetry.collect({ ollamaClient: client });
+          const lines = [
+            `${paint.gray('CPU:     ')} ${paint.bold(`${t.cpu.usagePct}%`)} ${paint.gray(`(${t.cpu.model}, ${t.cpu.cores} потоков)`)}`,
+            `${paint.gray('RAM:     ')} ${paint.bold(`${t.ram.usedHuman} / ${t.ram.totalHuman}`)} (${t.ram.pct}%)`,
+          ];
+          for (const g of t.gpus) {
+            lines.push(`${paint.gray('GPU:     ')} ${paint.cyan(g.name)} — ${g.utilPct}%, VRAM ${g.vramUsedMb}/${g.vramTotalMb} МБ (${g.vramPct}%)${g.tempC !== null ? `, ${g.tempC}°C` : ''}`);
+          }
+          if (t.runningModels.length > 0) {
+            lines.push(`${paint.gray('В VRAM:  ')} ${t.runningModels.map((m) => `${m.name} (${m.sizeVramHuman})`).join(', ')}`);
+          } else {
+            lines.push(`${paint.gray('В VRAM:  ')} нет загруженных моделей`);
+          }
+          console.log(renderPanel('МОНИТОР ПК & VRAM', lines, c.secondary));
+          continue;
+        }
+
+        if (cmd === '/unload') {
+          const target = rest.trim() || activeModel?.name;
+          if (!target) {
+            console.log(`${paint.yellow('!')} Укажите имя модели: /unload <model>`);
+          } else {
+            const r = await client.unloadModel(target);
+            console.log(r.ok ? `${paint.green('✓')} Модель ${target} выгружена из VRAM.` : `${paint.red('✗')} ${r.error}`);
           }
           continue;
         }

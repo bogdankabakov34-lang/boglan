@@ -112,6 +112,39 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     --shadow: 0 18px 42px rgba(0, 0, 0, 0.14);
   }
 
+  [data-theme="cyber"] {
+    --topbar-bg: #070812;
+    --bg: #0b0d1a;
+    --surface: #121528;
+    --surface-2: #191d36;
+    --surface-hover: #222848;
+    --border: #252c52;
+    --border-strong: #39447a;
+    --text: #eef4ff;
+    --text-muted: #93a3cc;
+    --text-soft: #63739e;
+    --wordmark: #1a2142;
+    --accent: #00e5ff;
+    --accent-soft: rgba(0, 229, 255, 0.16);
+    --menu-icon: #ff4fd8;
+    --menu-icon-muted: #00e5ff;
+    --btn-primary-bg: #00e5ff;
+    --btn-primary-fg: #050814;
+    --success: #22f59e;
+    --success-bg: rgba(34, 245, 158, 0.15);
+    --warning: #ffd166;
+    --warning-bg: rgba(255, 209, 102, 0.16);
+    --danger: #ff5c8a;
+    --danger-bg: rgba(255, 92, 138, 0.16);
+    --code-bg: #070914;
+    --user-bubble: #181f3d;
+    --send-ready-bg: #00e5ff;
+    --send-ready-fg: #050814;
+    --send-idle-bg: #1c2240;
+    --send-idle-fg: #5e6d99;
+    --shadow: 0 18px 54px rgba(0, 0, 0, 0.78);
+  }
+
   * { box-sizing: border-box; }
   html, body {
     margin: 0; padding: 0; height: 100%; width: 100%;
@@ -981,6 +1014,252 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     .speed-pill .spark, .speed-pill .sp-tok { display: none; }
     .tb-pill-btn span.lbl { display: none; }
   }
+
+  /* ===================== ULTIMATE FEATURES CSS ===================== */
+  /* Hero quick-action cards on empty stage */
+  .hero-cards {
+    display: none;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+    max-width: 720px;
+    margin: 14px auto 0;
+    padding: 0 12px;
+  }
+  .stage.is-empty .hero-cards { display: grid; }
+  .hero-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color .16s, background .16s, transform .14s;
+    display: flex; flex-direction: column; gap: 3px;
+    color: var(--text);
+  }
+  .hero-card:hover {
+    background: var(--surface-2);
+    border-color: var(--accent);
+    transform: translateY(-1px);
+  }
+  .hero-card-t { font-size: 12.5px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .hero-card-d { font-size: 11px; color: var(--text-muted); line-height: 1.35; }
+  @media (max-width: 680px) { .hero-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+  /* Floating Scroll-to-Bottom Button */
+  .scroll-bottom-btn {
+    position: fixed;
+    right: 26px;
+    bottom: 132px;
+    z-index: 25;
+    width: 34px; height: 34px;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow);
+    cursor: pointer;
+    display: none;
+    align-items: center; justify-content: center;
+    font-size: 15px;
+    transition: transform .15s, border-color .15s;
+  }
+  .scroll-bottom-btn.show { display: inline-flex; }
+  .scroll-bottom-btn:hover { border-color: var(--accent); transform: translateY(-1px); }
+
+  /* Rich Markdown: Tables, Blockquotes, HR, Checklists, Links & Syntax Highlighting */
+  .md table {
+    width: 100%; border-collapse: collapse; margin: 10px 0;
+    font-size: 13px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+  }
+  .md th, .md td {
+    padding: 7px 10px; border: 1px solid var(--border); text-align: left; vertical-align: top;
+  }
+  .md th { background: var(--surface-2); font-weight: 600; color: var(--text); }
+  .md tr:nth-child(even) td { background: rgba(255,255,255,0.02); }
+  .md blockquote {
+    margin: 8px 0; padding: 8px 12px;
+    border-left: 3px solid var(--accent);
+    background: var(--surface); border-radius: 0 8px 8px 0;
+    color: var(--text-muted);
+  }
+  .md hr { border: 0; border-top: 1px solid var(--border); margin: 12px 0; }
+  .md a { color: var(--accent); text-decoration: none; }
+  .md a:hover { text-decoration: underline; }
+  .md .chk-item { list-style: none; margin-left: -14px; display: flex; align-items: flex-start; gap: 7px; }
+  .code-actions { display: inline-flex; align-items: center; gap: 5px; }
+  .code-btn {
+    background: transparent; border: 1px solid var(--border-strong); color: var(--text-muted);
+    border-radius: 6px; padding: 2px 8px; font-size: 11px; cursor: pointer;
+    transition: background .12s, color .12s, border-color .12s;
+  }
+  .code-btn:hover { background: var(--surface-hover); color: var(--text); border-color: var(--accent); }
+  .code-btn.preview-btn {
+    background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600;
+  }
+  .code-btn.preview-btn:hover { background: var(--accent); color: var(--btn-primary-fg); }
+  .tok-kw { color: #c792ea; font-weight: 500; }
+  .tok-str { color: #a5e844; }
+  .tok-com { color: #677696; font-style: italic; }
+  .tok-num { color: #f78c6c; }
+  .tok-tag { color: #89ddff; }
+
+  /* Message Hover / Footer Action Bar (Edit, Regenerate, Copy, Remember) */
+  .msg-actions {
+    display: flex; align-items: center; gap: 4px; margin-top: 6px;
+    opacity: 0.72; transition: opacity .15s; flex-wrap: wrap;
+  }
+  .msg:hover .msg-actions { opacity: 1; }
+  .msg-act-btn {
+    background: transparent; border: 1px solid transparent; color: var(--text-muted);
+    border-radius: 6px; padding: 3px 7px; font-size: 11.5px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .msg-act-btn:hover { background: var(--surface-2); border-color: var(--border); color: var(--text); }
+  .edit-inline-box {
+    display: flex; flex-direction: column; gap: 7px; width: 100%;
+  }
+  .edit-inline-ta {
+    width: 100%; min-height: 68px; background: var(--bg); color: var(--text);
+    border: 1px solid var(--accent); border-radius: 8px; padding: 8px 10px;
+    font: inherit; resize: vertical; outline: none;
+  }
+
+  /* Session Row Actions in Left Drawer */
+  .sess-row {
+    display: flex; align-items: center; gap: 4px;
+    padding: 5px 7px; border-radius: 8px; border: 1px solid transparent;
+    transition: background .12s;
+  }
+  .sess-row:hover { background: var(--surface-2); }
+  .sess-row.sel { background: var(--surface-2); border-color: var(--border-strong); }
+  .sess-main {
+    flex: 1; min-width: 0; background: none; border: 0; color: var(--text);
+    text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 1px; padding: 0;
+  }
+  .sess-title { font-size: 12.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sess-sub { font-size: 10.5px; color: var(--text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sess-acts { display: inline-flex; gap: 2px; opacity: 0.55; }
+  .sess-row:hover .sess-acts, .sess-row.sel .sess-acts { opacity: 1; }
+  .sess-act {
+    width: 22px; height: 22px; border-radius: 5px; border: 0; background: transparent;
+    color: var(--text-muted); cursor: pointer; font-size: 11px;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .sess-act:hover { background: var(--surface-hover); color: var(--text); }
+  .sess-act.del:hover { color: var(--danger); }
+
+  /* Context Usage Meter & Sliders */
+  .ctx-meter-wrap { display: flex; flex-direction: column; gap: 5px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px; }
+  .ctx-meter-top { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; color: var(--text-muted); }
+  .slider-row { display: flex; flex-direction: column; gap: 3px; }
+  .slider-head { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-soft); }
+  .slider-row input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+
+  /* Persona Pill in Composer Footer */
+  .persona-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    background: var(--surface); border: 1px solid var(--border); color: var(--text-muted);
+    border-radius: 8px; padding: 3px 8px; font-size: 11.5px; cursor: pointer;
+    transition: border-color .15s, color .15s;
+  }
+  .persona-chip:hover { border-color: var(--accent); color: var(--text); }
+  .persona-chip.active-custom { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
+  /* Studio Drawer (Personas / Memory / Prompts) */
+  .studio-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+  .studio-tab {
+    background: var(--surface-2); border: 1px solid var(--border); color: var(--text-muted);
+    border-radius: 8px; padding: 7px 6px; font-size: 12px; font-weight: 500; cursor: pointer;
+    text-align: center;
+  }
+  .studio-tab.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .studio-pane { display: none; flex-direction: column; gap: 9px; }
+  .studio-pane.active { display: flex; }
+  .persona-card {
+    border: 1px solid var(--border); background: var(--surface-2); border-radius: 10px;
+    padding: 9px 11px; cursor: pointer; display: flex; flex-direction: column; gap: 4px;
+    transition: border-color .14s, background .14s;
+  }
+  .persona-card:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+  .persona-card.sel { border-color: var(--accent); background: var(--accent-soft); }
+  .mem-item {
+    border: 1px solid var(--border); background: var(--surface-2); border-radius: 9px;
+    padding: 8px 10px; display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+    font-size: 12.5px; line-height: 1.4;
+  }
+  .prompt-card {
+    border: 1px solid var(--border); background: var(--surface-2); border-radius: 9px;
+    padding: 9px 10px; display: flex; flex-direction: column; gap: 4px; cursor: pointer;
+  }
+  .prompt-card:hover { border-color: var(--accent); }
+
+  /* Hardware Monitor Drawer */
+  .hw-card {
+    border: 1px solid var(--border); background: var(--surface-2); border-radius: 10px;
+    padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .hw-head { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; font-weight: 600; }
+  .hw-sub { font-size: 11px; color: var(--text-muted); }
+  .hw-bar { height: 7px; border-radius: 99px; background: var(--bg); overflow: hidden; border: 1px solid var(--border); }
+  .hw-fill { height: 100%; border-radius: 99px; background: var(--accent); transition: width .35s ease; }
+  .hw-fill.ok { background: var(--success); }
+  .hw-fill.warn { background: var(--warning); }
+  .hw-fill.hot { background: var(--danger); }
+
+  /* Model Arena Modal (2-Model Side-by-Side Battle) */
+  .modal.arena-modal {
+    width: min(1080px, 95vw); max-height: 90vh;
+    display: flex; flex-direction: column; gap: 11px;
+  }
+  .arena-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 12px; min-height: 290px; max-height: 52vh;
+  }
+  @media (max-width: 780px) { .arena-grid { grid-template-columns: 1fr; } }
+  .arena-col {
+    border: 1px solid var(--border); border-radius: 12px; background: var(--bg);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .arena-col.winner { border-color: var(--success); box-shadow: 0 0 0 1px var(--success); }
+  .arena-col-head {
+    padding: 8px 11px; background: var(--surface-2); border-bottom: 1px solid var(--border);
+    display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12.5px;
+  }
+  .arena-col-body {
+    padding: 12px; overflow-y: auto; flex: 1; font-size: 13.5px; line-height: 1.55;
+  }
+  .arena-lb-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .arena-lb-table th, .arena-lb-table td {
+    padding: 5px 8px; border-bottom: 1px solid var(--border); text-align: left;
+  }
+  .arena-lb-table th { color: var(--text-soft); font-weight: 600; }
+
+  /* Live Artifact Sandbox Modal (HTML / SVG / Mermaid Preview) */
+  .modal.artifact-modal {
+    width: min(1060px, 95vw); height: min(86vh, 820px);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .artifact-stage {
+    flex: 1; min-height: 0; display: flex; gap: 10px;
+    border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: #0c0e14;
+  }
+  .artifact-frame-wrap {
+    flex: 1; display: flex; align-items: center; justify-content: center; background: #10131c; overflow: auto;
+  }
+  .artifact-frame {
+    width: 100%; height: 100%; border: 0; background: #ffffff; transition: width .2s ease;
+  }
+  .artifact-frame.mobile {
+    width: 390px; height: 96%; border-radius: 18px; border: 6px solid #222634;
+    box-shadow: 0 12px 40px rgba(0,0,0,0.5);
+  }
+  .artifact-editor {
+    width: 44%; border-right: 1px solid var(--border); background: var(--code-bg);
+    color: var(--text); font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    padding: 12px; border: 0; outline: none; resize: none; display: none;
+  }
+  .artifact-editor.show { display: block; }
 </style>
 </head>
 <body>
@@ -1005,6 +1284,15 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       </button>
       <button class="tb-icon" id="btnJarvisHud" title="Голосовой режим J.A.R.V.I.S. (Alt+V)">
         <svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+      </button>
+      <button class="tb-icon" id="btnDrawerStudio" title="Студия ИИ: Персоны, Долговременная Память и Быстрые Промпты">
+        <svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-4 12.74V17a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-2.26A7 7 0 0 0 12 2z"/><line x1="9" y1="22" x2="15" y2="22"/></svg>
+      </button>
+      <button class="tb-icon" id="btnArenaTop" title="Арена Моделей — сравнение 2 ИИ бок о бок">
+        <svg viewBox="0 0 24 24"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/><path d="M19 21l2-2"/><path d="M14.5 6.5L18 3h3v3l-3.5 3.5"/><path d="M5 14l4 4"/><path d="M7 17l-3 3"/><path d="M3 19l2 2"/></svg>
+      </button>
+      <button class="tb-icon" id="btnDrawerMonitor" title="Монитор ПК: CPU, RAM, GPU, VRAM и выгрузка моделей">
+        <svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
       </button>
       <button class="tb-icon" id="btnPalette" title="Быстрый поиск и команды (Ctrl+K)">
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.5" y2="16.5"/></svg>
@@ -1042,7 +1330,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         <span class="lbl">Поддержать</span>
       </a>
 
-      <button class="tb-icon" id="btnThemeTop" title="Переключить тему (Тёмная / Изумрудная / Светлая)">
+      <button class="tb-icon" id="btnThemeTop" title="Переключить тему (Тёмная / Изумрудная / Киберпанк / Светлая)">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
       </button>
 
@@ -1088,6 +1376,9 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     <div class="chat-scroll" id="chatScroll">
       <div class="chat-inner" id="chatInner"></div>
     </div>
+
+    <!-- Floating Jump-to-Bottom Button -->
+    <button class="scroll-bottom-btn" id="btnScrollBottom" title="Прокрутить вниз">↓</button>
 
     <!-- Floating Composer Dock -->
     <div class="composer-dock">
@@ -1149,16 +1440,51 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
           </div>
         </div>
 
-        <!-- Bottom Meta Line (Model Dropdown on Left, Workspace Path on Right — Exact OpenCode Desktop!) -->
+        <!-- Bottom Meta Line (Model Dropdown + Persona Pill on Left, Workspace Path on Right) -->
         <div class="composer-footer">
-          <button class="model-trigger" id="btnModelTrigger" title="Сменить модель Ollama и настройки">
-            <span class="model-badge-sq" id="modelSq">M</span>
-            <span id="modelNameFoot">Поиск моделей...</span>
-            <span style="font-size:10px;opacity:.7">⌄</span>
-          </button>
+          <div style="display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap">
+            <button class="model-trigger" id="btnModelTrigger" title="Сменить модель Ollama и настройки">
+              <span class="model-badge-sq" id="modelSq">M</span>
+              <span id="modelNameFoot">Поиск моделей...</span>
+              <span style="font-size:10px;opacity:.7">⌄</span>
+            </button>
+            <button class="persona-chip" id="btnPersonaChip" title="Персона ИИ, Память и Промпты">
+              <span id="personaChipEmoji">⚡</span>
+              <span id="personaChipName">Агент</span>
+              <span id="memBadgeChip" style="display:none;color:var(--accent);font-weight:700"></span>
+            </button>
+          </div>
           <button class="path-trigger" id="btnPathTrigger" title="Нажмите, чтобы сменить рабочую папку или открыть проводник">...</button>
         </div>
         <div class="ctx-warn footer-warn" id="ctxWarnBottom">⚠️ Большой контекст может вызвать нехватку памяти на этом ПК</div>
+
+        <!-- Quick Wow Cards shown only on empty session -->
+        <div class="hero-cards" id="heroCards">
+          <button class="hero-card" data-hero-prompt="Создай красивую и плавную интерактивную мини-игру «Неоновый Арканоид» в одном самодостаточном \`\`\`html блоке (Canvas + CSS + JS, эффекты частиц, счёт, управление мышью и клавишами).">
+            <div class="hero-card-t">🎮 HTML-игра с Live Preview</div>
+            <div class="hero-card-d">Напишет игру и запустит прямо в окне предпросмотра</div>
+          </button>
+          <button class="hero-card" data-hero-action="arena">
+            <div class="hero-card-t">⚔️ Арена 2 Моделей</div>
+            <div class="hero-card-d">Сравнить две локальные ИИ бок о бок + рейтинг</div>
+          </button>
+          <button class="hero-card" data-hero-action="studio-memory">
+            <div class="hero-card-t">🧠 Память и Персоны</div>
+            <div class="hero-card-d">Роли ИИ, быстрые промпты и память между сессиями</div>
+          </button>
+          <button class="hero-card" data-hero-action="monitor">
+            <div class="hero-card-t">📊 Монитор ПК &amp; VRAM</div>
+            <div class="hero-card-d">CPU, RAM, GPU, температура и выгрузка моделей</div>
+          </button>
+          <button class="hero-card" data-hero-action="imagine">
+            <div class="hero-card-t">🎨 Генерация фото (без цензуры)</div>
+            <div class="hero-card-d">Локальная студия stable-diffusion.cpp</div>
+          </button>
+          <button class="hero-card" data-hero-action="jarvis">
+            <div class="hero-card-t">🎙 Голосовой J.A.R.V.I.S.</div>
+            <div class="hero-card-d">Живое общение голосом и голографический HUD</div>
+          </button>
+        </div>
       </div>
     </div>
   </main>
@@ -1182,17 +1508,27 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       <span>Новая сессия</span>
     </button>
 
-    <div class="section-lbl"><span>Сессии</span></div>
+    <div class="section-lbl">
+      <span>Сессии (автосохранение)</span>
+      <span style="display:inline-flex;gap:3px">
+        <button class="btn btn-sm" id="dlExportMd" title="Экспорт текущей сессии в Markdown">⬇ .md</button>
+        <button class="btn btn-sm" id="dlExportHtml" title="Экспорт текущей сессии в HTML">⬇ .html</button>
+      </span>
+    </div>
+    <input class="input" id="sessionSearchInp" placeholder="🔎 Поиск по сохранённым сессиям..." style="font-size:12px;padding:6px 9px" />
     <div id="drawerSessionList" style="display:flex;flex-direction:column;gap:3px"></div>
 
     <div class="pop-div"></div>
     <div class="section-lbl"><span>Тема оформления</span></div>
-    <div class="theme-row" id="themeSwitcher">
+    <div class="theme-row" id="themeSwitcher" style="grid-template-columns:repeat(2,1fr)">
       <button class="theme-chip" data-theme-pick="dark" title="Тёмная тема">
         <span class="theme-dot" style="background:#7aa2f7"></span><span>Тёмная</span>
       </button>
       <button class="theme-chip" data-theme-pick="emerald" title="Изумрудная тема">
         <span class="theme-dot" style="background:#10b981"></span><span>Изумрудная</span>
+      </button>
+      <button class="theme-chip" data-theme-pick="cyber" title="Киберпанк Неон">
+        <span class="theme-dot" style="background:#00e5ff;box-shadow:0 0 6px #ff4fd8"></span><span>Киберпанк</span>
       </button>
       <button class="theme-chip" data-theme-pick="light" title="Светлая тема">
         <span class="theme-dot" style="background:#f5f5f5;border-color:#aaa"></span><span>Светлая</span>
@@ -1201,6 +1537,18 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 
     <div class="pop-div"></div>
     <div class="section-lbl"><span>Управление и инструменты</span></div>
+    <button class="btn" id="dlStudio">
+      <svg class="menu-ico" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-4 12.74V17a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-2.26A7 7 0 0 0 12 2z"/><line x1="9" y1="22" x2="15" y2="22"/></svg>
+      <span>Персоны, Память ИИ и Промпты</span>
+    </button>
+    <button class="btn" id="dlArena">
+      <svg class="menu-ico" viewBox="0 0 24 24"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M14.5 6.5L18 3h3v3l-3.5 3.5"/></svg>
+      <span>Арена Моделей (Битва 2 ИИ)</span>
+    </button>
+    <button class="btn" id="dlMonitor">
+      <svg class="menu-ico" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+      <span>Монитор ПК: CPU, RAM, GPU, VRAM</span>
+    </button>
     <button class="btn" id="dlPull">
       <svg class="menu-ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
       <span>Библиотека ИИ-моделей (Abliterated)</span>
@@ -1262,6 +1610,32 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     <label style="font-size:12.5px;color:var(--text-muted);display:flex;align-items:center;gap:7px;cursor:pointer">
       <input type="checkbox" id="setAutoResetLoop" checked /> Автосброс при зацикливании текста (для мелких ИИ)
     </label>
+    <label style="font-size:12.5px;color:var(--text-muted);display:flex;align-items:center;gap:7px;cursor:pointer">
+      <input type="checkbox" id="setDoneSound" /> Звуковой сигнал по окончании ответа
+    </label>
+
+    <div class="ctx-meter-wrap">
+      <div class="ctx-meter-top">
+        <span>Контекст диалога</span>
+        <span id="ctxUsageLbl">0 / 8 192 (0%)</span>
+      </div>
+      <div class="hw-bar"><div class="hw-fill ok" id="ctxUsageBar" style="width:0%"></div></div>
+      <button class="btn btn-sm" id="btnCompactCtx" style="justify-content:center">🗜 Сжать контекст сейчас</button>
+    </div>
+
+    <div class="slider-row">
+      <div class="slider-head"><span>Температура (креативность)</span><span id="lblTempVal">авто</span></div>
+      <input type="range" id="setTempRange" min="0" max="1.5" step="0.05" value="0.2" />
+    </div>
+    <div class="slider-row">
+      <div class="slider-head"><span>Top-P (разнообразие)</span><span id="lblTopPVal">0.90</span></div>
+      <input type="range" id="setTopPRange" min="0.1" max="1.0" step="0.05" value="0.9" />
+    </div>
+    <div class="slider-row">
+      <div class="slider-head"><span>Штраф повторов (Repeat Penalty)</span><span id="lblRepPenVal">1.05</span></div>
+      <input type="range" id="setRepPenRange" min="1.0" max="1.5" step="0.02" value="1.05" />
+    </div>
+    <button class="btn btn-sm" id="btnResetGenOpts" style="justify-content:center">↺ Сбросить параметры генерации</button>
 
     <div class="pop-div"></div>
     <div class="section-lbl">
@@ -1897,6 +2271,189 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   </div>
 </div>
 
+<!-- RIGHT DRAWER: AI STUDIO (Personas, Long-Term Memory, Quick Prompts) -->
+<aside class="drawer right" id="drawerStudio" style="width:420px">
+  <div class="drawer-head">
+    <span>🧠 Студия ИИ</span>
+    <button class="tb-icon" id="closeStudio">✕</button>
+  </div>
+  <div class="drawer-body">
+    <div class="studio-tabs">
+      <button class="studio-tab active" data-studio-tab="personas">🎭 Персоны</button>
+      <button class="studio-tab" data-studio-tab="memory">🧠 Память (<span id="stMemCnt">0</span>)</button>
+      <button class="studio-tab" data-studio-tab="prompts">📚 Промпты</button>
+    </div>
+
+    <!-- PANE 1: PERSONAS -->
+    <div class="studio-pane active" id="studioPanePersonas">
+      <div style="font-size:12px;color:var(--text-muted)">
+        Выберите роль и стиль ИИ или создайте свою собственную персону с нужной температурой и промптом.
+      </div>
+      <div id="personasList" style="display:flex;flex-direction:column;gap:7px"></div>
+      <div class="pop-div"></div>
+      <div class="section-lbl"><span>+ Создать свою персону</span></div>
+      <div style="display:grid;grid-template-columns:64px 1fr;gap:6px">
+        <input class="input" id="perNewEmoji" value="✨" maxlength="4" placeholder="✨" />
+        <input class="input" id="perNewName" placeholder="Название (напр. Python-гуру)" />
+      </div>
+      <textarea class="input" id="perNewPrompt" rows="3" placeholder="Системная инструкция для ИИ..."></textarea>
+      <div style="display:flex;align-items:center;gap:8px">
+        <span style="font-size:11.5px;color:var(--text-soft)">Темп.:</span>
+        <input type="range" id="perNewTemp" min="0" max="1.3" step="0.05" value="0.35" style="flex:1;accent-color:var(--accent)" />
+        <span id="perNewTempVal" style="font-size:11.5px;width:30px">0.35</span>
+        <button class="btn btn-primary btn-sm" id="perSaveBtn">Создать</button>
+      </div>
+    </div>
+
+    <!-- PANE 2: LONG-TERM MEMORY -->
+    <div class="studio-pane" id="studioPaneMemory">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <label style="font-size:12.5px;display:flex;align-items:center;gap:7px;cursor:pointer">
+          <input type="checkbox" id="memEnabledChk" checked /> Подключать память во всех чатах
+        </label>
+        <button class="btn btn-sm btn-danger" id="memClearBtn">🗑 Очистить</button>
+      </div>
+      <div style="font-size:11.5px;color:var(--text-soft)">
+        ИИ помнит эти факты между всеми сессиями. Вы также можете просто написать в чате: «Запомни, что я пишу на Python».
+      </div>
+      <div style="display:flex;gap:6px">
+        <input class="input" id="memAddInput" placeholder="Добавить факт (напр.: Мой стек — Node.js и Rust)..." />
+        <button class="btn btn-primary btn-sm" id="memAddBtn">+</button>
+      </div>
+      <input class="input" id="memSearchInput" placeholder="🔎 Фильтр воспоминаний..." style="font-size:12px;padding:6px 9px" />
+      <div id="memoryList" style="display:flex;flex-direction:column;gap:6px"></div>
+    </div>
+
+    <!-- PANE 3: QUICK PROMPTS -->
+    <div class="studio-pane" id="studioPanePrompts">
+      <div style="font-size:12px;color:var(--text-muted)">
+        Кликните на любой шаблон, чтобы вставить его в поле ввода.
+      </div>
+      <div id="promptsList" style="display:flex;flex-direction:column;gap:6px"></div>
+      <div class="pop-div"></div>
+      <div class="section-lbl"><span>+ Сохранить свой шаблон</span></div>
+      <input class="input" id="prmNewTitle" placeholder="Название шаблона..." />
+      <textarea class="input" id="prmNewText" rows="3" placeholder="Текст быстрого промпта..."></textarea>
+      <button class="btn btn-primary btn-sm" id="prmSaveBtn" style="align-self:flex-end">Сохранить шаблон</button>
+    </div>
+  </div>
+</aside>
+
+<!-- RIGHT DRAWER: HARDWARE MONITOR & VRAM MANAGER -->
+<aside class="drawer right" id="drawerMonitor" style="width:410px">
+  <div class="drawer-head">
+    <span>📊 Монитор ПК &amp; VRAM</span>
+    <div style="display:flex;align-items:center;gap:4px">
+      <button class="btn btn-sm" id="monRefreshBtn">↻</button>
+      <button class="tb-icon" id="closeMonitor">✕</button>
+    </div>
+  </div>
+  <div class="drawer-body">
+    <div class="hw-card">
+      <div class="hw-head"><span>🖥 Процессор (CPU)</span><span id="monCpuPct">0%</span></div>
+      <div class="hw-bar"><div class="hw-fill ok" id="monCpuBar" style="width:0%"></div></div>
+      <div class="hw-sub" id="monCpuInfo">Определение процессора...</div>
+    </div>
+
+    <div class="hw-card">
+      <div class="hw-head"><span>🧠 Оперативная память (RAM)</span><span id="monRamPct">0%</span></div>
+      <div class="hw-bar"><div class="hw-fill ok" id="monRamBar" style="width:0%"></div></div>
+      <div class="hw-sub" id="monRamInfo">...</div>
+    </div>
+
+    <div id="monGpuWrap" style="display:flex;flex-direction:column;gap:8px"></div>
+
+    <div class="pop-div"></div>
+    <div class="section-lbl">
+      <span>⚡ Модели в VRAM / RAM (Ollama)</span>
+      <span id="monRunningCnt" class="pill">0</span>
+    </div>
+    <div id="monRunningList" style="display:flex;flex-direction:column;gap:7px"></div>
+    <div style="font-size:11px;color:var(--text-soft)">
+      Нажмите «⏏ Выгрузить», чтобы мгновенно освободить видеопамять для игр или генерации картинок.
+    </div>
+  </div>
+</aside>
+
+<!-- MODEL ARENA MODAL (Side-by-Side 2-Model Battle + Leaderboard) -->
+<div class="modal-bg" id="arenaModal">
+  <div class="modal arena-modal">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+      <h2 style="margin:0">⚔️ Арена Моделей — Сравнение 2 ИИ бок о бок</h2>
+      <button class="tb-icon" id="closeArena">✕</button>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:center">
+      <select class="select" id="arenaModelA"></select>
+      <span style="font-weight:700;color:var(--accent);font-size:13px">VS</span>
+      <select class="select" id="arenaModelB"></select>
+    </div>
+
+    <div style="display:flex;gap:7px">
+      <input class="input" id="arenaPromptInp" placeholder="Введите один промпт для обеих моделей (напр.: Напиши быструю сортировку на Python и объясни сложность)..." />
+      <button class="btn btn-primary" id="arenaRunBtn">⚔️ Запустить битву</button>
+    </div>
+
+    <div class="arena-grid">
+      <div class="arena-col" id="arenaColA">
+        <div class="arena-col-head">
+          <strong id="arenaHeadA">Модель A</strong>
+          <span class="pill" id="arenaMetaA">Ожидание</span>
+        </div>
+        <div class="arena-col-body md" id="arenaOutA">Выберите 2 модели и нажмите «Запустить битву».</div>
+      </div>
+      <div class="arena-col" id="arenaColB">
+        <div class="arena-col-head">
+          <strong id="arenaHeadB">Модель B</strong>
+          <span class="pill" id="arenaMetaB">Ожидание</span>
+        </div>
+        <div class="arena-col-body md" id="arenaOutB">Обе модели будут стримить ответ параллельно в реальном времени.</div>
+      </div>
+    </div>
+
+    <div id="arenaVoteBar" style="display:none;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;background:var(--surface-2);padding:8px 10px;border-radius:10px;border:1px solid var(--border)">
+      <span style="font-size:12.5px;color:var(--text-muted)">Кто справился лучше?</span>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn btn-sm" id="arenaVoteA">🏆 Победила A</button>
+        <button class="btn btn-sm" id="arenaVoteTie">🤝 Ничья</button>
+        <button class="btn btn-sm" id="arenaVoteB">🏆 Победила B</button>
+        <button class="btn btn-sm btn-primary" id="arenaUseWinner" style="display:none">💬 Переключиться на победителя</button>
+      </div>
+    </div>
+
+    <details id="arenaLbDetails" style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:7px 10px">
+      <summary style="cursor:pointer;font-size:12.5px;font-weight:600">🏆 Таблица лидеров твоих локальных моделей (<span id="arenaTotalBattles">0</span> битв)</summary>
+      <div id="arenaLeaderboardBox" style="margin-top:8px;max-height:140px;overflow-y:auto"></div>
+    </details>
+  </div>
+</div>
+
+<!-- LIVE ARTIFACT SANDBOX MODAL (HTML / SVG / Mermaid / Interactive Games Preview) -->
+<div class="modal-bg" id="artifactModal">
+  <div class="modal artifact-modal">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <div style="display:flex;align-items:center;gap:8px">
+        <strong id="artTitle">🚀 Живой Предпросмотр Артефакта</strong>
+        <span class="pill blue" id="artLangPill">html</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+        <button class="btn btn-sm" id="artToggleCode">📝 Код</button>
+        <button class="btn btn-sm" id="artToggleViewport">📱 Мобильный</button>
+        <button class="btn btn-sm" id="artReloadBtn">↻ Обновить</button>
+        <button class="btn btn-sm" id="artSaveDiskBtn">💾 В папку</button>
+        <button class="btn btn-sm" id="artDownloadBtn">⬇ Скачать</button>
+        <button class="tb-icon" id="closeArtifact">✕</button>
+      </div>
+    </div>
+    <div class="artifact-stage">
+      <textarea class="artifact-editor" id="artCodeEditor" spellcheck="false"></textarea>
+      <div class="artifact-frame-wrap">
+        <iframe class="artifact-frame" id="artFrame" sandbox="allow-scripts" title="Artifact Preview"></iframe>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script>
 (() => {
   const TOKEN = ${safeToken};
@@ -1943,6 +2500,18 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     protocol: 'auto',
     numCtx: 8192,
     think: false,
+    autoResetOnLoop: true,
+    generationOptions: { temperature: null, topP: null, repeatPenalty: null, seed: null },
+    contextUsage: { estimated: 0, numCtx: 8192, pct: 0 },
+    personas: [],
+    activePersonaId: 'default',
+    memoryEnabled: true,
+    memoryCount: 0,
+    memories: [],
+    prompts: [],
+    arenaStats: { totalBattles: 0, leaderboard: [], recentBattles: [] },
+    sessionSearch: '',
+    doneSound: localStorage.getItem('oc_done_sound') === '1',
     undoCount: 0,
     undoHistory: [],
     sessions: [],
@@ -1956,8 +2525,8 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     feDir: '',
   };
 
-  // --- Theme (Dark / Emerald / Light — updates buttons AND left-menu icons!) ---
-  const THEMES = ['dark', 'emerald', 'light'];
+  // --- Theme (Dark / Emerald / Cyber / Light — updates buttons AND left-menu icons!) ---
+  const THEMES = ['dark', 'emerald', 'cyber', 'light'];
   const applyTheme = (t) => {
     const clean = THEMES.includes(t) ? t : 'dark';
     document.documentElement.setAttribute('data-theme', clean);
@@ -2021,18 +2590,81 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       .replace(/"/g, '&quot;');
   }
 
+  const CODE_STORE = new Map();
+  let codeBlockSeq = 0;
+
+  function highlightCode(rawCode, lang) {
+    const l = String(lang || '').toLowerCase();
+    const safe = esc(rawCode);
+    if (!safe || safe.length > 45000) return safe;
+
+    const stash = [];
+    const put = (cls, text) => {
+      const idx = stash.length;
+      stash.push('<span class="' + cls + '">' + text + '</span>');
+      return '\\x01T' + idx + '\\x01';
+    };
+
+    let s = safe;
+    // Comments first
+    if (/^(html|xml|svg)$/.test(l)) {
+      s = s.replace(/&lt;!--[\\s\\S]*?--&gt;/g, (m) => put('tok-com', m));
+      s = s.replace(/&lt;(\\/?[a-zA-Z][\\w:-]*)/g, (_, tag) => '&lt;' + put('tok-tag', tag));
+      s = s.replace(/(&quot;[^&]*?&quot;)/g, (m) => put('tok-str', m));
+    } else {
+      s = s.replace(/(\\/\\*[\\s\\S]*?\\*\\/|\\/\\/[^\\n]*)/g, (m) => put('tok-com', m));
+      if (/^(py|python|sh|bash|zsh|yaml|yml|toml|powershell|ps1)$/.test(l)) {
+        s = s.replace(/(^|[\\s;])(#[^\\n]*)/gm, (_, p, c) => p + put('tok-com', c));
+      }
+      // Strings (double, single, backtick)
+      s = s.replace(/(&quot;(?:\\\\.|[^&\\n]|&(?!quot;))*?&quot;|'(?:\\\\.|[^'\\n])*?'|\`(?:\\\\.|[^\`])*?\`)/g, (m) => put('tok-str', m));
+      // Keywords
+      s = s.replace(
+        /\\b(const|let|var|function|return|async|await|if|else|for|while|switch|case|break|continue|class|extends|new|import|export|from|default|try|catch|finally|throw|def|elif|pass|with|yield|lambda|None|True|False|true|false|null|undefined|SELECT|FROM|WHERE|INSERT|UPDATE|DELETE|JOIN|CREATE|TABLE|fn|pub|struct|impl|enum|match|mut|int|float|void|public|private|static)\\b/g,
+        (m) => put('tok-kw', m)
+      );
+      // Numbers
+      s = s.replace(/\\b(\\d+(?:\\.\\d+)?)\\b/g, (m) => put('tok-num', m));
+    }
+    return s.replace(/\\x01T(\\d+)\\x01/g, (_, idx) => stash[Number(idx)] || '');
+  }
+
+  function isPreviewableBlock(lang, code) {
+    const l = String(lang || '').toLowerCase();
+    if (l === 'html' || l === 'htm' || l === 'svg' || l === 'mermaid') return true;
+    if (!l && /^\\s*(?:<!doctype\\s+html|<html|<svg)/i.test(code)) return true;
+    return false;
+  }
+
   function renderMd(raw) {
     if (!raw) return '';
     const blocks = [];
     let text = String(raw).replace(/\\r\\n/g, '\\n');
     text = text.replace(/\`\`\`([a-zA-Z0-9_+-]*)\\n([\\s\\S]*?)(?:\`\`\`|$)/g, (_, lang, code) => {
       const i = blocks.length;
-      const id = 'c_' + Math.random().toString(36).slice(2, 9);
+      const cleanLang = (lang || 'text').trim();
+      const cleanCode = code.replace(/\\n$/, '');
+      const id = 'cb_' + (++codeBlockSeq);
+      CODE_STORE.set(id, { lang: cleanLang, code: cleanCode });
+      if (CODE_STORE.size > 240) {
+        const oldest = CODE_STORE.keys().next().value;
+        CODE_STORE.delete(oldest);
+      }
+      const canPrev = isPreviewableBlock(cleanLang, cleanCode);
+      const prevBtn = canPrev
+        ? '<button class="code-btn preview-btn" data-art-preview="' + id + '" title="Открыть живой интерактивный предпросмотр">▶ Предпросмотр</button>'
+        : '';
       blocks.push(
         '<div class="code-block">' +
-          '<div class="code-head"><span>' + esc((lang || 'text').trim()) + '</span>' +
-          '<button class="code-copy" data-copy="' + id + '">Копировать</button></div>' +
-          '<pre id="' + id + '">' + esc(code.replace(/\\n$/, '')) + '</pre>' +
+          '<div class="code-head">' +
+            '<span>' + esc(cleanLang) + '</span>' +
+            '<div class="code-actions">' +
+              prevBtn +
+              '<button class="code-btn" data-save-code="' + id + '" title="Сохранить фрагмент в рабочую папку">💾 В папку</button>' +
+              '<button class="code-copy code-btn" data-copy="' + id + '">Копировать</button>' +
+            '</div>' +
+          '</div>' +
+          '<pre id="' + id + '">' + highlightCode(cleanCode, cleanLang) + '</pre>' +
         '</div>'
       );
       return '\\x00B' + i + '\\x00';
@@ -2048,15 +2680,57 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     const inl = (s) =>
       esc(s)
         .replace(/\`([^\`]+)\`/g, '<code class="inline">$1</code>')
+        .replace(/\\[([^\\]]+)\\]\\((https?:\\/\\/[^\\s)]+)\\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
         .replace(/\\*\\*([^*]+)\\*\\*/g, '<strong>$1</strong>')
         .replace(/(^|[^*])\\*([^*\\n]+)\\*(?!\\*)/g, '$1<em>$2</em>');
 
-    for (const line of lines) {
+    for (let li = 0; li < lines.length; li++) {
+      const line = lines[li];
       const bm = line.match(/^\\x00B(\\d+)\\x00$/);
       if (bm) { closeL(); out.push(blocks[Number(bm[1])]); continue; }
       if (!line.trim()) { closeL(); continue; }
+
+      // Horizontal rule
+      if (/^\\s*(?:---|\\*\\*\\*|___)\\s*$/.test(line)) { closeL(); out.push('<hr/>'); continue; }
+
+      // Markdown Table (| h1 | h2 | followed by | --- | --- |)
+      if (line.includes('|') && li + 1 < lines.length && /^\\s*\\|?[\\s:-]+\\|[\\s|:-]+$/.test(lines[li + 1])) {
+        closeL();
+        const parseRow = (r) => r.trim().replace(/^\\|/, '').replace(/\\|$/, '').split('|').map((c) => c.trim());
+        const headers = parseRow(line);
+        li += 2;
+        const rows = [];
+        while (li < lines.length && lines[li].includes('|') && lines[li].trim()) {
+          rows.push(parseRow(lines[li]));
+          li++;
+        }
+        li--;
+        let tbl = '<table><thead><tr>' + headers.map((h) => '<th>' + inl(h) + '</th>').join('') + '</tr></thead><tbody>';
+        for (const r of rows) {
+          tbl += '<tr>' + headers.map((_, ci) => '<td>' + inl(r[ci] || '') + '</td>').join('') + '</tr>';
+        }
+        tbl += '</tbody></table>';
+        out.push(tbl);
+        continue;
+      }
+
+      // Blockquote
+      const bq = line.match(/^>\\s?(.*)$/);
+      if (bq) { closeL(); out.push('<blockquote>' + inl(bq[1]) + '</blockquote>'); continue; }
+
       const hm = line.match(/^(#{1,3})\\s+(.*)$/);
       if (hm) { closeL(); out.push('<h' + hm[1].length + '>' + inl(hm[2]) + '</h' + hm[1].length + '>'); continue; }
+
+      // Checklist item
+      const chk = line.match(/^\\s*[-*]\\s+\\[([ xX])\\]\\s+(.*)$/);
+      if (chk) {
+        if (ol) { out.push('</ol>'); ol = false; }
+        if (!ul) { out.push('<ul>'); ul = true; }
+        const checked = chk[1].toLowerCase() === 'x';
+        out.push('<li class="chk-item"><span>' + (checked ? '☑' : '☐') + '</span><span>' + inl(chk[2]) + '</span></li>');
+        continue;
+      }
+
       const um = line.match(/^\\s*[-*•]\\s+(.*)$/);
       if (um) { if (ol) { out.push('</ol>'); ol = false; } if (!ul) { out.push('<ul>'); ul = true; } out.push('<li>' + inl(um[1]) + '</li>'); continue; }
       const om = line.match(/^\\s*\\d+\\.\\s+(.*)$/);
@@ -2068,15 +2742,44 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     return out.join('').replace(/\\x00B(\\d+)\\x00/g, (_, idx) => blocks[Number(idx)] || '');
   }
 
-  document.addEventListener('click', (e) => {
+  document.addEventListener('click', async (e) => {
     const cp = e.target.closest('.code-copy');
     if (cp) {
+      const stored = CODE_STORE.get(cp.dataset.copy);
       const pre = document.getElementById(cp.dataset.copy);
-      if (pre) {
-        navigator.clipboard?.writeText(pre.textContent || '').then(() => {
+      const txt = stored ? stored.code : (pre ? pre.textContent || '' : '');
+      if (txt) {
+        navigator.clipboard?.writeText(txt).then(() => {
           cp.textContent = '✓ Скопировано';
           setTimeout(() => { cp.textContent = 'Копировать'; }, 1300);
         }).catch(() => {});
+      }
+      return;
+    }
+    const prev = e.target.closest('[data-art-preview]');
+    if (prev) {
+      const item = CODE_STORE.get(prev.dataset.artPreview);
+      if (item && window.__openArtifactPreview) {
+        window.__openArtifactPreview(item.code, item.lang);
+      }
+      return;
+    }
+    const sv = e.target.closest('[data-save-code]');
+    if (sv) {
+      const item = CODE_STORE.get(sv.dataset.saveCode);
+      if (!item) return;
+      const extMap = { html: 'html', htm: 'html', svg: 'svg', css: 'css', js: 'js', javascript: 'js', ts: 'ts', typescript: 'ts', py: 'py', python: 'py', json: 'json', sh: 'sh', bash: 'sh', sql: 'sql', md: 'md', mermaid: 'mmd' };
+      const ext = extMap[(item.lang || '').toLowerCase()] || 'txt';
+      const suggested = 'snippet_' + Date.now().toString().slice(-4) + '.' + ext;
+      const fname = prompt('Имя файла для сохранения в рабочей папке:', suggested);
+      if (!fname) return;
+      try {
+        const res = await api('/api/artifacts/save', { method: 'POST', body: { filename: fname, content: item.code } });
+        sv.textContent = '✓ Сохранено';
+        setTimeout(() => { sv.textContent = '💾 В папку'; }, 1800);
+        if (res.displayPath) document.getElementById('composerStatus').textContent = '💾 Сохранено: ' + res.displayPath;
+      } catch (err) {
+        alert('Не удалось сохранить: ' + err.message);
       }
     }
   });
@@ -2120,12 +2823,17 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     document.getElementById('drawerImagine').classList.remove('open');
     document.getElementById('drawerGithub').classList.remove('open');
     document.getElementById('drawerVoice').classList.remove('open');
+    document.getElementById('drawerStudio').classList.remove('open');
+    document.getElementById('drawerMonitor').classList.remove('open');
     document.getElementById('drawerBackdrop').classList.remove('show');
     document.getElementById('btnDrawerLeft').classList.remove('active');
     document.getElementById('btnDrawerFiles').classList.remove('active');
     document.getElementById('btnDrawerBrowser').classList.remove('active');
     document.getElementById('btnDrawerImagine').classList.remove('active');
     document.getElementById('btnDrawerGithub').classList.remove('active');
+    document.getElementById('btnDrawerStudio').classList.remove('active');
+    document.getElementById('btnDrawerMonitor').classList.remove('active');
+    if (window.__stopMonitorPoll) window.__stopMonitorPoll();
   };
   document.getElementById('drawerBackdrop').addEventListener('click', closeDrawers);
   document.getElementById('closeLeft').addEventListener('click', closeDrawers);
@@ -2134,6 +2842,8 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   document.getElementById('closeImagine').addEventListener('click', closeDrawers);
   document.getElementById('closeGithub').addEventListener('click', closeDrawers);
   document.getElementById('closeVoice').addEventListener('click', closeDrawers);
+  document.getElementById('closeStudio').addEventListener('click', closeDrawers);
+  document.getElementById('closeMonitor').addEventListener('click', closeDrawers);
 
   document.getElementById('btnDrawerLeft').addEventListener('click', () => {
     const isOpen = document.getElementById('drawerLeft').classList.contains('open');
@@ -3111,19 +3821,57 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       bar.appendChild(tab);
     }
 
-    // Drawer session list
+    // Drawer session list with search filter + rename / duplicate / export / delete actions
     const dList = document.getElementById('drawerSessionList');
     dList.innerHTML = '';
-    for (const s of S.sessions) {
-      const row = document.createElement('button');
-      row.className = 'pop-item' + (s.id === S.activeSessionId ? ' sel' : '');
+    const q = (S.sessionSearch || '').trim().toLowerCase();
+    const filteredSessions = q
+      ? S.sessions.filter((s) => (s.title || '').toLowerCase().includes(q) || (s.preview || '').toLowerCase().includes(q))
+      : S.sessions;
+    if (filteredSessions.length === 0) {
+      dList.innerHTML = '<div style="font-size:12px;color:var(--text-soft);padding:6px">Сессии не найдены</div>';
+    }
+    for (const s of filteredSessions) {
+      const row = document.createElement('div');
+      row.className = 'sess-row' + (s.id === S.activeSessionId ? ' sel' : '');
       row.innerHTML =
-        '<span style="display:inline-flex;align-items:center;gap:7px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
-          '<svg class="menu-ico" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>' +
-          '<span style="overflow:hidden;text-overflow:ellipsis">' + esc(s.title) + '</span>' +
-        '</span>' +
-        '<span class="pop-sub">' + (s.messageCount || 0) + ' сообщ.</span>';
-      row.addEventListener('click', () => { selectSession(s.id); closeDrawers(); });
+        '<button class="sess-main" title="' + esc(s.preview || s.title) + '">' +
+          '<span class="sess-title">' + esc(s.title) + '</span>' +
+          '<span class="sess-sub">' + (s.messageCount || 0) + ' сообщ.' + (s.preview ? ' · ' + esc(s.preview) : '') + '</span>' +
+        '</button>' +
+        '<div class="sess-acts">' +
+          '<button class="sess-act" data-sa="ren" title="Переименовать">✎</button>' +
+          '<button class="sess-act" data-sa="dup" title="Клонировать (форк)">❐</button>' +
+          '<button class="sess-act" data-sa="exp" title="Экспорт в Markdown">⬇</button>' +
+          '<button class="sess-act del" data-sa="del" title="Удалить">×</button>' +
+        '</div>';
+      row.querySelector('.sess-main').addEventListener('click', () => { selectSession(s.id); closeDrawers(); });
+      row.querySelector('[data-sa="ren"]').addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const next = prompt('Новое название сессии:', s.title);
+        if (next && next.trim()) {
+          const r = await api('/api/sessions/rename', { method: 'POST', body: { sessionId: s.id, title: next.trim() } });
+          S.sessions = r.sessions;
+          renderTabs();
+        }
+      });
+      row.querySelector('[data-sa="dup"]').addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const r = await api('/api/sessions/duplicate', { method: 'POST', body: { sessionId: s.id } });
+        S.sessions = r.sessions;
+        S.activeSessionId = r.activeSessionId;
+        S.activeMessages = r.activeMessages || [];
+        renderTabs();
+        renderAllMessages();
+      });
+      row.querySelector('[data-sa="exp"]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        window.open('/api/sessions/export?sessionId=' + encodeURIComponent(s.id) + '&format=md&token=' + encodeURIComponent(TOKEN), '_blank');
+      });
+      row.querySelector('[data-sa="del"]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        deleteSession(s.id);
+      });
       dList.appendChild(row);
     }
   }
@@ -3175,6 +3923,14 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     S.numCtx = s.numCtx || 8192;
     S.think = Boolean(s.think);
     S.autoResetOnLoop = s.autoResetOnLoop !== false;
+    S.generationOptions = s.generationOptions || { temperature: null, topP: null, repeatPenalty: null, seed: null };
+    S.contextUsage = s.contextUsage || { estimated: 0, numCtx: S.numCtx, pct: 0 };
+    S.personas = s.personas || [];
+    S.activePersonaId = s.activePersonaId || 'default';
+    S.memoryEnabled = s.memoryEnabled !== false;
+    S.memoryCount = Number(s.memoryCount) || 0;
+    S.prompts = s.prompts || [];
+    S.arenaStats = s.arenaStats || { totalBattles: 0, leaderboard: [], recentBattles: [] };
     S.undoCount = s.undoCount || 0;
     S.undoHistory = s.undoHistory || [];
     S.sessions = s.sessions || [];
@@ -3241,9 +3997,59 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     document.getElementById('setProto').value = S.protocol;
     document.getElementById('setThink').checked = S.think;
     document.getElementById('setAutoResetLoop').checked = S.autoResetOnLoop !== false;
+    const dsEl = document.getElementById('setDoneSound');
+    if (dsEl) dsEl.checked = Boolean(S.doneSound);
     const cs = document.getElementById('setCtx');
     if ([...cs.options].some((o) => Number(o.value) === S.numCtx)) cs.value = String(S.numCtx);
     updateContextMemoryWarning(S.numCtx);
+
+    // Context usage progress bar
+    const cu = S.contextUsage || { estimated: 0, numCtx: S.numCtx, pct: 0 };
+    const cuLbl = document.getElementById('ctxUsageLbl');
+    const cuBar = document.getElementById('ctxUsageBar');
+    if (cuLbl) cuLbl.textContent = '~' + (cu.estimated || 0) + ' / ' + (cu.numCtx || S.numCtx) + ' (' + (cu.pct || 0) + '%)';
+    if (cuBar) {
+      cuBar.style.width = Math.min(100, cu.pct || 0) + '%';
+      cuBar.className = 'hw-fill ' + ((cu.pct || 0) >= 80 ? 'hot' : (cu.pct || 0) >= 55 ? 'warn' : 'ok');
+    }
+
+    // Persona chip & Studio badge
+    const activePer = (S.personas || []).find((p) => p.id === S.activePersonaId) || { id: 'default', emoji: '⚡', name: 'Агент' };
+    const pChip = document.getElementById('btnPersonaChip');
+    if (pChip) {
+      document.getElementById('personaChipEmoji').textContent = activePer.emoji || '⚡';
+      document.getElementById('personaChipName').textContent = activePer.id === 'default' ? 'Агент' : activePer.name;
+      pChip.classList.toggle('active-custom', activePer.id !== 'default');
+    }
+    const mb = document.getElementById('memBadgeChip');
+    if (mb) {
+      mb.style.display = S.memoryEnabled && S.memoryCount > 0 ? 'inline' : 'none';
+      mb.textContent = '· 🧠' + S.memoryCount;
+    }
+    const stMemCnt = document.getElementById('stMemCnt');
+    if (stMemCnt) stMemCnt.textContent = String(S.memoryCount || 0);
+    document.getElementById('btnDrawerStudio').classList.toggle(
+      'has-live',
+      Boolean((S.activePersonaId && S.activePersonaId !== 'default') || (S.memoryEnabled && S.memoryCount > 0))
+    );
+
+    // Generation sliders
+    const go = S.generationOptions || {};
+    const tRng = document.getElementById('setTempRange');
+    const tpRng = document.getElementById('setTopPRange');
+    const rpRng = document.getElementById('setRepPenRange');
+    if (tRng) {
+      tRng.value = go.temperature !== null && go.temperature !== undefined ? String(go.temperature) : '0.2';
+      document.getElementById('lblTempVal').textContent = go.temperature !== null && go.temperature !== undefined ? Number(go.temperature).toFixed(2) : 'авто';
+    }
+    if (tpRng) {
+      tpRng.value = go.topP !== null && go.topP !== undefined ? String(go.topP) : '0.9';
+      document.getElementById('lblTopPVal').textContent = go.topP !== null && go.topP !== undefined ? Number(go.topP).toFixed(2) : '0.90';
+    }
+    if (rpRng) {
+      rpRng.value = go.repeatPenalty !== null && go.repeatPenalty !== undefined ? String(go.repeatPenalty) : '1.05';
+      document.getElementById('lblRepPenVal').textContent = go.repeatPenalty !== null && go.repeatPenalty !== undefined ? Number(go.repeatPenalty).toFixed(2) : '1.05';
+    }
   }
 
   // --- Model Popover (clicking bottom-left model badge) ---
@@ -3584,13 +4390,13 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     const icons = {
       create_folder: '📁', write_file: '📄', edit_file: '✏️', move_file: '➜',
       copy_file: '❐', delete_file: '🗑', read_file: '📖', list_files: '📂',
-      search_files: '🔎', run_command: '💻', browser: '🌐', github: '🐙',
+      search_files: '🔎', run_command: '💻', browser: '🌐', github: '🐙', memory: '🧠',
     };
     const names = {
       create_folder: 'Папка создана', write_file: 'Файл записан', edit_file: 'Файл изменён',
       move_file: 'Перемещено', copy_file: 'Скопировано', delete_file: 'Удалено',
       read_file: 'Прочитан файл', list_files: 'Список файлов', search_files: 'Поиск', run_command: 'Команда ПК',
-      browser: 'Браузер', github: 'GitHub',
+      browser: 'Браузер', github: 'GitHub', memory: 'Долговременная память',
     };
     const brActionIcons = {
       open: '🌐', search: '🔎', snapshot: '📄', click: '🖱', hover: '👆', type: '⌨',
@@ -3640,7 +4446,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     return card;
   }
 
-  function renderUserMessageEl(m) {
+  function renderUserMessageEl(m, msgIndex = -1) {
     const wrap = document.createElement('div');
     wrap.className = 'msg user';
     let attHtml = '';
@@ -3655,12 +4461,61 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       }
       attHtml += '</div>';
     }
-    wrap.innerHTML = '<div class="msg-body">' + attHtml + (m.text ? esc(m.text) : '<span style="color:var(--text-muted)">(прикреплённые файлы)</span>') + '</div>';
+    const bodyEl = document.createElement('div');
+    bodyEl.className = 'msg-body';
+    bodyEl.innerHTML = attHtml + (m.text ? esc(m.text) : '<span style="color:var(--text-muted)">(прикреплённые файлы)</span>');
+    wrap.appendChild(bodyEl);
+
+    if (m.text) {
+      const actBar = document.createElement('div');
+      actBar.className = 'msg-actions';
+      actBar.style.justifyContent = 'flex-end';
+      const copyBtn = document.createElement('button');
+      copyBtn.className = 'msg-act-btn';
+      copyBtn.textContent = '📋 Копировать';
+      copyBtn.addEventListener('click', () => {
+        navigator.clipboard?.writeText(m.text || '').then(() => {
+          copyBtn.textContent = '✓ Скопировано';
+          setTimeout(() => { copyBtn.textContent = '📋 Копировать'; }, 1200);
+        }).catch(() => {});
+      });
+      actBar.appendChild(copyBtn);
+
+      if (msgIndex >= 0) {
+        const editBtn = document.createElement('button');
+        editBtn.className = 'msg-act-btn';
+        editBtn.textContent = '✏️ Изменить';
+        editBtn.title = 'Отредактировать запрос и перезапустить ответ с этого места';
+        editBtn.addEventListener('click', () => {
+          if (S.isStreaming) return;
+          bodyEl.innerHTML =
+            '<div class="edit-inline-box">' +
+              '<textarea class="edit-inline-ta"></textarea>' +
+              '<div style="display:flex;gap:6px;justify-content:flex-end">' +
+                '<button class="btn btn-sm" data-ei="cancel">Отмена</button>' +
+                '<button class="btn btn-sm btn-primary" data-ei="send">Отправить заново</button>' +
+              '</div>' +
+            '</div>';
+          const ta = bodyEl.querySelector('.edit-inline-ta');
+          ta.value = m.text || '';
+          ta.focus();
+          bodyEl.querySelector('[data-ei="cancel"]').addEventListener('click', () => renderAllMessages());
+          bodyEl.querySelector('[data-ei="send"]').addEventListener('click', async () => {
+            const nextTxt = ta.value.trim();
+            if (!nextTxt) return;
+            await truncateAndResend(msgIndex, nextTxt);
+          });
+        });
+        actBar.appendChild(editBtn);
+      }
+      wrap.appendChild(actBar);
+    }
+
     wrap.querySelectorAll('[data-lb]').forEach((el) => el.addEventListener('click', () => openLightbox(el.dataset.lb)));
     return wrap;
   }
 
-  function createAssistantMessageEl(modelName) {
+  function createAssistantMessageEl(modelName, msgIndex = -1) {
     const wrap = document.createElement('div');
     wrap.className = 'msg assistant';
     wrap.innerHTML =
@@ -3674,6 +4529,11 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         '<div class="tool-list"></div>' +
         '<div class="n-list"></div>' +
         '<div class="msg-stats"></div>' +
+        '<div class="msg-actions">' +
+          '<button class="msg-act-btn" data-ma="copy" title="Копировать весь ответ">📋 Копировать</button>' +
+          '<button class="msg-act-btn" data-ma="regen" title="Перегенерировать ответ">🔄 Ещё раз</button>' +
+          '<button class="msg-act-btn" data-ma="mem" title="Сохранить выжимку в долговременную память ИИ">🧠 В память</button>' +
+        '</div>' +
       '</div>';
     const obj = {
       wrap,
@@ -3685,6 +4545,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       stats: wrap.querySelector('.msg-stats'),
       rawText: '',
       rawThink: '',
+      msgIndex,
     };
     const spkBtn = wrap.querySelector('.speak-msg-btn');
     if (spkBtn) {
@@ -3693,7 +4554,59 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         if (txt.trim() && window.__jarvisSpeakText) window.__jarvisSpeakText(txt);
       });
     }
+    const copyBtn = wrap.querySelector('[data-ma="copy"]');
+    copyBtn.addEventListener('click', () => {
+      const txt = obj.rawText || obj.md.textContent || '';
+      if (!txt.trim()) return;
+      navigator.clipboard?.writeText(txt).then(() => {
+        copyBtn.textContent = '✓ Скопировано';
+        setTimeout(() => { copyBtn.textContent = '📋 Копировать'; }, 1200);
+      }).catch(() => {});
+    });
+    const regenBtn = wrap.querySelector('[data-ma="regen"]');
+    regenBtn.addEventListener('click', async () => {
+      if (S.isStreaming) return;
+      const idx = obj.msgIndex >= 0 ? obj.msgIndex : S.activeMessages.length - 1;
+      // Find the preceding user message
+      let userIdx = -1;
+      for (let i = Math.min(idx - 1, S.activeMessages.length - 1); i >= 0; i--) {
+        if (S.activeMessages[i]?.role === 'user') { userIdx = i; break; }
+      }
+      if (userIdx >= 0 && S.activeMessages[userIdx]?.text) {
+        await truncateAndResend(userIdx, S.activeMessages[userIdx].text);
+      }
+    });
+    const memBtn = wrap.querySelector('[data-ma="mem"]');
+    memBtn.addEventListener('click', async () => {
+      const src = (obj.rawText || obj.md.textContent || '').trim().slice(0, 320);
+      const fact = prompt('Сохранить факт в долговременную память ИИ:', src);
+      if (!fact || !fact.trim()) return;
+      try {
+        const r = await api('/api/memory', { method: 'POST', body: { text: fact.trim(), category: 'chat' } });
+        S.memoryCount = r.memoryCount;
+        renderChrome();
+        memBtn.textContent = '✓ Запомнено';
+        setTimeout(() => { memBtn.textContent = '🧠 В память'; }, 1500);
+      } catch (err) { alert(err.message); }
+    });
     return obj;
+  }
+
+  async function truncateAndResend(userMsgIndex, textToSend) {
+    try {
+      const res = await api('/api/sessions/truncate', {
+        method: 'POST',
+        body: { sessionId: S.activeSessionId, messageIndex: userMsgIndex },
+      });
+      S.activeMessages = res.activeMessages || [];
+      S.sessions = res.sessions || S.sessions;
+      if (res.contextUsage) S.contextUsage = res.contextUsage;
+      renderTabs();
+      renderAllMessages();
+      await sendMessage(textToSend);
+    } catch (err) {
+      alert('Ошибка перезапуска: ' + err.message);
+    }
   }
 
   function renderAllMessages() {
@@ -3707,11 +4620,14 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     }
     stage.classList.remove('is-empty');
 
-    for (const m of S.activeMessages) {
+    for (let idx = 0; idx < S.activeMessages.length; idx++) {
+      const m = S.activeMessages[idx];
       if (m.role === 'user') {
-        inner.appendChild(renderUserMessageEl(m));
+        inner.appendChild(renderUserMessageEl(m, idx));
       } else {
-        const a = createAssistantMessageEl(m.model);
+        const a = createAssistantMessageEl(m.model, idx);
+        a.rawText = m.text || '';
+        a.rawThink = m.thinking || '';
         if (m.thinking) { a.thinkBox.style.display = 'block'; a.thinkPre.textContent = m.thinking; }
         a.md.innerHTML = renderMd(m.text || '');
         for (const t of m.tools || []) a.tools.appendChild(buildToolCardEl(t.call, t.preview, t.result));
@@ -3733,6 +4649,13 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   // --- Interactive / Commands & @ Context Popovers ---
   const SLASH_CMDS = [
     { cmd: '/new', desc: 'Новая сессия чата', run: () => createNewSession() },
+    { cmd: '/arena', desc: 'Арена Моделей — сравнение 2 ИИ бок о бок (⚔️)', run: () => openArenaModal() },
+    { cmd: '/studio', desc: 'Студия ИИ: Персоны, Долговременная Память и Промпты (🧠)', run: () => openStudioDrawer('personas') },
+    { cmd: '/memory', desc: 'Открыть Долговременную Память ИИ (🧠)', run: () => openStudioDrawer('memory') },
+    { cmd: '/prompts', desc: 'Библиотека быстрых промптов и шаблонов (📚)', run: () => openStudioDrawer('prompts') },
+    { cmd: '/monitor', desc: 'Монитор ПК: CPU, RAM, GPU, VRAM и выгрузка моделей (📊)', run: () => openMonitorDrawer() },
+    { cmd: '/compact', desc: 'Сжать контекст текущей сессии прямо сейчас (🗜)', run: () => compactContextNow() },
+    { cmd: '/export', desc: 'Экспортировать текущий чат в Markdown (.md)', run: () => exportActiveSession('md') },
     { cmd: '/jarvis', desc: 'Открыть голосовой режим J.A.R.V.I.S. (Alt+V)', run: () => openJarvisHud(true) },
     { cmd: '/voice', desc: 'Настройки голоса Джарвиса и оффлайн whisper.cpp', run: () => openVoiceSettingsDrawer() },
     { cmd: '/github', desc: 'Подключить GitHub репозиторий и управлять проектами (🐙)', run: () => openGithubDrawer() },
@@ -3856,8 +4779,13 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 
     document.getElementById('stage').classList.remove('is-empty');
     const inner = document.getElementById('chatInner');
-    inner.appendChild(renderUserMessageEl({ text: raw, attachments: atts }));
-    const a = createAssistantMessageEl(S.activeModel?.name || 'OllamaCode');
+    const userMsgIdx = S.activeMessages.length;
+    const userMsgRec = { role: 'user', text: raw, attachments: atts };
+    const assistantMsgIdx = userMsgIdx + 1;
+    const assistantMsgRec = { role: 'assistant', model: S.activeModel?.name || 'OllamaCode', text: '', thinking: '', tools: [], notices: [], metrics: null };
+    S.activeMessages.push(userMsgRec, assistantMsgRec);
+    inner.appendChild(renderUserMessageEl(userMsgRec, userMsgIdx));
+    const a = createAssistantMessageEl(S.activeModel?.name || 'OllamaCode', assistantMsgIdx);
     a.stats.innerHTML = '<span class="sp-hi">⚡ Подготовка...</span>';
     inner.appendChild(a.wrap);
     scrollBottom();
@@ -3954,6 +4882,11 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
             if (document.getElementById('drawerGithub').classList.contains('open')) loadGithubStatus(false);
           }
           if (typeof d.undoCount === 'number') S.undoCount = d.undoCount;
+          if (typeof d.memoryCount === 'number') S.memoryCount = d.memoryCount;
+          if (d.contextUsage) S.contextUsage = d.contextUsage;
+          assistantMsgRec.text = a.rawText;
+          assistantMsgRec.thinking = a.rawThink;
+          assistantMsgRec.metrics = m;
           renderChrome();
           const parts = [
             '<span class="sp-hi">⚡ ' + (Number(m.tokPerSec) || 0).toFixed(1) + ' ток/с</span>',
@@ -3962,6 +4895,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
           ];
           if (typeof m.kvCachePct === 'number') parts.push('KV-кэш ~' + m.kvCachePct + '%');
           a.stats.innerHTML = parts.join(' <span>·</span> ');
+          if (S.doneSound && !voiceReply && typeof playJarvisTone === 'function') playJarvisTone('done');
           if (voiceReply && window.__jarvisOnTurnDone) window.__jarvisOnTurnDone(a.rawText);
         } else if (ev === 'error') {
           const n = document.createElement('div');
@@ -5314,6 +6248,758 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   document.getElementById('vcInstallWhisperBtn').addEventListener('click', () => runWhisperSse('/api/voice/whisper/install', {}));
   document.getElementById('vcDlWhisperModelBtn').addEventListener('click', () => runWhisperSse('/api/voice/whisper/download', { modelId: document.getElementById('vcWhisperModelSel').value }));
 
+  // =====================================================================
+  // ULTIMATE FEATURES: Artifacts Sandbox, AI Studio, Model Arena, HW Monitor
+  // =====================================================================
+
+  // --- Session Search, Export, Context Compact, Generation Sliders & Done Sound ---
+  document.getElementById('sessionSearchInp').addEventListener('input', (e) => {
+    S.sessionSearch = e.target.value;
+    renderTabs();
+  });
+
+  function exportActiveSession(format = 'md') {
+    if (!S.activeSessionId) return;
+    const url = '/api/sessions/export?sessionId=' + encodeURIComponent(S.activeSessionId) + '&format=' + encodeURIComponent(format) + '&token=' + encodeURIComponent(TOKEN);
+    window.open(url, '_blank');
+  }
+  document.getElementById('dlExportMd').addEventListener('click', () => exportActiveSession('md'));
+  document.getElementById('dlExportHtml').addEventListener('click', () => exportActiveSession('html'));
+
+  async function compactContextNow() {
+    try {
+      const r = await api('/api/compact', { method: 'POST', body: { keepRecent: 6 } });
+      if (r.contextUsage) S.contextUsage = r.contextUsage;
+      renderChrome();
+      document.getElementById('composerStatus').textContent = r.compacted
+        ? '🗜 Контекст сжат: ~' + r.before + ' → ~' + r.after + ' ток.'
+        : '🗜 Контекст уже компактный (~' + r.after + ' ток.)';
+      setTimeout(() => { document.getElementById('composerStatus').textContent = ''; }, 3000);
+    } catch (err) { alert(err.message); }
+  }
+  document.getElementById('btnCompactCtx').addEventListener('click', compactContextNow);
+
+  document.getElementById('setDoneSound').addEventListener('change', (e) => {
+    S.doneSound = Boolean(e.target.checked);
+    localStorage.setItem('oc_done_sound', S.doneSound ? '1' : '0');
+  });
+
+  async function pushGenOptions(patch) {
+    try {
+      const r = await api('/api/model', { method: 'POST', body: patch });
+      if (r.generationOptions) S.generationOptions = r.generationOptions;
+      renderChrome();
+    } catch {}
+  }
+  document.getElementById('setTempRange').addEventListener('input', (e) => {
+    document.getElementById('lblTempVal').textContent = Number(e.target.value).toFixed(2);
+  });
+  document.getElementById('setTempRange').addEventListener('change', (e) => pushGenOptions({ temperature: Number(e.target.value) }));
+  document.getElementById('setTopPRange').addEventListener('input', (e) => {
+    document.getElementById('lblTopPVal').textContent = Number(e.target.value).toFixed(2);
+  });
+  document.getElementById('setTopPRange').addEventListener('change', (e) => pushGenOptions({ topP: Number(e.target.value) }));
+  document.getElementById('setRepPenRange').addEventListener('input', (e) => {
+    document.getElementById('lblRepPenVal').textContent = Number(e.target.value).toFixed(2);
+  });
+  document.getElementById('setRepPenRange').addEventListener('change', (e) => pushGenOptions({ repeatPenalty: Number(e.target.value) }));
+  document.getElementById('btnResetGenOpts').addEventListener('click', () => {
+    pushGenOptions({ temperature: null, topP: null, repeatPenalty: null, seed: null });
+  });
+
+  // --- Floating Scroll-to-Bottom Button ---
+  const chatScrollEl = document.getElementById('chatScroll');
+  const scrollBtn = document.getElementById('btnScrollBottom');
+  chatScrollEl.addEventListener('scroll', () => {
+    const dist = chatScrollEl.scrollHeight - chatScrollEl.scrollTop - chatScrollEl.clientHeight;
+    scrollBtn.classList.toggle('show', dist > 220);
+  });
+  scrollBtn.addEventListener('click', () => {
+    chatScrollEl.scrollTo({ top: chatScrollEl.scrollHeight, behavior: 'smooth' });
+  });
+
+  // --- Hero Quick-Action Cards ---
+  document.querySelectorAll('#heroCards .hero-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      if (card.dataset.heroPrompt) {
+        sendMessage(card.dataset.heroPrompt);
+        return;
+      }
+      const act = card.dataset.heroAction;
+      if (act === 'arena') openArenaModal();
+      else if (act === 'studio-memory') openStudioDrawer('personas');
+      else if (act === 'monitor') openMonitorDrawer();
+      else if (act === 'imagine') openImagineDrawer();
+      else if (act === 'jarvis') openJarvisHud(true);
+    });
+  });
+
+  // --- AI STUDIO DRAWER (Personas, Long-Term Memory, Quick Prompts) ---
+  let activeStudioTab = 'personas';
+  function setStudioTab(tab) {
+    activeStudioTab = tab;
+    document.querySelectorAll('.studio-tab').forEach((b) => b.classList.toggle('active', b.dataset.studioTab === tab));
+    document.getElementById('studioPanePersonas').classList.toggle('active', tab === 'personas');
+    document.getElementById('studioPaneMemory').classList.toggle('active', tab === 'memory');
+    document.getElementById('studioPanePrompts').classList.toggle('active', tab === 'prompts');
+    if (tab === 'memory') loadMemories();
+    else if (tab === 'personas') renderPersonasList();
+    else if (tab === 'prompts') renderPromptsList();
+  }
+  document.querySelectorAll('.studio-tab').forEach((b) => {
+    b.addEventListener('click', () => setStudioTab(b.dataset.studioTab));
+  });
+
+  function openStudioDrawer(tab = 'personas') {
+    const isOpen = document.getElementById('drawerStudio').classList.contains('open');
+    closeDrawers();
+    if (!isOpen || tab !== activeStudioTab) {
+      document.getElementById('drawerStudio').classList.add('open');
+      document.getElementById('drawerBackdrop').classList.add('show');
+      document.getElementById('btnDrawerStudio').classList.add('active');
+      setStudioTab(tab);
+    }
+  }
+  document.getElementById('btnDrawerStudio').addEventListener('click', () => openStudioDrawer(activeStudioTab));
+  document.getElementById('btnPersonaChip').addEventListener('click', () => openStudioDrawer('personas'));
+  document.getElementById('dlStudio').addEventListener('click', () => { closeDrawers(); openStudioDrawer('personas'); });
+
+  function renderPersonasList() {
+    const list = document.getElementById('personasList');
+    list.innerHTML = '';
+    for (const p of (S.personas || [])) {
+      const sel = p.id === S.activePersonaId;
+      const card = document.createElement('div');
+      card.className = 'persona-card' + (sel ? ' sel' : '');
+      card.innerHTML =
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px">' +
+          '<strong style="font-size:13px">' + esc(p.emoji || '✨') + ' ' + esc(p.name) + '</strong>' +
+          '<span style="display:inline-flex;align-items:center;gap:5px">' +
+            '<span class="pill">' + (sel ? '✓ Активна' : ('T ' + (p.temperature ?? 0.2))) + '</span>' +
+            (!p.builtin ? '<button class="sess-act del" data-del-per="' + esc(p.id) + '" title="Удалить персону">🗑</button>' : '') +
+          '</span>' +
+        '</div>' +
+        (p.description ? '<div style="font-size:11.5px;color:var(--text-muted)">' + esc(p.description) + '</div>' : '');
+      card.addEventListener('click', async (e) => {
+        if (e.target.closest('[data-del-per]')) return;
+        const r = await api('/api/personas/select', { method: 'POST', body: { id: p.id } });
+        S.activePersonaId = r.activePersonaId;
+        S.personas = r.personas;
+        renderPersonasList();
+        renderChrome();
+      });
+      const delBtn = card.querySelector('[data-del-per]');
+      if (delBtn) {
+        delBtn.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          const r = await api('/api/personas/' + encodeURIComponent(p.id), { method: 'DELETE' });
+          S.activePersonaId = r.activePersonaId;
+          S.personas = r.personas;
+          renderPersonasList();
+          renderChrome();
+        });
+      }
+      list.appendChild(card);
+    }
+  }
+
+  document.getElementById('perNewTemp').addEventListener('input', (e) => {
+    document.getElementById('perNewTempVal').textContent = Number(e.target.value).toFixed(2);
+  });
+  document.getElementById('perSaveBtn').addEventListener('click', async () => {
+    const name = document.getElementById('perNewName').value.trim();
+    const emoji = document.getElementById('perNewEmoji').value.trim() || '✨';
+    const promptTxt = document.getElementById('perNewPrompt').value.trim();
+    const temperature = Number(document.getElementById('perNewTemp').value) || 0.35;
+    if (!name) return alert('Укажите название персоны.');
+    try {
+      const r = await api('/api/personas', {
+        method: 'POST',
+        body: { name, emoji, prompt: promptTxt, description: promptTxt.slice(0, 90), temperature, activate: true },
+      });
+      S.personas = r.personas;
+      S.activePersonaId = r.activePersonaId;
+      document.getElementById('perNewName').value = '';
+      document.getElementById('perNewPrompt').value = '';
+      renderPersonasList();
+      renderChrome();
+    } catch (err) { alert(err.message); }
+  });
+
+  async function loadMemories(q = '') {
+    try {
+      const r = await api('/api/memory' + (q ? '?q=' + encodeURIComponent(q) : ''));
+      S.memoryEnabled = r.enabled !== false;
+      S.memories = r.items || [];
+      if (!q) S.memoryCount = S.memories.length;
+      document.getElementById('memEnabledChk').checked = S.memoryEnabled;
+      renderMemoriesList();
+      renderChrome();
+    } catch {}
+  }
+
+  function renderMemoriesList() {
+    const box = document.getElementById('memoryList');
+    box.innerHTML = '';
+    if (!S.memories.length) {
+      box.innerHTML = '<div style="font-size:12px;color:var(--text-soft);padding:8px 2px">Память пока пуста. Добавьте факт выше или скажите ИИ в чате: «Запомни, что...».</div>';
+      return;
+    }
+    for (const m of S.memories) {
+      const row = document.createElement('div');
+      row.className = 'mem-item';
+      row.innerHTML =
+        '<div style="flex:1;min-width:0">' +
+          '<div>' + esc(m.text) + '</div>' +
+          '<div style="font-size:10.5px;color:var(--text-soft);margin-top:2px">' + esc(m.category || 'general') + (m.source === 'ai' ? ' · запомнил ИИ' : '') + '</div>' +
+        '</div>' +
+        '<button class="sess-act del" title="Удалить из памяти">🗑</button>';
+      row.querySelector('button').addEventListener('click', async () => {
+        const r = await api('/api/memory/' + encodeURIComponent(m.id), { method: 'DELETE' });
+        S.memories = r.items || [];
+        S.memoryCount = r.memoryCount || 0;
+        renderMemoriesList();
+        renderChrome();
+      });
+      box.appendChild(row);
+    }
+  }
+
+  document.getElementById('memEnabledChk').addEventListener('change', async (e) => {
+    const r = await api('/api/memory/toggle', { method: 'POST', body: { enabled: e.target.checked } });
+    S.memoryEnabled = r.enabled;
+    renderChrome();
+  });
+  document.getElementById('memAddBtn').addEventListener('click', async () => {
+    const inp = document.getElementById('memAddInput');
+    const txt = inp.value.trim();
+    if (!txt) return;
+    try {
+      const r = await api('/api/memory', { method: 'POST', body: { text: txt, category: 'profile' } });
+      inp.value = '';
+      S.memories = r.items || [];
+      S.memoryCount = r.memoryCount || 0;
+      renderMemoriesList();
+      renderChrome();
+    } catch (err) { alert(err.message); }
+  });
+  document.getElementById('memAddInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); document.getElementById('memAddBtn').click(); }
+  });
+  document.getElementById('memSearchInput').addEventListener('input', (e) => loadMemories(e.target.value));
+  document.getElementById('memClearBtn').addEventListener('click', async () => {
+    if (!confirm('Очистить всю долговременную память ИИ?')) return;
+    await api('/api/memory/clear', { method: 'POST', body: {} });
+    S.memories = [];
+    S.memoryCount = 0;
+    renderMemoriesList();
+    renderChrome();
+  });
+
+  function renderPromptsList() {
+    const box = document.getElementById('promptsList');
+    box.innerHTML = '';
+    for (const p of (S.prompts || [])) {
+      const card = document.createElement('div');
+      card.className = 'prompt-card';
+      card.innerHTML =
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px">' +
+          '<strong style="font-size:12.5px">' + esc(p.title) + '</strong>' +
+          '<span style="display:inline-flex;align-items:center;gap:4px">' +
+            '<span class="pill">' + esc(p.category || 'Общее') + '</span>' +
+            (!p.builtin ? '<button class="sess-act del" data-del-prm="' + esc(p.id) + '" title="Удалить">🗑</button>' : '') +
+          '</span>' +
+        '</div>' +
+        '<div style="font-size:11.5px;color:var(--text-muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">' + esc(p.text) + '</div>';
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('[data-del-prm]')) return;
+        msgInput.value = p.text;
+        msgInput.style.height = 'auto';
+        msgInput.style.height = Math.min(180, msgInput.scrollHeight) + 'px';
+        updateSendReady();
+        closeDrawers();
+        msgInput.focus();
+      });
+      const del = card.querySelector('[data-del-prm]');
+      if (del) {
+        del.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          const r = await api('/api/prompts/' + encodeURIComponent(p.id), { method: 'DELETE' });
+          S.prompts = r.prompts || [];
+          renderPromptsList();
+        });
+      }
+      box.appendChild(card);
+    }
+  }
+  document.getElementById('prmSaveBtn').addEventListener('click', async () => {
+    const title = document.getElementById('prmNewTitle').value.trim();
+    const text = document.getElementById('prmNewText').value.trim();
+    if (!title || !text) return alert('Укажите название и текст шаблона.');
+    try {
+      const r = await api('/api/prompts', { method: 'POST', body: { title, text, category: 'Мои' } });
+      S.prompts = r.prompts || [];
+      document.getElementById('prmNewTitle').value = '';
+      document.getElementById('prmNewText').value = '';
+      renderPromptsList();
+    } catch (err) { alert(err.message); }
+  });
+
+  // --- HARDWARE MONITOR & VRAM MANAGER DRAWER ---
+  let monitorTimer = null;
+  window.__stopMonitorPoll = () => {
+    if (monitorTimer) { clearInterval(monitorTimer); monitorTimer = null; }
+  };
+
+  function barLevelCls(pct) {
+    return pct >= 85 ? 'hot' : pct >= 60 ? 'warn' : 'ok';
+  }
+
+  async function refreshMonitor() {
+    try {
+      const r = await api('/api/system/telemetry');
+      const t = r.telemetry;
+      if (!t) return;
+
+      const cpuPct = t.cpu?.usagePct || 0;
+      document.getElementById('monCpuPct').textContent = cpuPct + '%';
+      const cb = document.getElementById('monCpuBar');
+      cb.style.width = cpuPct + '%';
+      cb.className = 'hw-fill ' + barLevelCls(cpuPct);
+      document.getElementById('monCpuInfo').textContent = (t.cpu?.model || 'CPU') + ' · ' + (t.cpu?.cores || 0) + ' потоков · ' + (t.platform || '');
+
+      const ramPct = t.ram?.pct || 0;
+      document.getElementById('monRamPct').textContent = ramPct + '%';
+      const rb = document.getElementById('monRamBar');
+      rb.style.width = ramPct + '%';
+      rb.className = 'hw-fill ' + barLevelCls(ramPct);
+      document.getElementById('monRamInfo').textContent = (t.ram?.usedHuman || '') + ' / ' + (t.ram?.totalHuman || '');
+
+      const gpuWrap = document.getElementById('monGpuWrap');
+      gpuWrap.innerHTML = '';
+      if (Array.isArray(t.gpus) && t.gpus.length > 0) {
+        for (const g of t.gpus) {
+          const card = document.createElement('div');
+          card.className = 'hw-card';
+          card.innerHTML =
+            '<div class="hw-head"><span>🎮 ' + esc(g.name) + '</span><span>' + (g.tempC !== null ? g.tempC + '°C · ' : '') + g.utilPct + '%</span></div>' +
+            '<div class="hw-bar"><div class="hw-fill ' + barLevelCls(g.vramPct) + '" style="width:' + g.vramPct + '%"></div></div>' +
+            '<div class="hw-sub">VRAM: ' + g.vramUsedMb + ' / ' + g.vramTotalMb + ' МБ (' + g.vramPct + '%)' + (g.powerW !== null ? ' · ' + g.powerW + ' Вт' : '') + '</div>';
+          gpuWrap.appendChild(card);
+        }
+      } else {
+        gpuWrap.innerHTML =
+          '<div class="hw-card"><div class="hw-head"><span>🎮 Видеокарта (GPU)</span><span class="pill">CPU / авто</span></div>' +
+          '<div class="hw-sub">NVIDIA nvidia-smi не обнаружена — модели работают на встроенной GPU / CPU.</div></div>';
+      }
+
+      const runList = document.getElementById('monRunningList');
+      const models = t.runningModels || [];
+      document.getElementById('monRunningCnt').textContent = String(models.length);
+      runList.innerHTML = '';
+      if (models.length === 0) {
+        runList.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">Сейчас ни одна модель не держит память VRAM/RAM.</div>';
+      } else {
+        for (const m of models) {
+          const row = document.createElement('div');
+          row.className = 'hw-card';
+          row.innerHTML =
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">' +
+              '<div style="min-width:0">' +
+                '<div style="font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(m.name) + '</div>' +
+                '<div class="hw-sub">Размер: ' + esc(m.sizeHuman) + ' · VRAM: ' + esc(m.sizeVramHuman) + ' (' + m.vramRatioPct + '% GPU)</div>' +
+              '</div>' +
+              '<button class="btn btn-sm btn-danger" data-unload="' + esc(m.name) + '">⏏ Выгрузить</button>' +
+            '</div>';
+          row.querySelector('[data-unload]').addEventListener('click', async (e) => {
+            const btn = e.currentTarget;
+            btn.disabled = true;
+            btn.textContent = '...';
+            await api('/api/ollama/unload', { method: 'POST', body: { model: m.name } }).catch(() => {});
+            await refreshMonitor();
+            await loadState(false);
+          });
+          runList.appendChild(row);
+        }
+      }
+    } catch {}
+  }
+
+  function openMonitorDrawer() {
+    const isOpen = document.getElementById('drawerMonitor').classList.contains('open');
+    closeDrawers();
+    if (!isOpen) {
+      document.getElementById('drawerMonitor').classList.add('open');
+      document.getElementById('drawerBackdrop').classList.add('show');
+      document.getElementById('btnDrawerMonitor').classList.add('active');
+      refreshMonitor();
+      monitorTimer = setInterval(refreshMonitor, 2500);
+    }
+  }
+  document.getElementById('btnDrawerMonitor').addEventListener('click', openMonitorDrawer);
+  document.getElementById('dlMonitor').addEventListener('click', () => { closeDrawers(); openMonitorDrawer(); });
+  document.getElementById('monRefreshBtn').addEventListener('click', refreshMonitor);
+
+  // --- MODEL ARENA (Side-by-Side 2-Model Battle + Leaderboard) ---
+  let arenaState = { running: false, modelA: '', modelB: '', prompt: '', textA: '', textB: '', speedA: 0, speedB: 0, winnerModel: '' };
+
+  function renderArenaLeaderboard(stats) {
+    const st = stats || S.arenaStats || { totalBattles: 0, leaderboard: [] };
+    S.arenaStats = st;
+    document.getElementById('arenaTotalBattles').textContent = String(st.totalBattles || 0);
+    const box = document.getElementById('arenaLeaderboardBox');
+    if (!st.leaderboard || st.leaderboard.length === 0) {
+      box.innerHTML = '<div style="font-size:12px;color:var(--text-soft)">Пока нет завершённых битв. Запустите первую битву и выберите победителя!</div>';
+      return;
+    }
+    let html = '<table class="arena-lb-table"><thead><tr><th>#</th><th>Модель</th><th>Побед</th><th>Винрейт</th><th>Скорость</th></tr></thead><tbody>';
+    st.leaderboard.forEach((row, i) => {
+      const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : String(i + 1);
+      html += '<tr><td>' + medal + '</td><td><b>' + esc(row.model) + '</b></td><td>' + row.wins + ' / ' + row.battles + '</td><td>' + row.winRate + '%</td><td>' + (row.avgTokPerSec || 0) + ' ток/с</td></tr>';
+    });
+    html += '</tbody></table>';
+    box.innerHTML = html;
+  }
+
+  function openArenaModal() {
+    closeDrawers();
+    const selA = document.getElementById('arenaModelA');
+    const selB = document.getElementById('arenaModelB');
+    const chatModels = (S.models || []).filter((m) => !m.isEmbedding);
+    selA.innerHTML = '';
+    selB.innerHTML = '';
+    for (const m of chatModels) {
+      const o1 = document.createElement('option'); o1.value = m.name; o1.textContent = m.name + (m.parameterSize ? ' (' + m.parameterSize + ')' : '');
+      const o2 = o1.cloneNode(true);
+      selA.appendChild(o1);
+      selB.appendChild(o2);
+    }
+    if (chatModels.length >= 2) {
+      selA.value = S.activeModel?.name || chatModels[0].name;
+      const other = chatModels.find((m) => m.name !== selA.value) || chatModels[1];
+      selB.value = other.name;
+    } else if (chatModels.length === 1) {
+      selA.value = chatModels[0].name;
+      selB.value = chatModels[0].name;
+    }
+    document.getElementById('arenaHeadA').textContent = selA.value || 'Модель A';
+    document.getElementById('arenaHeadB').textContent = selB.value || 'Модель B';
+    renderArenaLeaderboard(S.arenaStats);
+    document.getElementById('arenaModal').classList.add('show');
+    setTimeout(() => document.getElementById('arenaPromptInp').focus(), 30);
+  }
+  document.getElementById('btnArenaTop').addEventListener('click', openArenaModal);
+  document.getElementById('dlArena').addEventListener('click', openArenaModal);
+  document.getElementById('closeArena').addEventListener('click', () => document.getElementById('arenaModal').classList.remove('show'));
+  document.getElementById('arenaModal').addEventListener('click', (e) => {
+    if (e.target === document.getElementById('arenaModal')) document.getElementById('arenaModal').classList.remove('show');
+  });
+
+  async function startArenaBattle() {
+    if (arenaState.running) return;
+    const modelA = document.getElementById('arenaModelA').value;
+    const modelB = document.getElementById('arenaModelB').value;
+    const promptTxt = document.getElementById('arenaPromptInp').value.trim();
+    if (!modelA || !modelB) return alert('Установите хотя бы одну модель Ollama.');
+    if (!promptTxt) return alert('Введите промпт для сравнения моделей.');
+
+    arenaState = { running: true, modelA, modelB, prompt: promptTxt, textA: '', textB: '', speedA: 0, speedB: 0, winnerModel: '' };
+    document.getElementById('arenaHeadA').textContent = modelA;
+    document.getElementById('arenaHeadB').textContent = modelB;
+    document.getElementById('arenaMetaA').textContent = 'Генерация...';
+    document.getElementById('arenaMetaB').textContent = 'Генерация...';
+    document.getElementById('arenaOutA').innerHTML = '<span style="color:var(--text-soft)">⚡ Думает...</span>';
+    document.getElementById('arenaOutB').innerHTML = '<span style="color:var(--text-soft)">⚡ Думает...</span>';
+    document.getElementById('arenaColA').classList.remove('winner');
+    document.getElementById('arenaColB').classList.remove('winner');
+    document.getElementById('arenaVoteBar').style.display = 'none';
+    document.getElementById('arenaUseWinner').style.display = 'none';
+    const runBtn = document.getElementById('arenaRunBtn');
+    runBtn.disabled = true;
+    runBtn.textContent = '⏳ Идёт битва...';
+
+    try {
+      await readSseStream('/api/arena/stream', { modelA, modelB, prompt: promptTxt }, (ev, d) => {
+        if (ev === 'token_a') {
+          arenaState.textA += d.chunk || '';
+          document.getElementById('arenaOutA').innerHTML = renderMd(arenaState.textA);
+        } else if (ev === 'token_b') {
+          arenaState.textB += d.chunk || '';
+          document.getElementById('arenaOutB').innerHTML = renderMd(arenaState.textB);
+        } else if (ev === 'progress_a') {
+          document.getElementById('arenaMetaA').textContent = (Number(d.tokPerSec) || 0).toFixed(1) + ' ток/с · ' + (d.tokens || 0) + ' ток.';
+        } else if (ev === 'progress_b') {
+          document.getElementById('arenaMetaB').textContent = (Number(d.tokPerSec) || 0).toFixed(1) + ' ток/с · ' + (d.tokens || 0) + ' ток.';
+        } else if (ev === 'done_a') {
+          arenaState.speedA = d.tokPerSec || 0;
+          document.getElementById('arenaMetaA').textContent = '⚡ ' + (d.tokPerSec || 0).toFixed(1) + ' ток/с · TTFT ' + (d.ttftMs || 0) + 'мс';
+        } else if (ev === 'done_b') {
+          arenaState.speedB = d.tokPerSec || 0;
+          document.getElementById('arenaMetaB').textContent = '⚡ ' + (d.tokPerSec || 0).toFixed(1) + ' ток/с · TTFT ' + (d.ttftMs || 0) + 'мс';
+        } else if (ev === 'error_a') {
+          document.getElementById('arenaOutA').innerHTML = '<div class="notice-row error">✗ ' + esc(d.message) + '</div>';
+        } else if (ev === 'error_b') {
+          document.getElementById('arenaOutB').innerHTML = '<div class="notice-row error">✗ ' + esc(d.message) + '</div>';
+        } else if (ev === 'all_done') {
+          document.getElementById('arenaVoteBar').style.display = 'flex';
+        }
+      });
+    } catch (err) {
+      alert('Ошибка Арены: ' + err.message);
+    } finally {
+      arenaState.running = false;
+      runBtn.disabled = false;
+      runBtn.textContent = '⚔️ Запустить битву';
+    }
+  }
+  document.getElementById('arenaRunBtn').addEventListener('click', startArenaBattle);
+  document.getElementById('arenaPromptInp').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); startArenaBattle(); }
+  });
+
+  async function voteArena(winner) {
+    try {
+      const r = await api('/api/arena/vote', {
+        method: 'POST',
+        body: {
+          modelA: arenaState.modelA,
+          modelB: arenaState.modelB,
+          winner,
+          prompt: arenaState.prompt,
+          speedA: arenaState.speedA,
+          speedB: arenaState.speedB,
+        },
+      });
+      document.getElementById('arenaColA').classList.toggle('winner', winner === 'a');
+      document.getElementById('arenaColB').classList.toggle('winner', winner === 'b');
+      arenaState.winnerModel = winner === 'a' ? arenaState.modelA : winner === 'b' ? arenaState.modelB : '';
+      const useBtn = document.getElementById('arenaUseWinner');
+      useBtn.style.display = arenaState.winnerModel ? 'inline-flex' : 'none';
+      if (arenaState.winnerModel) useBtn.textContent = '💬 Выбрать ' + arenaState.winnerModel;
+      renderArenaLeaderboard(r.stats);
+      document.getElementById('arenaLbDetails').open = true;
+    } catch (err) { alert(err.message); }
+  }
+  document.getElementById('arenaVoteA').addEventListener('click', () => voteArena('a'));
+  document.getElementById('arenaVoteB').addEventListener('click', () => voteArena('b'));
+  document.getElementById('arenaVoteTie').addEventListener('click', () => voteArena('tie'));
+  document.getElementById('arenaUseWinner').addEventListener('click', async () => {
+    if (!arenaState.winnerModel) return;
+    await switchModel({ model: arenaState.winnerModel });
+    document.getElementById('arenaModal').classList.remove('show');
+  });
+
+  // --- LIVE ARTIFACT SANDBOX (HTML / SVG / Zero-Dependency Mermaid SVG Renderer) ---
+  let activeArtifact = { code: '', lang: 'html', mobile: false };
+
+  function renderMermaidToSvg(src) {
+    const lines = String(src || '').split('\\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('%%'));
+    if (lines.length === 0) return '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="120"><text x="20" y="60" fill="#e6edf3">Пустая диаграмма</text></svg>';
+
+    // Sequence diagram support
+    if (/^sequenceDiagram/i.test(lines[0])) {
+      const actors = [];
+      const addActor = (a) => { if (a && !actors.includes(a)) actors.push(a); };
+      const msgs = [];
+      for (let i = 1; i < lines.length; i++) {
+        const pm = lines[i].match(/^participant\\s+(\\S+)(?:\\s+as\\s+(.+))?$/i);
+        if (pm) { addActor(pm[1]); continue; }
+        const mm = lines[i].match(/^(\\S+)\\s*-+>+\\s*(\\S+)\\s*:\\s*(.+)$/);
+        if (mm) { addActor(mm[1]); addActor(mm[2]); msgs.push({ from: mm[1], to: mm[2], label: mm[3] }); }
+      }
+      const colW = 190, padX = 50, topY = 40, rowH = 48;
+      const w = Math.max(420, actors.length * colW + padX * 2);
+      const h = Math.max(200, topY + 60 + msgs.length * rowH + 40);
+      let svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + w + ' ' + h + '" width="100%" height="100%" style="background:#0f1117;font-family:Segoe UI,Inter,sans-serif">';
+      svg += '<defs><marker id="arr" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#7aa2f7"/></marker></defs>';
+      const ax = {};
+      actors.forEach((a, idx) => {
+        const cx = padX + idx * colW + 70;
+        ax[a] = cx;
+        svg += '<line x1="' + cx + '" y1="' + (topY + 34) + '" x2="' + cx + '" y2="' + (h - 24) + '" stroke="#30363d" stroke-dasharray="5,5" stroke-width="1.5"/>';
+        svg += '<rect x="' + (cx - 64) + '" y="' + topY + '" width="128" height="34" rx="8" fill="#1c2433" stroke="#7aa2f7" stroke-width="1.5"/>';
+        svg += '<text x="' + cx + '" y="' + (topY + 21) + '" text-anchor="middle" fill="#eef4ff" font-size="13" font-weight="600">' + esc(a) + '</text>';
+      });
+      msgs.forEach((m, i) => {
+        const y = topY + 72 + i * rowH;
+        const x1 = ax[m.from], x2 = ax[m.to];
+        svg += '<line x1="' + x1 + '" y1="' + y + '" x2="' + x2 + '" y2="' + y + '" stroke="#7aa2f7" stroke-width="2" marker-end="url(#arr)"/>';
+        svg += '<text x="' + ((x1 + x2) / 2) + '" y="' + (y - 7) + '" text-anchor="middle" fill="#c9d1d9" font-size="12">' + esc(m.label) + '</text>';
+      });
+      svg += '</svg>';
+      return svg;
+    }
+
+    // Flowchart / Graph TD / LR
+    const isLR = /\\b(?:LR|RL)\\b/i.test(lines[0]);
+    const nodes = new Map();
+    const edges = [];
+    const parseNode = (rawToken) => {
+      const m = rawToken.trim().match(/^([A-Za-z0-9_-]+)(?:\\(\\((.+?)\\)\\)|\\[\\[(.+?)\\]\\]|\\[(.+?)\\]|\\((.+?)\\)|\\{(.+?)\\})?$/);
+      if (!m) return null;
+      const id = m[1];
+      const label = m[2] || m[3] || m[4] || m[5] || m[6] || id;
+      const shape = m[6] ? 'diamond' : (m[2] || m[5]) ? 'round' : 'rect';
+      if (!nodes.has(id) || (label !== id && nodes.get(id).label === id)) {
+        nodes.set(id, { id, label, shape, level: 0 });
+      }
+      return id;
+    };
+    for (let i = 1; i < lines.length; i++) {
+      const l = lines[i].replace(/;$/, '');
+      if (/^(subgraph|end|style|classDef|class)\\b/i.test(l)) continue;
+      const em = l.match(/^(.+?)\\s*(?:--+[>x]?|==+>?)\\s*(?:\\|([^|]+)\\|\\s*)?(.+)$/);
+      if (em) {
+        const a = parseNode(em[1]);
+        const b = parseNode(em[3]);
+        if (a && b) edges.push({ from: a, to: b, label: (em[2] || '').trim() });
+      } else {
+        parseNode(l);
+      }
+    }
+    const ids = Array.from(nodes.keys());
+    // Compute topological levels
+    for (let pass = 0; pass < ids.length; pass++) {
+      for (const e of edges) {
+        const na = nodes.get(e.from), nb = nodes.get(e.to);
+        if (na && nb && nb.level <= na.level && na.level < 12) nb.level = na.level + 1;
+      }
+    }
+    const levels = new Map();
+    for (const n of nodes.values()) {
+      if (!levels.has(n.level)) levels.set(n.level, []);
+      levels.get(n.level).push(n);
+    }
+    const boxW = 164, boxH = 44, gapX = 56, gapY = 64, pad = 44;
+    let maxPerLevel = 1;
+    for (const arr of levels.values()) maxPerLevel = Math.max(maxPerLevel, arr.length);
+    const numLevels = Math.max(1, levels.size);
+    const w = isLR ? (pad * 2 + numLevels * (boxW + gapX)) : Math.max(460, pad * 2 + maxPerLevel * (boxW + gapX));
+    const h = isLR ? Math.max(300, pad * 2 + maxPerLevel * (boxH + gapY)) : (pad * 2 + numLevels * (boxH + gapY));
+
+    const pos = new Map();
+    const sortedLvls = Array.from(levels.keys()).sort((a, b) => a - b);
+    sortedLvls.forEach((lvl, li) => {
+      const arr = levels.get(lvl);
+      arr.forEach((n, ni) => {
+        if (isLR) {
+          const x = pad + li * (boxW + gapX) + boxW / 2;
+          const totalH = arr.length * boxH + (arr.length - 1) * gapY;
+          const y = (h - totalH) / 2 + ni * (boxH + gapY) + boxH / 2;
+          pos.set(n.id, { x, y });
+        } else {
+          const totalW = arr.length * boxW + (arr.length - 1) * gapX;
+          const x = (w - totalW) / 2 + ni * (boxW + gapX) + boxW / 2;
+          const y = pad + li * (boxH + gapY) + boxH / 2;
+          pos.set(n.id, { x, y });
+        }
+      });
+    });
+
+    let svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + w + ' ' + h + '" width="100%" height="100%" style="background:#0f1117;font-family:Segoe UI,Inter,sans-serif">';
+    svg += '<defs><marker id="marr" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#7aa2f7"/></marker></defs>';
+    for (const e of edges) {
+      const p1 = pos.get(e.from), p2 = pos.get(e.to);
+      if (!p1 || !p2) continue;
+      const x1 = isLR ? p1.x + boxW / 2 : p1.x;
+      const y1 = isLR ? p1.y : p1.y + boxH / 2;
+      const x2 = isLR ? p2.x - boxW / 2 - 4 : p2.x;
+      const y2 = isLR ? p2.y : p2.y - boxH / 2 - 4;
+      svg += '<path d="M ' + x1 + ' ' + y1 + ' C ' + ((x1 + x2) / 2) + ' ' + y1 + ', ' + ((x1 + x2) / 2) + ' ' + y2 + ', ' + x2 + ' ' + y2 + '" fill="none" stroke="#7aa2f7" stroke-width="2" marker-end="url(#marr)"/>';
+      if (e.label) {
+        svg += '<text x="' + ((x1 + x2) / 2) + '" y="' + ((y1 + y2) / 2 - 6) + '" text-anchor="middle" fill="#a5e844" font-size="11.5">' + esc(e.label) + '</text>';
+      }
+    }
+    for (const n of nodes.values()) {
+      const p = pos.get(n.id);
+      const rx = n.shape === 'round' ? 22 : 9;
+      if (n.shape === 'diamond') {
+        svg += '<polygon points="' + p.x + ',' + (p.y - boxH / 2 - 4) + ' ' + (p.x + boxW / 2) + ',' + p.y + ' ' + p.x + ',' + (p.y + boxH / 2 + 4) + ' ' + (p.x - boxW / 2) + ',' + p.y + '" fill="#1b263b" stroke="#34d399" stroke-width="1.8"/>';
+      } else {
+        svg += '<rect x="' + (p.x - boxW / 2) + '" y="' + (p.y - boxH / 2) + '" width="' + boxW + '" height="' + boxH + '" rx="' + rx + '" fill="#161b26" stroke="#7aa2f7" stroke-width="1.8"/>';
+      }
+      const txt = n.label.length > 22 ? n.label.slice(0, 21) + '…' : n.label;
+      svg += '<text x="' + p.x + '" y="' + (p.y + 4) + '" text-anchor="middle" fill="#eef4ff" font-size="12.5" font-weight="600">' + esc(txt) + '</text>';
+    }
+    svg += '</svg>';
+    return svg;
+  }
+
+  function buildArtifactSrcdoc(code, lang) {
+    const l = String(lang || 'html').toLowerCase();
+    if (l === 'svg') {
+      return '<!doctype html><html><body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f1117">' + code + '</body></html>';
+    }
+    if (l === 'mermaid') {
+      return '<!doctype html><html><body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f1117">' + renderMermaidToSvg(code) + '</body></html>';
+    }
+    if (/<!doctype|<html/i.test(code)) return code;
+    return '<!doctype html><html><head><meta charset="utf-8"><style>body{margin:16px;font-family:Segoe UI,Inter,sans-serif;}</style></head><body>' + code + '</body></html>';
+  }
+
+  function paintArtifactFrame() {
+    const frame = document.getElementById('artFrame');
+    frame.srcdoc = buildArtifactSrcdoc(activeArtifact.code, activeArtifact.lang);
+  }
+
+  window.__openArtifactPreview = (code, lang = 'html') => {
+    activeArtifact = { code: String(code || ''), lang: String(lang || 'html').toLowerCase(), mobile: false };
+    document.getElementById('artLangPill').textContent = activeArtifact.lang;
+    document.getElementById('artCodeEditor').value = activeArtifact.code;
+    document.getElementById('artCodeEditor').classList.remove('show');
+    document.getElementById('artFrame').classList.remove('mobile');
+    document.getElementById('artToggleViewport').textContent = '📱 Мобильный';
+    paintArtifactFrame();
+    document.getElementById('artifactModal').classList.add('show');
+  };
+
+  document.getElementById('closeArtifact').addEventListener('click', () => {
+    document.getElementById('artifactModal').classList.remove('show');
+    document.getElementById('artFrame').srcdoc = '';
+  });
+  document.getElementById('artifactModal').addEventListener('click', (e) => {
+    if (e.target === document.getElementById('artifactModal')) {
+      document.getElementById('artifactModal').classList.remove('show');
+      document.getElementById('artFrame').srcdoc = '';
+    }
+  });
+  document.getElementById('artToggleCode').addEventListener('click', () => {
+    document.getElementById('artCodeEditor').classList.toggle('show');
+  });
+  let artEditTimer = null;
+  document.getElementById('artCodeEditor').addEventListener('input', (e) => {
+    activeArtifact.code = e.target.value;
+    if (artEditTimer) clearTimeout(artEditTimer);
+    artEditTimer = setTimeout(paintArtifactFrame, 280);
+  });
+  document.getElementById('artToggleViewport').addEventListener('click', (e) => {
+    activeArtifact.mobile = !activeArtifact.mobile;
+    document.getElementById('artFrame').classList.toggle('mobile', activeArtifact.mobile);
+    e.currentTarget.textContent = activeArtifact.mobile ? '🖥 Десктоп' : '📱 Мобильный';
+  });
+  document.getElementById('artReloadBtn').addEventListener('click', paintArtifactFrame);
+  document.getElementById('artSaveDiskBtn').addEventListener('click', async () => {
+    const ext = activeArtifact.lang === 'svg' ? 'svg' : activeArtifact.lang === 'mermaid' ? 'mmd' : 'html';
+    const fname = prompt('Имя файла в рабочей папке:', 'artifact_' + Date.now().toString().slice(-4) + '.' + ext);
+    if (!fname) return;
+    try {
+      const r = await api('/api/artifacts/save', { method: 'POST', body: { filename: fname, content: activeArtifact.code } });
+      alert('✓ Сохранено: ' + r.displayPath);
+    } catch (err) { alert(err.message); }
+  });
+  document.getElementById('artDownloadBtn').addEventListener('click', () => {
+    const isSvg = activeArtifact.lang === 'svg';
+    const isMmd = activeArtifact.lang === 'mermaid';
+    const content = isMmd ? renderMermaidToSvg(activeArtifact.code) : activeArtifact.code;
+    const ext = (isSvg || isMmd) ? 'svg' : 'html';
+    const blob = new Blob([content], { type: (isSvg || isMmd) ? 'image/svg+xml' : 'text/html' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'ollamacode_artifact.' + ext;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  });
+
   // Global keyboard shortcuts (Ctrl+K palette, Alt+V Jarvis HUD, Space inside Jarvis HUD)
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
@@ -5328,7 +7014,10 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     if (e.key === 'Escape') {
       if (J.hudOpen) closeJarvisHud();
       document.getElementById('paletteModal').classList.remove('show');
+      document.getElementById('arenaModal').classList.remove('show');
+      document.getElementById('artifactModal').classList.remove('show');
       closeAllPopovers();
+      closeDrawers();
     }
   });
 

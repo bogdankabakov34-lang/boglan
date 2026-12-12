@@ -173,6 +173,9 @@ export class AgentEngine {
     numCtx = 8192,
     maxSteps = 14,
     autoResetOnLoop = true,
+    storage = null,
+    persona = null,
+    generationOptions = null,
   }) {
     this.client = client;
     this.permissions = permissions;
@@ -185,6 +188,15 @@ export class AgentEngine {
     this.numCtx = numCtx;
     this.maxSteps = maxSteps;
     this.autoResetOnLoop = autoResetOnLoop !== false;
+    this.storage = storage;
+    this.persona = persona || (storage ? storage.getActivePersona() : null);
+    this.generationOptions = {
+      temperature: null, // null = inherit persona / mode default
+      topP: null,
+      repeatPenalty: null,
+      seed: null,
+      ...(generationOptions || {}),
+    };
     this.activeProtocol = chooseProtocol({ requested: requestedProtocol, mode, model });
     this._syncSystemPrompt();
   }
@@ -195,14 +207,43 @@ export class AgentEngine {
       mode: this.mode,
       model: this.model,
     });
+    const memoryBlock = this.storage ? this.storage.buildMemoryPromptBlock() : '';
     const prompt = buildSystemPrompt({
       protocol: this.activeProtocol,
       mode: this.mode,
       workspaceDir: this.permissions.workspaceDir,
       systemPaths: this.permissions.getSystemPaths(),
+      personaPrompt: this.persona?.prompt || '',
+      memoryBlock,
     });
     this.context.setSystemPrompt(prompt);
     this.context.setNumCtx(this.numCtx);
+  }
+
+  setPersona(persona) {
+    this.persona = persona || null;
+    this._syncSystemPrompt();
+  }
+
+  setGenerationOptions(patch = {}) {
+    if ('temperature' in patch) {
+      this.generationOptions.temperature =
+        patch.temperature === null || patch.temperature === '' ? null : Math.min(1.5, Math.max(0, Number(patch.temperature)));
+    }
+    if ('topP' in patch) {
+      this.generationOptions.topP =
+        patch.topP === null || patch.topP === '' ? null : Math.min(1.0, Math.max(0.1, Number(patch.topP)));
+    }
+    if ('repeatPenalty' in patch) {
+      this.generationOptions.repeatPenalty =
+        patch.repeatPenalty === null || patch.repeatPenalty === ''
+          ? null
+          : Math.min(1.6, Math.max(1.0, Number(patch.repeatPenalty)));
+    }
+    if ('seed' in patch) {
+      this.generationOptions.seed =
+        patch.seed === null || patch.seed === '' ? null : Math.round(Number(patch.seed));
+    }
   }
 
   setModel(model, newNumCtx = null) {
@@ -376,10 +417,38 @@ export class AgentEngine {
       const thinkParam = this.model.supportsThinking ? (forceNoThink ? false : this.think) : undefined;
 
       // Escalate anti-repetition sampling automatically after any detected text loop
-      const repeatPenalty = loopResets === 0 ? 1.05 : loopResets === 1 ? 1.22 : 1.32;
+      const basePenalty =
+        this.generationOptions?.repeatPenalty !== null && this.generationOptions?.repeatPenalty !== undefined
+          ? this.generationOptions.repeatPenalty
+          : 1.05;
+      const repeatPenalty =
+        loopResets === 0 ? basePenalty : loopResets === 1 ? Math.max(1.22, basePenalty + 0.12) : Math.max(1.32, basePenalty + 0.22);
       const repeatLastN = loopResets === 0 ? 64 : loopResets === 1 ? 256 : 384;
-      const baseTemp = this.mode === 'chat' ? 0.6 : 0.2;
-      const stepTemp = loopResets === 0 ? baseTemp : Math.min(0.7, baseTemp + loopResets * 0.15);
+      const defaultTemp =
+        this.generationOptions?.temperature !== null && this.generationOptions?.temperature !== undefined
+          ? this.generationOptions.temperature
+          : this.persona && this.persona.id !== 'default' && Number.isFinite(this.persona.temperature)
+            ? this.persona.temperature
+            : this.mode === 'chat'
+              ? 0.6
+              : 0.2;
+      const stepTemp = loopResets === 0 ? defaultTemp : Math.min(1.0, defaultTemp + loopResets * 0.15);
+      const stepTopP =
+        this.generationOptions?.topP !== null && this.generationOptions?.topP !== undefined
+          ? this.generationOptions.topP
+          : Number.isFinite(this.persona?.topP)
+            ? this.persona.topP
+            : 0.9;
+      const streamOpts = {
+        num_ctx: this.numCtx,
+        temperature: stepTemp,
+        top_p: stepTopP,
+        repeat_penalty: repeatPenalty,
+        repeat_last_n: repeatLastN,
+      };
+      if (this.generationOptions?.seed !== null && this.generationOptions?.seed !== undefined && Number.isFinite(this.generationOptions.seed)) {
+        streamOpts.seed = this.generationOptions.seed;
+      }
 
       let res;
       try {
@@ -387,13 +456,7 @@ export class AgentEngine {
           model: this.model.name,
           messages,
           tools: toolsParam,
-          options: {
-            num_ctx: this.numCtx,
-            temperature: stepTemp,
-            top_p: 0.9,
-            repeat_penalty: repeatPenalty,
-            repeat_last_n: repeatLastN,
-          },
+          options: streamOpts,
           think: thinkParam,
           keepAlive: '30m',
           signal: stepAbort.signal,
@@ -712,6 +775,9 @@ export class AgentEngine {
 
         const execResult = await this.tools.execute(call.name, call.arguments, { signal });
         toolExecutions++;
+        if (execResult?.memoryChanged) {
+          this._syncSystemPrompt();
+        }
         onToolResult({ call, preview, result: execResult });
 
         this.context.appendToolResult({

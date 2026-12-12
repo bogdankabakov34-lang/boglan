@@ -32,6 +32,8 @@ import {
 import { ImageGenManager } from './image-gen.js';
 import { GitHubManager } from './github.js';
 import { VoiceManager } from './voice.js';
+import { AppStorage, exportSessionContent } from './storage.js';
+import { SystemTelemetry } from './telemetry.js';
 import { buildWebUiHtml } from './web-ui.js';
 
 const MAX_JSON_BODY = 75 * 1024 * 1024; // 75 MB (~50 MB file in base64)
@@ -164,6 +166,9 @@ export async function startWebServer({
   imageGen = null,
   github = null,
   voice = null,
+  storage = null,
+  storageDir = null,
+  persistSessionsEnabled = true,
 } = {}) {
   const sessionToken = crypto.randomBytes(24).toString('hex');
   const htmlPage = Buffer.from(buildWebUiHtml({ sessionToken, version }), 'utf8');
@@ -175,8 +180,10 @@ export async function startWebServer({
   let permissionConfirmed = Boolean(permMode);
 
   const undo = new UndoManager();
+  const store = storage || new AppStorage(storageDir ? { baseDir: storageDir } : {});
+  const telemetry = new SystemTelemetry();
   const ghMgr = github || new GitHubManager();
-  const tools = new ToolExecutor({ permissions, undoManager: undo, browser, github: ghMgr });
+  const tools = new ToolExecutor({ permissions, undoManager: undo, browser, github: ghMgr, storage: store });
   const imgGen = imageGen || new ImageGenManager();
   const voiceMgr = voice || new VoiceManager();
 
@@ -200,25 +207,71 @@ export async function startWebServer({
   activeModel = selectBestModel(explicitModel);
   const initialNumCtx = calculateOptimalNumCtx(activeModel, explicitCtx);
 
-  // Multi-session tabs registry! Each tab owns its own ContextManager & UI transcript.
+  // Multi-session tabs registry with automatic disk persistence!
   const sessions = new Map();
   let sessionSeq = 1;
 
-  const createSession = (title = null) => {
-    const id = `s_${crypto.randomBytes(5).toString('hex')}`;
+  const createSession = (title = null, { id = null, createdAt = null, messages = [], history = [], personaId = null } = {}) => {
+    const sid = id || `s_${crypto.randomBytes(5).toString('hex')}`;
     const num = sessionSeq++;
+    const ctx = new ContextManager({ numCtx: initialNumCtx });
+    if (Array.isArray(history) && history.length > 0) {
+      ctx.importHistory(history);
+    }
     const session = {
-      id,
+      id: sid,
       title: title || (num === 1 ? 'Сессия' : `Сессия ${num}`),
-      createdAt: new Date().toISOString(),
-      context: new ContextManager({ numCtx: initialNumCtx }),
-      messages: [], // lightweight UI messages for seamless tab switching
+      createdAt: createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      personaId: personaId || store.getActivePersona().id,
+      context: ctx,
+      messages: Array.isArray(messages) ? messages : [],
     };
-    sessions.set(id, session);
+    sessions.set(sid, session);
     return session;
   };
 
-  let activeSession = createSession('Сессия');
+  let activeSession = null;
+  if (persistSessionsEnabled) {
+    const saved = store.loadSessions();
+    if (saved.sessions.length > 0) {
+      for (const s of saved.sessions.slice(0, 30)) {
+        createSession(s.title, {
+          id: s.id,
+          createdAt: s.createdAt,
+          messages: Array.isArray(s.messages) ? s.messages : [],
+          history: Array.isArray(s.history) ? s.history : [],
+          personaId: s.personaId || null,
+        });
+      }
+      activeSession = (saved.activeSessionId && sessions.get(saved.activeSessionId)) || Array.from(sessions.values())[0];
+    }
+  }
+  if (!activeSession) {
+    activeSession = createSession('Сессия');
+  }
+
+  const buildPersistPayload = () => ({
+    activeSessionId: activeSession?.id || null,
+    savedAt: new Date().toISOString(),
+    sessions: Array.from(sessions.values())
+      .slice(-30)
+      .map((s) => ({
+        id: s.id,
+        title: s.title,
+        createdAt: s.createdAt,
+        updatedAt: s.updatedAt || s.createdAt,
+        personaId: s.personaId || 'default',
+        messages: (s.messages || []).slice(-120),
+        history: s.context.exportHistory(),
+      })),
+  });
+
+  const persistSessions = (immediate = false) => {
+    if (!persistSessionsEnabled) return;
+    if (immediate) store.flushSessions(buildPersistPayload);
+    else store.scheduleSaveSessions(buildPersistPayload, 180);
+  };
 
   const agent = new AgentEngine({
     client,
@@ -230,6 +283,8 @@ export async function startWebServer({
     requestedProtocol: protocol,
     think,
     numCtx: initialNumCtx,
+    storage: store,
+    persona: store.getActivePersona(),
   });
 
   const switchToSession = (sessionId) => {
@@ -238,6 +293,7 @@ export async function startWebServer({
     activeSession = target;
     agent.context = activeSession.context;
     agent.refreshWorkspacePrompt();
+    persistSessions();
     return activeSession;
   };
 
@@ -246,7 +302,12 @@ export async function startWebServer({
       id: s.id,
       title: s.title,
       createdAt: s.createdAt,
+      updatedAt: s.updatedAt || s.createdAt,
       messageCount: s.messages.length,
+      preview:
+        (s.messages.find((m) => m.role === 'user')?.text || '')
+          .replace(/\s+/g, ' ')
+          .slice(0, 70),
     }));
 
   // Warm up active model in VRAM immediately in background!
@@ -316,10 +377,12 @@ export async function startWebServer({
       return;
     }
 
-    // All /api/* endpoints require per-session token header (or query token for <img> screenshot/gallery loads)
+    // All /api/* endpoints require per-session token header (or query token for <img> / direct downloads)
     if (pathname.startsWith('/api/')) {
       const allowQueryToken =
-        pathname.startsWith('/api/browser/shot/') || pathname.startsWith('/api/imagegen/file/');
+        pathname.startsWith('/api/browser/shot/') ||
+        pathname.startsWith('/api/imagegen/file/') ||
+        pathname === '/api/sessions/export';
       const token = req.headers['x-ollamacode-token'] || (allowQueryToken ? parsed.searchParams.get('token') : null);
       if (token !== sessionToken) {
         sendJson(res, 401, { error: 'Недействительный токен сессии.' });
@@ -946,6 +1009,13 @@ export async function startWebServer({
           contextMemoryWarning: shouldShowContextMemoryWarning(agent.model, agent.numCtx),
           think: agent.think,
           autoResetOnLoop: agent.autoResetOnLoop,
+          generationOptions: agent.generationOptions,
+          activePersonaId: agent.persona?.id || 'default',
+          personas: store.listPersonas(),
+          memoryEnabled: store.isMemoryEnabled(),
+          memoryCount: store.listMemories().length,
+          prompts: store.listPrompts(),
+          arenaStats: store.getArenaStats(),
           undoCount: undo.getHistory().length,
           undoHistory: undo.getHistory().slice(-15).reverse().map((u) => ({
             id: u.id,
@@ -969,6 +1039,7 @@ export async function startWebServer({
         const body = await readJsonBody(req);
         const created = createSession(body.title || null);
         switchToSession(created.id);
+        persistSessions();
         sendJson(res, 200, {
           ok: true,
           session: { id: created.id, title: created.title },
@@ -1004,8 +1075,80 @@ export async function startWebServer({
         const s = sessions.get(body.sessionId);
         if (s && typeof body.title === 'string' && body.title.trim()) {
           s.title = body.title.trim().slice(0, 48);
+          s.updatedAt = new Date().toISOString();
+          persistSessions();
         }
         sendJson(res, 200, { ok: true, sessions: serializeSessions() });
+        return;
+      }
+
+      // POST /api/sessions/duplicate — fork/clone a session with full history
+      if (req.method === 'POST' && pathname === '/api/sessions/duplicate') {
+        const body = await readJsonBody(req);
+        const src = sessions.get(body.sessionId) || activeSession;
+        const cloned = createSession(`${src.title} (копия)`.slice(0, 48), {
+          messages: JSON.parse(JSON.stringify(src.messages || [])),
+          history: src.context.exportHistory(),
+          personaId: src.personaId,
+        });
+        switchToSession(cloned.id);
+        persistSessions();
+        sendJson(res, 200, {
+          ok: true,
+          session: { id: cloned.id, title: cloned.title },
+          sessions: serializeSessions(),
+          activeSessionId: activeSession.id,
+          activeMessages: activeSession.messages,
+          contextUsage: activeSession.context.getUsageStats(),
+        });
+        return;
+      }
+
+      // POST /api/sessions/truncate — trim conversation from messageIndex (for edit / regenerate)
+      if (req.method === 'POST' && pathname === '/api/sessions/truncate') {
+        const body = await readJsonBody(req);
+        const target = (body.sessionId && sessions.get(body.sessionId)) || activeSession;
+        const idx = Math.max(0, Math.min(target.messages.length, Number(body.messageIndex) || 0));
+
+        // Count how many user messages appear BEFORE `idx` so ContextManager trims synchronously
+        let userTurnsBefore = 0;
+        for (let i = 0; i < idx; i++) {
+          if (target.messages[i]?.role === 'user') userTurnsBefore++;
+        }
+        target.messages = target.messages.slice(0, idx);
+        target.context.truncateBeforeUserTurn(userTurnsBefore);
+        target.updatedAt = new Date().toISOString();
+        persistSessions();
+
+        sendJson(res, 200, {
+          ok: true,
+          activeSessionId: target.id,
+          activeMessages: target.messages,
+          contextUsage: target.context.getUsageStats(),
+          sessions: serializeSessions(),
+        });
+        return;
+      }
+
+      // GET /api/sessions/export?sessionId=...&format=md|json|html
+      if (req.method === 'GET' && pathname === '/api/sessions/export') {
+        const sid = parsed.searchParams.get('sessionId') || activeSession.id;
+        const fmt = parsed.searchParams.get('format') || 'md';
+        const target = sessions.get(sid) || activeSession;
+        const exported = exportSessionContent(target, fmt);
+        const utf8Name = (target.title || 'session')
+          .replace(/[^\p{L}\p{N}_-]+/gu, '_')
+          .replace(/^_+|_+$/g, '')
+          .slice(0, 40) || 'ollamacode_chat';
+        const asciiName = utf8Name.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'ollamacode_chat';
+        const buf = Buffer.from(exported.content, 'utf8');
+        res.writeHead(200, {
+          'Content-Type': exported.mime,
+          'Content-Length': buf.length,
+          'Content-Disposition': `attachment; filename="${asciiName}.${exported.ext}"; filename*=UTF-8''${encodeURIComponent(`${utf8Name}.${exported.ext}`)}`,
+          'Cache-Control': 'no-store',
+        });
+        res.end(buf);
         return;
       }
 
@@ -1022,12 +1165,327 @@ export async function startWebServer({
           const next = Array.from(sessions.values())[sessions.size - 1];
           switchToSession(next.id);
         }
+        persistSessions();
         sendJson(res, 200, {
           ok: true,
           sessions: serializeSessions(),
           activeSessionId: activeSession.id,
           activeMessages: activeSession.messages,
           contextUsage: activeSession.context.getUsageStats(),
+        });
+        return;
+      }
+
+      // POST /api/compact — manually compact active session context now
+      if (req.method === 'POST' && pathname === '/api/compact') {
+        const body = await readJsonBody(req);
+        const keep = Math.max(2, Math.min(20, Number(body.keepRecent) || 6));
+        const resCompact = activeSession.context.compact(keep);
+        persistSessions();
+        sendJson(res, 200, {
+          ok: true,
+          ...resCompact,
+          contextUsage: activeSession.context.getUsageStats(),
+        });
+        return;
+      }
+
+      // ===================== LONG-TERM AI MEMORY API =====================
+      if (req.method === 'GET' && pathname === '/api/memory') {
+        const q = parsed.searchParams.get('q') || '';
+        sendJson(res, 200, {
+          ok: true,
+          enabled: store.isMemoryEnabled(),
+          items: q ? store.searchMemories(q) : store.listMemories(),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/memory') {
+        const body = await readJsonBody(req);
+        const added = store.addMemory({
+          text: body.text,
+          category: body.category || 'general',
+          source: 'user',
+        });
+        agent.refreshWorkspacePrompt();
+        sendJson(res, 200, {
+          ok: true,
+          item: added.item,
+          duplicate: added.duplicate,
+          items: store.listMemories(),
+          memoryCount: store.listMemories().length,
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/memory/toggle') {
+        const body = await readJsonBody(req);
+        const enabled = store.setMemoryEnabled(Boolean(body.enabled));
+        agent.refreshWorkspacePrompt();
+        sendJson(res, 200, { ok: true, enabled });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/memory/clear') {
+        const count = store.clearMemories();
+        agent.refreshWorkspacePrompt();
+        sendJson(res, 200, { ok: true, count, items: [], memoryCount: 0 });
+        return;
+      }
+
+      if (req.method === 'DELETE' && pathname.startsWith('/api/memory/')) {
+        const id = decodeURIComponent(pathname.slice('/api/memory/'.length));
+        const deleted = store.deleteMemory(id);
+        if (deleted) agent.refreshWorkspacePrompt();
+        sendJson(res, deleted ? 200 : 404, {
+          ok: deleted,
+          items: store.listMemories(),
+          memoryCount: store.listMemories().length,
+          ...(deleted ? {} : { error: 'Запись памяти не найдена.' }),
+        });
+        return;
+      }
+
+      // ===================== PERSONAS STUDIO API =====================
+      if (req.method === 'GET' && pathname === '/api/personas') {
+        sendJson(res, 200, {
+          ok: true,
+          activePersonaId: agent.persona?.id || 'default',
+          personas: store.listPersonas(),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/personas') {
+        const body = await readJsonBody(req);
+        const saved = store.saveCustomPersona(body || {});
+        if (body.activate) {
+          store.selectPersona(saved.id);
+          agent.setPersona(saved);
+          activeSession.personaId = saved.id;
+          persistSessions();
+        }
+        sendJson(res, 200, {
+          ok: true,
+          persona: saved,
+          activePersonaId: agent.persona?.id || 'default',
+          personas: store.listPersonas(),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/personas/select') {
+        const body = await readJsonBody(req);
+        const picked = store.selectPersona(body.id || 'default');
+        agent.setPersona(picked);
+        activeSession.personaId = picked.id;
+        persistSessions();
+        sendJson(res, 200, {
+          ok: true,
+          persona: picked,
+          activePersonaId: picked.id,
+          personas: store.listPersonas(),
+        });
+        return;
+      }
+
+      if (req.method === 'DELETE' && pathname.startsWith('/api/personas/')) {
+        const id = decodeURIComponent(pathname.slice('/api/personas/'.length));
+        const deleted = store.deleteCustomPersona(id);
+        if (agent.persona?.id === id) {
+          agent.setPersona(store.getActivePersona());
+        }
+        sendJson(res, deleted ? 200 : 404, {
+          ok: deleted,
+          activePersonaId: agent.persona?.id || 'default',
+          personas: store.listPersonas(),
+          ...(deleted ? {} : { error: 'Персона не найдена.' }),
+        });
+        return;
+      }
+
+      // ===================== QUICK PROMPTS / MACROS API =====================
+      if (req.method === 'GET' && pathname === '/api/prompts') {
+        sendJson(res, 200, { ok: true, prompts: store.listPrompts() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/prompts') {
+        const body = await readJsonBody(req);
+        const item = store.addPrompt(body || {});
+        sendJson(res, 200, { ok: true, prompt: item, prompts: store.listPrompts() });
+        return;
+      }
+
+      if (req.method === 'DELETE' && pathname.startsWith('/api/prompts/')) {
+        const id = decodeURIComponent(pathname.slice('/api/prompts/'.length));
+        const deleted = store.deletePrompt(id);
+        sendJson(res, deleted ? 200 : 404, {
+          ok: deleted,
+          prompts: store.listPrompts(),
+          ...(deleted ? {} : { error: 'Шаблон не найден.' }),
+        });
+        return;
+      }
+
+      // ===================== MODEL ARENA (2-MODEL SIDE-BY-SIDE BATTLE) =====================
+      if (req.method === 'GET' && pathname === '/api/arena/stats') {
+        sendJson(res, 200, { ok: true, stats: store.getArenaStats() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/arena/vote') {
+        const body = await readJsonBody(req);
+        const stats = store.recordArenaVote(body || {});
+        sendJson(res, 200, { ok: true, stats });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/arena/stream') {
+        const body = await readJsonBody(req);
+        if (!discovery.connected || !client) {
+          sendJson(res, 503, { error: 'Ollama не подключена.' });
+          return;
+        }
+        const modelA = String(body.modelA || '').trim();
+        const modelB = String(body.modelB || '').trim();
+        const prompt = String(body.prompt || '').trim();
+        const systemPrompt =
+          String(body.systemPrompt || '').trim() ||
+          'Отвечай точно, наглядно и по делу на языке пользователя.';
+
+        if (!modelA || !modelB) {
+          sendJson(res, 400, { error: 'Выберите две модели для сравнения на Арене.' });
+          return;
+        }
+        if (!prompt) {
+          sendJson(res, 400, { error: 'Введите промпт для сравнения моделей.' });
+          return;
+        }
+
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+          'X-Accel-Buffering': 'no',
+        });
+
+        const arenaAbort = new AbortController();
+        res.on('close', () => {
+          if (!res.writableEnded) arenaAbort.abort();
+        });
+
+        const messages = [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: prompt },
+        ];
+        const temp = Number.isFinite(Number(body.temperature)) ? Number(body.temperature) : 0.4;
+        const ctxSize = Number.isFinite(Number(body.numCtx)) ? Math.max(2048, Number(body.numCtx)) : 4096;
+
+        const runSide = async (slot, modelName) => {
+          const t0 = performance.now();
+          let ttftMs = null;
+          try {
+            const r = await client.chatStream({
+              model: modelName,
+              messages,
+              options: { num_ctx: ctxSize, temperature: temp, repeat_penalty: 1.08 },
+              keepAlive: '15m',
+              signal: arenaAbort.signal,
+              onThinking: (chunk) => {
+                if (ttftMs === null) ttftMs = Math.round(performance.now() - t0);
+                sendSse(res, `thinking_${slot}`, { chunk });
+              },
+              onToken: (chunk) => {
+                if (ttftMs === null) ttftMs = Math.round(performance.now() - t0);
+                sendSse(res, `token_${slot}`, { chunk });
+              },
+              onProgress: (p) => {
+                sendSse(res, `progress_${slot}`, {
+                  tokPerSec: p.tokPerSec,
+                  tokens: p.tokens,
+                  elapsedSec: p.elapsedSec,
+                });
+              },
+            });
+            const elapsedMs = Math.round(performance.now() - t0);
+            const tokPerSec = Number(r.metrics?.tokPerSec || 0);
+            const tokens = Number(r.metrics?.evalCount || 0);
+            sendSse(res, `done_${slot}`, {
+              model: modelName,
+              text: r.content || '',
+              thinking: r.thinking || '',
+              tokPerSec,
+              tokens,
+              ttftMs: ttftMs ?? elapsedMs,
+              elapsedMs,
+            });
+            return { ok: true, tokPerSec, tokens, elapsedMs };
+          } catch (err) {
+            sendSse(res, `error_${slot}`, {
+              model: modelName,
+              message: err.name === 'AbortError' ? 'Остановлено' : err.message,
+            });
+            return { ok: false, error: err.message };
+          }
+        };
+
+        try {
+          const [resA, resB] = await Promise.all([runSide('a', modelA), runSide('b', modelB)]);
+          sendSse(res, 'all_done', { ok: true, a: resA, b: resB });
+        } finally {
+          if (!res.writableEnded) res.end();
+        }
+        return;
+      }
+
+      // ===================== SYSTEM HARDWARE & VRAM TELEMETRY =====================
+      if (req.method === 'GET' && pathname === '/api/system/telemetry') {
+        const data = await telemetry.collect({ ollamaClient: client });
+        sendJson(res, 200, { ok: true, telemetry: data });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/ollama/unload') {
+        const body = await readJsonBody(req);
+        if (!client) {
+          sendJson(res, 503, { error: 'Ollama не подключена.' });
+          return;
+        }
+        const modelName = String(body.model || agent.model?.name || '').trim();
+        if (!modelName) {
+          sendJson(res, 400, { error: 'Укажите модель для выгрузки.' });
+          return;
+        }
+        const result = await client.unloadModel(modelName);
+        sendJson(res, result.ok ? 200 : 500, result);
+        return;
+      }
+
+      // ===================== SAVE LIVE CODE / ARTIFACT TO DISK =====================
+      if (req.method === 'POST' && pathname === '/api/artifacts/save') {
+        const body = await readJsonBody(req);
+        const rawFilename = String(body.filename || '').trim() || `artifact_${Date.now()}.html`;
+        const content = typeof body.content === 'string' ? body.content : '';
+        if (!content) {
+          sendJson(res, 400, { error: 'Пустое содержимое артефакта.' });
+          return;
+        }
+        if (permissions.mode === PERMISSION_MODES.READ_ONLY) {
+          sendJson(res, 403, { error: 'Режим «Только чтение»: сохранение файлов отключено.' });
+          return;
+        }
+        // Safe filename inside workspace (strip directory escapes)
+        const cleanBase = path.basename(rawFilename).replace(/[<>:"|?*\x00-\x1f]/g, '_') || 'artifact.txt';
+        const targetPath = path.join(permissions.workspaceDir, cleanBase);
+        await fsp.mkdir(path.dirname(targetPath), { recursive: true });
+        await fsp.writeFile(targetPath, content, 'utf8');
+        sendJson(res, 200, {
+          ok: true,
+          path: targetPath,
+          displayPath: permissions.formatDisplayPath(targetPath),
+          size: Buffer.byteLength(content, 'utf8'),
         });
         return;
       }
@@ -1151,6 +1609,12 @@ export async function startWebServer({
         if (typeof body.autoResetOnLoop === 'boolean') {
           agent.setAutoResetOnLoop(body.autoResetOnLoop);
         }
+        if (body.generationOptions && typeof body.generationOptions === 'object') {
+          agent.setGenerationOptions(body.generationOptions);
+        }
+        if ('temperature' in body || 'topP' in body || 'repeatPenalty' in body || 'seed' in body) {
+          agent.setGenerationOptions(body);
+        }
         if (body.mode && ['agent', 'fast', 'chat'].includes(body.mode)) {
           agent.setMode(body.mode);
         }
@@ -1164,6 +1628,7 @@ export async function startWebServer({
           contextMemoryWarning: shouldShowContextMemoryWarning(agent.model, agent.numCtx),
           activeProtocol: agent.activeProtocol,
           autoResetOnLoop: agent.autoResetOnLoop,
+          generationOptions: agent.generationOptions,
         });
         return;
       }
@@ -1352,6 +1817,8 @@ export async function startWebServer({
           });
 
           assistantRecord.metrics = result.metrics;
+          activeSession.updatedAt = new Date().toISOString();
+          persistSessions();
           const brAfter = tools.browser;
           const ghRepoAfter = await ghMgr.inspectLocalRepo(permissions.workspaceDir).catch(() => ({ isGitRepo: false }));
           sendSse(res, 'done', {
@@ -1359,6 +1826,7 @@ export async function startWebServer({
             contextUsage: result.contextUsage,
             toolExecutions: result.toolExecutions,
             loopResets: result.loopResets || 0,
+            memoryCount: store.listMemories().length,
             undoCount: undo.getHistory().length,
             workspaceDir: permissions.workspaceDir,
             sessions: serializeSessions(),
@@ -1471,6 +1939,8 @@ export async function startWebServer({
       if (req.method === 'POST' && pathname === '/api/clear') {
         activeSession.context.clear();
         activeSession.messages = [];
+        activeSession.updatedAt = new Date().toISOString();
+        persistSessions();
         sendJson(res, 200, { ok: true, sessions: serializeSessions() });
         return;
       }
@@ -1532,6 +2002,7 @@ export async function startWebServer({
     sessionToken,
     close() {
       return new Promise((resolve) => {
+        persistSessions(true);
         if (activeAbortController) activeAbortController.abort();
         if (client) client.destroy();
         tools.closeBrowser().finally(() => {

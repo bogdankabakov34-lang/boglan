@@ -569,6 +569,41 @@ export class OllamaClient {
   }
 
   /**
+   * Return currently loaded models in Ollama VRAM / RAM via GET /api/ps.
+   */
+  async listRunningModels() {
+    try {
+      const data = await this.requestJson('GET', '/api/ps', null, { timeoutMs: 3000 });
+      return Array.isArray(data?.models) ? data.models : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Immediately unload a model from VRAM / RAM (keep_alive = 0).
+   */
+  async unloadModel(modelName) {
+    if (!modelName) return { ok: false, error: 'Не указано имя модели.' };
+    try {
+      await this.requestJson(
+        'POST',
+        '/api/chat',
+        {
+          model: modelName,
+          messages: [],
+          keep_alive: 0,
+        },
+        { timeoutMs: 12000 }
+      );
+      this.warmedModels.delete(modelName);
+      return { ok: true, model: modelName };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  }
+
+  /**
    * Zero-buffering NDJSON streaming call to /api/chat.
    * Streams tokens immediately to onToken/onThinking with TCP_NODELAY & UTF-8 safety.
    */

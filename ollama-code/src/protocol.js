@@ -257,6 +257,24 @@ export const NATIVE_TOOLS = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'memory',
+      description: 'Save, list, search, or delete persistent long-term facts about the user across sessions',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', description: 'save | list | search | delete' },
+          text: { type: 'string', description: 'Fact to remember' },
+          category: { type: 'string', description: 'Optional category (profile, stack, prefs, project)' },
+          query: { type: 'string' },
+          id: { type: 'string' },
+        },
+        required: ['action'],
+      },
+    },
+  },
 ];
 
 const KNOWN_TOOL_NAMES = new Set(NATIVE_TOOLS.map((t) => t.function.name));
@@ -265,29 +283,44 @@ const KNOWN_TOOL_NAMES = new Set(NATIVE_TOOLS.map((t) => t.function.name));
  * Build a 100% STATIC, compact system prompt so Ollama's KV cache
  * reuses the prefix across every turn without re-evaluating prompt tokens.
  */
-export function buildSystemPrompt({ protocol = 'native', mode = 'agent', workspaceDir = '', systemPaths = null } = {}) {
+export function buildSystemPrompt({
+  protocol = 'native',
+  mode = 'agent',
+  workspaceDir = '',
+  systemPaths = null,
+  personaPrompt = '',
+  memoryBlock = '',
+} = {}) {
   const sys = systemPaths || getSystemPaths(workspaceDir || process.cwd());
+  const extras = [];
+  if (personaPrompt && String(personaPrompt).trim()) {
+    extras.push(`РОЛЬ И СТИЛЬ:\n${String(personaPrompt).trim()}`);
+  }
+  if (memoryBlock && String(memoryBlock).trim()) {
+    extras.push(String(memoryBlock).trim());
+  }
+  const suffix = extras.length > 0 ? `\n\n${extras.join('\n\n')}` : '';
 
   if (mode === 'chat') {
-    return 'Ты — быстрый и точный AI-помощник программиста. Отвечай кратко, по делу и на языке пользователя.';
+    return `Ты — быстрый и точный AI-помощник программиста. Отвечай кратко, по делу и на языке пользователя.${suffix}`;
   }
 
   const envLine = `Система: ${sys.osLabel} | Папка: ${sys.workspace} | Рабочий стол: ${sys.desktop} | Документы: ${sys.documents} | Загрузки: ${sys.downloads}`;
 
   if (protocol === 'native') {
     return [
-      'Ты — локальный AI-агент с полным доступом к ПК, браузеру и GitHub. Отвечай кратко на языке пользователя.',
+      'Ты — локальный AI-агент с полным доступом к ПК, браузеру, GitHub и долговременной памятью. Отвечай кратко на языке пользователя.',
       envLine,
       'ПРАВИЛА:',
-      '- Для файлов, папок, команд ОС, сайтов и GitHub-проектов ОБЯЗАТЕЛЬНО вызывай инструменты (tools, включая browser и github).',
-      '- В браузере используй [ref] из snapshot; в GitHub используй github (connect/status/commit/push/pull/prs/issues).',
-      '- НИКОГДА не пиши «готово / создал / запушил», если не вызвал инструмент и не получил результат! Перед edit_file вызывай read_file.',
-    ].join('\n');
+      '- Для файлов, папок, команд ОС, сайтов, GitHub-проектов и запоминания фактов (memory) ОБЯЗАТЕЛЬНО вызывай инструменты.',
+      '- В браузере используй [ref] из snapshot; в GitHub используй github (connect/status/commit/push/pull/prs/issues); для запоминания фактов используй memory (save/list/search/delete).',
+      '- НИКОГДА не пиши «готово / создал / запушил / запомнил», если не вызвал инструмент и не получил результат! Перед edit_file вызывай read_file.',
+    ].join('\n') + suffix;
   }
 
   // Fast Tag Protocol with concrete examples so even 3B non-tool models ALWAYS emit real tags!
   return [
-    'Ты — AI-агент с доступом к ПК, браузеру и GitHub. Отвечай кратко на языке пользователя.',
+    'Ты — AI-агент с доступом к ПК, браузеру, GitHub и долговременной памятью. Отвечай кратко на языке пользователя.',
     envLine,
     'Для действий выводи теги (без ```):',
     '<mkdir path="путь" /> | <delete path="путь" /> | <ls path="." /> | <grep query="текст" path="." />',
@@ -297,8 +330,9 @@ export function buildSystemPrompt({ protocol = 'native', mode = 'agent', workspa
     '<run>команда</run>',
     '<browser action="open|search|click|type|scroll|screenshot|eval|tabs|download" url="..." query="..." ref="1" value="..." />',
     '<github action="status|repos|connect|commit|push|pull|branches|prs|issues|actions" repo="owner/repo" message="..." />',
-    'ПРАВИЛО: НЕ пиши «готово/нет интернета» без вызова тега и [Результат ...].',
-  ].join('\n');
+    '<memory action="save|list|search|delete" category="prefs">факт для запоминания</memory>',
+    'ПРАВИЛО: НЕ пиши «готово/нет интернета/запомнил» без вызова тега и [Результат ...].',
+  ].join('\n') + suffix;
 }
 
 /**
@@ -347,6 +381,15 @@ export function detectActionIntent(userInput) {
     return true;
   }
 
+  // Direct Long-Term Memory intents
+  if (
+    /(?:^|[\s,.;:!?])(запомни(?:\s|$|,)|сохрани\s+в\s+памят|забудь\s+(?:что|факт|обо)|удали\s+из\s+памят|что\s+ты\s+помнишь|remember\s+that|save\s+to\s+memory)/i.test(
+      text
+    )
+  ) {
+    return true;
+  }
+
   // Exclude pure conceptual questions unless they also explicitly mention an action verb
   const explicitActionVerbs = [
     /(?:^|[\s,.;:!?])(создай|создать|сделай|сделать|запиши|записать|сохрани|сохранить|добавь|добавить|допиши|дописать|удали|удалить|убери|сотри|переименуй|переименовать|перемести|переместить|перенеси|скопируй|скопировать|измени|изменить|отредактируй|редактируй|поправь|исправь|перезапиши|прочитай|прочти|открой|открыть|запусти|запустить|выполни|выполнить|установи|скачай|очисти|покажи\s+(?:файлы|папк|содержимое|диск|процесс)|найди\s+(?:файл|папк))/i,
@@ -368,7 +411,7 @@ export function detectActionIntent(userInput) {
 }
 
 const EMPTY_TAGS = new Set(['read', 'ls', 'grep', 'delete', 'mkdir', 'move', 'copy']);
-const BLOCK_TAGS = new Set(['write', 'edit', 'run', 'browser', 'github', 'tool', 'tool_call']);
+const BLOCK_TAGS = new Set(['write', 'edit', 'run', 'browser', 'github', 'memory', 'tool', 'tool_call']);
 const ALL_TAGS = [...EMPTY_TAGS, ...BLOCK_TAGS];
 
 /**
@@ -520,6 +563,24 @@ function buildToolCallFromTag(tagName, attrs, body = '') {
       if (args.private === 'false') args.private = false;
       return {
         name: 'github',
+        arguments: args,
+      };
+    }
+    case 'memory': {
+      const args = { ...attrs };
+      const bodyClean = stripOuterSingleNewlines(body).trim();
+      if (!args.action) {
+        if (bodyClean || args.text) args.action = 'save';
+        else if (args.query) args.action = 'search';
+        else if (args.id) args.action = 'delete';
+        else args.action = 'list';
+      }
+      if (bodyClean && !args.text) {
+        if (args.action === 'search') args.query = args.query || bodyClean;
+        else args.text = bodyClean;
+      }
+      return {
+        name: 'memory',
         arguments: args,
       };
     }
@@ -679,6 +740,10 @@ export function normalizeToolAlias(name) {
     clone_repo: 'github',
     create_pr: 'github',
     create_issue: 'github',
+    memory: 'memory',
+    remember: 'memory',
+    save_memory: 'memory',
+    recall: 'memory',
   };
   return aliases[n] || n;
 }
