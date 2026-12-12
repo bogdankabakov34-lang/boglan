@@ -7,6 +7,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
 import {
@@ -47,7 +48,9 @@ import {
   processAttachmentBuffer,
 } from '../src/attachments.js';
 import { buildWebUiHtml } from '../src/web-ui.js';
-import { startWebServer } from '../src/web-server.js';
+import { getLocalLanAddresses, isAllowedHostHeader, startWebServer } from '../src/web-server.js';
+import { parseCliArgs } from '../src/cli.js';
+import { stripPeAuthenticode } from '../scripts/build-targets.mjs';
 import { AppStorage, exportSessionContent } from '../src/storage.js';
 import { SystemTelemetry, detectGpuVendor, isIntegratedGpuName, mergeDetectedGpus } from '../src/telemetry.js';
 import { MCP_PRESETS, McpManager, discoverExternalMcpConfigs } from '../src/mcp.js';
@@ -3597,6 +3600,158 @@ describe('Suite 21: v1.4.0 ImageGen Hardware Detection, Resource Sliders & Crash
       await mock.stop();
       await fsp.rm(tmp, { recursive: true, force: true });
     }
+  });
+});
+
+// =========================================================================
+// Suite 22: v1.5.0 Multi-Platform Adaptation (Win x64, Win10/11 x32, Linux, Android APK)
+// =========================================================================
+describe('Suite 22: v1.5.0 Multi-Platform (Win x64, Win10/11 x32, Linux x64/ARM64, Android APK & LAN)', () => {
+  it('enforces LAN host allowlist safely and exposes /api/ping & /api/lan/info for Android APK discovery', async () => {
+    assert.equal(isAllowedHostHeader('127.0.0.1:3456', false), true);
+    assert.equal(isAllowedHostHeader('localhost:3456', false), true);
+    assert.equal(isAllowedHostHeader('192.168.1.42:3456', false), false);
+    assert.equal(isAllowedHostHeader('evil.example.com', false), false);
+
+    assert.equal(isAllowedHostHeader('192.168.1.42:3456', true), true);
+    assert.equal(isAllowedHostHeader('10.0.0.12:3456', true), true);
+    assert.equal(isAllowedHostHeader('172.20.10.2:3456', true), true);
+    assert.equal(isAllowedHostHeader('my-pc.local:3456', true), true);
+    assert.equal(isAllowedHostHeader('evil.example.com', true), false);
+
+    const parsedArgs = parseCliArgs(['--lan', '--bind', '0.0.0.0', '--port', '4123']);
+    assert.equal(parsedArgs.lan, true);
+    assert.equal(parsedArgs.bind, '0.0.0.0');
+    assert.equal(parsedArgs.port, 4123);
+
+    const tmp = await makeTempDir('ollamacode-lan-');
+    const mock = createMockOllamaServer();
+    const baseUrl = await mock.start();
+    const web = await startWebServer({
+      explicitHost: baseUrl,
+      workspaceDir: tmp,
+      storageDir: path.join(tmp, 'store'),
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      version: '1.5.0',
+      lan: true,
+      port: 0,
+    });
+
+    try {
+      assert.equal(web.lanEnabled, true);
+      assert.ok(Array.isArray(getLocalLanAddresses()));
+
+      const pingRes = await fetch(`${web.url}/api/ping`);
+      assert.equal(pingRes.status, 200);
+      const ping = await pingRes.json();
+      assert.equal(ping.ok, true);
+      assert.equal(ping.app, 'ollamacode');
+      assert.equal(ping.version, '1.5.0');
+      assert.equal(ping.lan, true);
+      assert.equal(ping.sessionToken, undefined);
+
+      const lanRes = await (
+        await fetch(`${web.url}/api/lan/info`, {
+          headers: { 'x-ollamacode-token': web.sessionToken },
+        })
+      ).json();
+      assert.equal(lanRes.ok, true);
+      assert.equal(lanRes.lanEnabled, true);
+      assert.equal(lanRes.platform, process.platform);
+      assert.equal(lanRes.arch, process.arch);
+
+      const html = await (await fetch(`${web.url}/`)).text();
+      assert.ok(html.includes('viewport-fit=cover'));
+      assert.ok(html.includes('@media (max-width: 768px)'));
+    } finally {
+      await web.close();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('selects correct assets for Windows x64, Windows 10 x32 (pure ia32), Windows 11 x32 (WOW64), Linux x64 & Linux ARM64', () => {
+    const sdAssets = [
+      { name: 'sd-master-bin-win-vulkan-x64.zip', browser_download_url: 'https://example/win-vk-x64.zip' },
+      { name: 'sd-master-bin-win-cuda12-x64.zip', browser_download_url: 'https://example/win-cu12-x64.zip' },
+      { name: 'sd-master-bin-Linux-Ubuntu-24.04-x86_64.zip', browser_download_url: 'https://example/lin-x64.zip' },
+      { name: 'sd-master-bin-Linux-Ubuntu-24.04-arm64.zip', browser_download_url: 'https://example/lin-arm64.zip' },
+    ];
+    assert.equal(selectSdReleaseAsset(sdAssets, { platform: 'win32', arch: 'x64', variant: 'vulkan' })?.name, 'sd-master-bin-win-vulkan-x64.zip');
+    assert.equal(selectSdReleaseAsset(sdAssets, { platform: 'win32', arch: 'ia32', isWow64: true, variant: 'cuda12' })?.name, 'sd-master-bin-win-cuda12-x64.zip');
+    assert.equal(selectSdReleaseAsset(sdAssets, { platform: 'win32', arch: 'ia32', isWow64: false, variant: 'vulkan' }), null);
+    assert.equal(selectSdReleaseAsset(sdAssets, { platform: 'linux', arch: 'x64', variant: 'cpu' })?.name, 'sd-master-bin-Linux-Ubuntu-24.04-x86_64.zip');
+    assert.equal(selectSdReleaseAsset(sdAssets, { platform: 'linux', arch: 'arm64', variant: 'cpu' })?.name, 'sd-master-bin-Linux-Ubuntu-24.04-arm64.zip');
+
+    const whisperAssets = [
+      { name: 'whisper-bin-x64.zip', browser_download_url: 'https://example/w-x64.zip' },
+      { name: 'whisper-bin-Win32.zip', browser_download_url: 'https://example/w-win32.zip' },
+      { name: 'whisper-bin-linux-x64.zip', browser_download_url: 'https://example/w-lin64.zip' },
+      { name: 'whisper-bin-linux-arm64.zip', browser_download_url: 'https://example/w-linarm.zip' },
+    ];
+    assert.equal(selectWhisperReleaseAsset(whisperAssets, { platform: 'win32', arch: 'x64' })?.name, 'whisper-bin-x64.zip');
+    assert.equal(selectWhisperReleaseAsset(whisperAssets, { platform: 'win32', arch: 'ia32', isWow64: false })?.name, 'whisper-bin-Win32.zip');
+    assert.equal(selectWhisperReleaseAsset(whisperAssets, { platform: 'win32', arch: 'ia32', isWow64: true })?.name, 'whisper-bin-x64.zip');
+    assert.equal(selectWhisperReleaseAsset(whisperAssets, { platform: 'linux', arch: 'arm64' })?.name, 'whisper-bin-linux-arm64.zip');
+  });
+
+  it('strips Authenticode from both PE32 (32-bit x86) and PE32+ (64-bit x64) headers and validates Android APK project files', () => {
+    const makePe = (is64) => {
+      const peOff = 0x80;
+      const optOff = peOff + 24;
+      const certDirOff = optOff + (is64 ? 112 : 96) + 4 * 8;
+      const bodyLen = 0x200;
+      const sigLen = 0x40;
+      const buf = Buffer.alloc(bodyLen + sigLen);
+      buf.write('MZ', 0, 'ascii');
+      buf.writeUInt32LE(peOff, 0x3c);
+      buf.write('PE\0\0', peOff, 'ascii');
+      buf.writeUInt16LE(is64 ? 0x8664 : 0x014c, peOff + 4);
+      buf.writeUInt16LE(is64 ? 0x20b : 0x10b, optOff);
+      buf.writeUInt32LE(0x12345678, optOff + 64);
+      buf.writeUInt32LE(bodyLen, certDirOff);
+      buf.writeUInt32LE(sigLen, certDirOff + 4);
+      return { buf, bodyLen, certDirOff, optOff };
+    };
+
+    for (const is64 of [false, true]) {
+      const { buf, bodyLen, certDirOff, optOff } = makePe(is64);
+      const stripped = stripPeAuthenticode(buf);
+      assert.equal(stripped.length, bodyLen, `PE${is64 ? '32+' : '32'} trailing Authenticode must be stripped`);
+      assert.equal(stripped.readUInt32LE(optOff + 64), 0, 'Checksum must be zeroed');
+      assert.equal(stripped.readUInt32LE(certDirOff), 0, 'Cert offset must be zeroed');
+      assert.equal(stripped.readUInt32LE(certDirOff + 4), 0, 'Cert size must be zeroed');
+    }
+
+    const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const manifestPath = path.join(projectRoot, 'android', 'AndroidManifest.xml');
+    const javaPath = path.join(projectRoot, 'android', 'src', 'com', 'ollamacode', 'app', 'MainActivity.java');
+    const mobileHtmlPath = path.join(projectRoot, 'android', 'assets', 'index.html');
+    const buildApkPath = path.join(projectRoot, 'scripts', 'build-apk.sh');
+
+    assert.ok(fs.existsSync(manifestPath));
+    assert.ok(fs.existsSync(javaPath));
+    assert.ok(fs.existsSync(mobileHtmlPath));
+    assert.ok(fs.existsSync(buildApkPath));
+
+    const manifest = fs.readFileSync(manifestPath, 'utf8');
+    assert.ok(manifest.includes('package="com.ollamacode.app"'));
+    assert.ok(manifest.includes('android:usesCleartextTraffic="true"'));
+
+    const javaSrc = fs.readFileSync(javaPath, 'utf8');
+    assert.ok(javaSrc.includes('OllamaCodeAndroid'));
+    assert.ok(javaSrc.includes('scanLanAsync'));
+    assert.ok(javaSrc.includes('httpStreamChatAsync'));
+
+    const mobHtml = fs.readFileSync(mobileHtmlPath, 'utf8');
+    const scriptMatch = mobHtml.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch);
+    assert.doesNotThrow(() => new Function(scriptMatch[1]));
+    const bodyPart = mobHtml.slice(0, mobHtml.indexOf('<script>'));
+    const htmlIds = new Set([...bodyPart.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+    const jsRefs = [...scriptMatch[1].matchAll(/getElementById\('([^']+)'\)/g)].map((m) => m[1]);
+    const missingIds = [...new Set(jsRefs.filter((id) => !htmlIds.has(id)))];
+    assert.deepEqual(missingIds, [], `Missing Android HTML IDs: ${missingIds.join(', ')}`);
   });
 });
 

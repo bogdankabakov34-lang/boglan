@@ -418,6 +418,13 @@ $apps | ConvertTo-Json -Compress`;
         const r = await execFileAsync('open', [target]);
         return r.ok ? { ok: true, text: `Открыто: ${target}` } : { ok: false, text: r.stderr || r.error };
       }
+      // On Linux open URLs or existing files/folders with xdg-open; otherwise launch binary directly
+      if (/^https?:\/\//i.test(target) || (!extraArgs && fs.existsSync(target))) {
+        const child = spawn('xdg-open', [target], { detached: true, stdio: 'ignore' });
+        child.on('error', () => {});
+        child.unref();
+        return { ok: true, text: `Открыто через xdg-open: ${target}` };
+      }
       const child = spawn(target, extraArgs ? extraArgs.split(/\s+/) : [], {
         detached: true,
         stdio: 'ignore',
@@ -500,14 +507,34 @@ Write-Output $p.MainWindowTitle`;
         ? { ok: true, text: `Окно (${action}): ${r.stdout.trim() || title}` }
         : { ok: false, text: r.stderr || r.error };
     }
-    const r = await execFileAsync('wmctrl', ['-l']);
+    if (action === 'list') {
+      const r = await execFileAsync('wmctrl', ['-l']);
+      return r.ok
+        ? { ok: true, text: r.stdout || 'Открытых окон нет.' }
+        : { ok: true, text: 'Управление окнами доступно на Windows (Win32) или Linux с установленным wmctrl.' };
+    }
+    if (!title) return { ok: false, text: 'Укажите часть заголовка окна (title).' };
+    const wmFlag = action === 'close' ? ['-c', title] : action === 'maximize' ? ['-r', title, '-b', 'add,maximized_vert,maximized_horz'] : ['-a', title];
+    const r = await execFileAsync('wmctrl', wmFlag);
     return r.ok
-      ? { ok: true, text: r.stdout || 'Открытых окон нет.' }
-      : { ok: true, text: 'Управление окнами доступно на Windows (Win32) или Linux с установленным wmctrl.' };
+      ? { ok: true, text: `Окно (${action}): ${title}` }
+      : { ok: false, text: 'Для управления окнами на Linux установите wmctrl.' };
   }
 
   if (toolName === 'pc_clipboard') {
     const action = String(args.action || (args.text !== undefined ? 'write' : 'read')).toLowerCase();
+    const pipeTextToCmd = (cmd, cmdArgs, txt) =>
+      new Promise((resolve) => {
+        try {
+          const ch = spawn(cmd, cmdArgs);
+          ch.on('error', () => resolve(false));
+          ch.on('close', (code) => resolve(code === 0));
+          ch.stdin.end(txt);
+        } catch {
+          resolve(false);
+        }
+      });
+
     if (action === 'write') {
       const txt = String(args.text || '');
       if (plat === 'win32') {
@@ -517,20 +544,21 @@ Write-Output $p.MainWindowTitle`;
         );
         return r.ok ? { ok: true, text: `Скопировано в буфер обмена (${txt.length} симв.)` } : { ok: false, text: r.stderr || r.error };
       }
-      const cmd = plat === 'darwin' ? 'pbcopy' : 'xclip';
-      const cmdArgs = plat === 'darwin' ? [] : ['-selection', 'clipboard'];
-      return await new Promise((resolve) => {
-        try {
-          const ch = spawn(cmd, cmdArgs);
-          ch.on('error', (e) => resolve({ ok: false, text: `Буфер обмена недоступен (${cmd}): ${e.message}` }));
-          ch.on('close', (code) =>
-            resolve(code === 0 ? { ok: true, text: `Скопировано в буфер обмена (${txt.length} симв.)` } : { ok: false, text: `${cmd} завершился с кодом ${code}` })
-          );
-          ch.stdin.end(txt);
-        } catch (err) {
-          resolve({ ok: false, text: err.message });
+      if (plat === 'darwin') {
+        const ok = await pipeTextToCmd('pbcopy', [], txt);
+        return ok ? { ok: true, text: `Скопировано в буфер обмена (${txt.length} симв.)` } : { ok: false, text: 'pbcopy недоступен' };
+      }
+      // Linux: support Wayland (wl-copy) and X11 (xclip / xsel)
+      for (const [cmd, cArgs] of [
+        ['wl-copy', []],
+        ['xclip', ['-selection', 'clipboard']],
+        ['xsel', ['--clipboard', '--input']],
+      ]) {
+        if (await pipeTextToCmd(cmd, cArgs, txt)) {
+          return { ok: true, text: `Скопировано в буфер обмена (${txt.length} симв.)` };
         }
-      });
+      }
+      return { ok: false, text: 'Буфер обмена на Linux требует wl-copy (Wayland) или xclip/xsel (X11).' };
     }
     // Read clipboard
     if (plat === 'win32') {
@@ -541,8 +569,15 @@ Write-Output $p.MainWindowTitle`;
       const r = await execFileAsync('pbpaste');
       return r.ok ? { ok: true, text: r.stdout || '(буфер обмена пуст)' } : { ok: false, text: r.error };
     }
-    const r = await execFileAsync('xclip', ['-o', '-selection', 'clipboard']);
-    return r.ok ? { ok: true, text: r.stdout || '(буфер обмена пуст)' } : { ok: false, text: 'Буфер обмена недоступен (нужен xclip).' };
+    for (const [cmd, cArgs] of [
+      ['wl-paste', ['--no-newline']],
+      ['xclip', ['-o', '-selection', 'clipboard']],
+      ['xsel', ['--clipboard', '--output']],
+    ]) {
+      const r = await execFileAsync(cmd, cArgs);
+      if (r.ok) return { ok: true, text: r.stdout || '(буфер обмена пуст)' };
+    }
+    return { ok: false, text: 'Буфер обмена на Linux требует wl-paste (Wayland) или xclip/xsel (X11).' };
   }
 
   if (toolName === 'pc_screenshot_screen') {
@@ -570,12 +605,25 @@ Write-Output '${safeOut}'`;
       const r = await execFileAsync('screencapture', ['-x', outPath]);
       return r.ok ? { ok: true, text: `Скриншот сохранён: ${outPath}` } : { ok: false, text: r.error };
     }
-    const r = await execFileAsync('scrot', [outPath]);
-    return r.ok ? { ok: true, text: `Скриншот сохранён: ${outPath}` } : { ok: false, text: 'Скриншот экрана на Linux требует scrot или GUI-сессию.' };
+    // Linux: Wayland (grim) + GNOME + KDE Spectacle + X11 (scrot / import)
+    for (const [cmd, cArgs] of [
+      ['grim', [outPath]],
+      ['gnome-screenshot', ['-f', outPath]],
+      ['spectacle', ['-b', '-n', '-o', outPath]],
+      ['scrot', [outPath]],
+      ['import', ['-window', 'root', outPath]],
+    ]) {
+      const r = await execFileAsync(cmd, cArgs);
+      if (r.ok && fs.existsSync(outPath)) {
+        return { ok: true, text: `Скриншот сохранён (${cmd}): ${outPath}` };
+      }
+    }
+    return { ok: false, text: 'Скриншот экрана на Linux требует grim (Wayland), gnome-screenshot, spectacle или scrot.' };
   }
 
   if (toolName === 'pc_volume') {
     const act = String(args.action || 'mute').toLowerCase();
+    const lvl = Math.min(100, Math.max(0, Number(args.level) || 50));
     if (plat === 'win32') {
       const key = act === 'up' ? 175 : act === 'down' ? 174 : 173; // VK_VOLUME_UP / DOWN / MUTE
       const reps = act === 'up' || act === 'down' ? 5 : 1;
@@ -584,12 +632,40 @@ Write-Output '${safeOut}'`;
       return r.ok ? { ok: true, text: `Громкость изменена (${act})` } : { ok: false, text: r.stderr || r.error };
     }
     if (plat === 'darwin') {
-      const lvl = Math.min(100, Math.max(0, Number(args.level) || 50));
       const script = act === 'mute' ? 'set volume with output muted' : `set volume output volume ${lvl}`;
       const r = await execFileAsync('osascript', ['-e', script]);
       return r.ok ? { ok: true, text: `Громкость обновлена (${act})` } : { ok: false, text: r.error };
     }
-    return { ok: true, text: `Команда громкости (${act}) поддерживается на Windows и macOS.` };
+    // Linux: PipeWire (wpctl), PulseAudio (pactl), ALSA (amixer)
+    const linuxVolCmds =
+      act === 'mute'
+        ? [
+            ['wpctl', ['set-mute', '@DEFAULT_AUDIO_SINK@', 'toggle']],
+            ['pactl', ['set-sink-mute', '@DEFAULT_SINK@', 'toggle']],
+            ['amixer', ['-q', 'sset', 'Master', 'toggle']],
+          ]
+        : act === 'up'
+          ? [
+              ['wpctl', ['set-volume', '@DEFAULT_AUDIO_SINK@', '10%+']],
+              ['pactl', ['set-sink-volume', '@DEFAULT_SINK@', '+10%']],
+              ['amixer', ['-q', 'sset', 'Master', '10%+']],
+            ]
+          : act === 'down'
+            ? [
+                ['wpctl', ['set-volume', '@DEFAULT_AUDIO_SINK@', '10%-']],
+                ['pactl', ['set-sink-volume', '@DEFAULT_SINK@', '-10%']],
+                ['amixer', ['-q', 'sset', 'Master', '10%-']],
+              ]
+            : [
+                ['wpctl', ['set-volume', '@DEFAULT_AUDIO_SINK@', `${(lvl / 100).toFixed(2)}`]],
+                ['pactl', ['set-sink-volume', '@DEFAULT_SINK@', `${lvl}%`]],
+                ['amixer', ['-q', 'sset', 'Master', `${lvl}%`]],
+              ];
+    for (const [cmd, cArgs] of linuxVolCmds) {
+      const r = await execFileAsync(cmd, cArgs);
+      if (r.ok) return { ok: true, text: `Громкость изменена на Linux (${cmd}: ${act})` };
+    }
+    return { ok: false, text: 'Управление громкостью на Linux требует wpctl, pactl или amixer.' };
   }
 
   if (toolName === 'pc_notify') {

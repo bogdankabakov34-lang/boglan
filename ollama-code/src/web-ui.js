@@ -10,7 +10,9 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 <html lang="ru" data-theme="dark">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+<meta name="theme-color" content="#161616" />
+<meta name="mobile-web-app-capable" content="yes" />
 <title>OllamaCode</title>
 <style>
   :root, [data-theme="dark"] {
@@ -1433,6 +1435,26 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     padding: 12px; border: 0; outline: none; resize: none; display: none;
   }
   .artifact-editor.show { display: block; }
+
+  /* Responsive Mobile / Android APK WebView Adaptation */
+  @media (max-width: 768px) {
+    html, body { overscroll-behavior-y: contain; -webkit-tap-highlight-color: transparent; }
+    .topbar { height: 48px; padding: 0 8px; gap: 4px; }
+    .tb-tabs { max-width: 42vw; }
+    .speed-pill .spark, .speed-pill #hudTokens { display: none; }
+    .drawer, .drawer.right, .drawer.left, #drawerImagine, #drawerMcp, #drawerGithub, #drawerStudio {
+      width: 100vw !important; max-width: 100vw !important;
+      padding-bottom: env(safe-area-inset-bottom, 12px);
+    }
+    .tools-hub-pop { right: 8px; left: 8px; width: auto; max-width: calc(100vw - 16px); }
+    .modal-card { width: 96vw !important; max-width: 96vw !important; max-height: 90vh; }
+    .composer-wrap { padding: 8px 10px calc(10px + env(safe-area-inset-bottom, 0px)); }
+    .chat-scroll { padding: 14px 12px 18px; }
+    .hero-pills { gap: 6px; }
+    .btn, .tb-icon { min-height: 36px; }
+    .ig-preset-bar { grid-template-columns: repeat(2, 1fr); }
+    .ig-variant-grid { grid-template-columns: 1fr; }
+  }
 </style>
 </head>
 <body>

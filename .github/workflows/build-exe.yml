@@ -1,18 +1,29 @@
-name: Build OllamaCode Windows EXE
+name: Build OllamaCode Multi-Platform (Win x64/x32, Linux x64/ARM64/.deb, Android APK)
 
 on:
   push:
     paths:
       - 'ollama-code/**'
       - '.github/workflows/build-exe.yml'
+    tags:
+      - 'v*'
   pull_request:
     paths:
       - 'ollama-code/**'
       - '.github/workflows/build-exe.yml'
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional existing GitHub release tag (e.g. v1.5.0) to upload all built assets to'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
 
 jobs:
-  build-windows-exe:
+  build-windows:
+    name: Windows x64 & Win10/11 x32 (PE32+/PE32)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -23,26 +34,139 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Run automated tests
+      - name: Run automated tests on Windows
         working-directory: ollama-code
         run: npm test
 
-      - name: Build standalone Windows x64 ollamacode.exe
+      - name: Build Windows x64 & Windows 10/11 x32 standalone EXEs
         working-directory: ollama-code
-        run: npm run build:exe
+        run: npm run build:windows
 
-      - name: Smoke-test compiled ollamacode.exe on Windows
+      - name: Smoke-test BOTH x64 and x32 (WOW64) EXEs on Windows
         working-directory: ollama-code
         shell: pwsh
         run: |
           $expected = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $ver = .\release\ollamacode.exe --version
-          Write-Host "EXE version: $ver (expected: $expected)"
-          if ($ver.Trim() -ne $expected) { throw "Unexpected version: $ver (expected $expected)" }
-          .\release\ollamacode.exe --help | Select-Object -First 8
+          $v64 = (.\release\ollamacode-win-x64.exe --version).Trim()
+          Write-Host "Win x64 version: $v64 (expected: $expected)"
+          if ($v64 -ne $expected) { throw "Win x64 version mismatch: $v64" }
 
-      - name: Upload ollamacode.exe artifact
+          $v32 = (.\release\ollamacode-win-x86.exe --version).Trim()
+          Write-Host "Win x32 (x86) version: $v32 (expected: $expected)"
+          if ($v32 -ne $expected) { throw "Win x32 version mismatch: $v32" }
+
+          .\release\ollamacode-win-x64.exe --help | Select-Object -First 6
+          .\release\ollamacode-win-x86.exe --help | Select-Object -First 6
+
+      - name: Upload Windows x64 artifact
         uses: actions/upload-artifact@v4
         with:
           name: ollamacode-win-x64
-          path: ollama-code/release/ollamacode.exe
+          path: ollama-code/release/ollamacode-win-x64.exe
+
+      - name: Upload Windows 10/11 x32 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ollamacode-win-x86
+          path: ollama-code/release/ollamacode-win-x86.exe
+
+  build-linux:
+    name: Linux x64, ARM64 & Debian/Ubuntu .deb
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run automated tests on Linux
+        working-directory: ollama-code
+        run: npm test
+
+      - name: Build Linux x64, Linux ARM64 & .deb package
+        working-directory: ollama-code
+        run: npm run build:linux
+
+      - name: Smoke-test Linux x64 binary & inspect ARM64 / .deb
+        working-directory: ollama-code
+        run: |
+          EXPECTED="$(node -p "require('./package.json').version")"
+          VER="$(./release/ollamacode-linux-x64 --version | tr -d '\r\n')"
+          echo "Linux x64 version: $VER (expected: $EXPECTED)"
+          test "$VER" = "$EXPECTED"
+          ./release/ollamacode-linux-x64 --help | head -n 6
+          file release/ollamacode-linux-x64 release/ollamacode-linux-arm64
+          dpkg-deb --info "release/ollamacode_${EXPECTED}_amd64.deb"
+          dpkg-deb --contents "release/ollamacode_${EXPECTED}_amd64.deb"
+
+      - name: Upload Linux x64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ollamacode-linux-x64
+          path: ollama-code/release/ollamacode-linux-x64
+
+      - name: Upload Linux ARM64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ollamacode-linux-arm64
+          path: ollama-code/release/ollamacode-linux-arm64
+
+      - name: Upload Linux .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ollamacode-linux-deb
+          path: ollama-code/release/ollamacode_*_amd64.deb
+
+  build-android-apk:
+    name: Android APK (signed v1+v2+v3)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Build & verify signed ollamacode-android.apk
+        working-directory: ollama-code
+        run: npm run build:apk
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ollamacode-android-apk
+          path: ollama-code/release/ollamacode-android.apk
+
+  upload-release-assets:
+    name: Attach All 6 Platform Builds to GitHub Release
+    needs: [build-windows, build-linux, build-android-apk]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-all
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt & upload all assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
+        run: |
+          cd dist-all
+          ls -lh
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release upload "$TAG" * --clobber --repo "${{ github.repository }}"

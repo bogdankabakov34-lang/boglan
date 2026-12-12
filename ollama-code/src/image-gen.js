@@ -201,34 +201,41 @@ export async function extractZipBufferToDir(zipBuf, destDir) {
 /**
  * Pick the best matching stable-diffusion.cpp release asset for the current platform & GPU variant.
  */
-export function selectSdReleaseAsset(assets = [], { platform = process.platform, arch = process.arch, variant = 'vulkan' } = {}) {
+export function selectSdReleaseAsset(assets = [], { platform = process.platform, arch = process.arch, variant = 'vulkan', isWow64 = Boolean(process.env.PROCESSOR_ARCHITEW6432) } = {}) {
   const list = Array.isArray(assets) ? assets.filter((a) => a && a.name && a.browser_download_url) : [];
   const lower = (s) => String(s || '').toLowerCase();
 
   if (platform === 'win32') {
     const winZips = list.filter((a) => lower(a.name).includes('win') && lower(a.name).endsWith('.zip') && !lower(a.name).startsWith('cudart-'));
+    // Pure 32-bit Windows 10 x32 cannot execute x64 binaries (WOW64 on Win11/Win10 x64 CAN!)
+    const candidateZips =
+      arch === 'ia32' && !isWow64
+        ? winZips.filter((a) => (lower(a.name).includes('x86') || lower(a.name).includes('win32') || lower(a.name).includes('i386')) && !lower(a.name).includes('x64'))
+        : winZips;
+    if (candidateZips.length === 0) return null;
+
     if (variant === 'cuda' || variant === 'cuda12') {
       return (
-        winZips.find((a) => lower(a.name).includes('cuda12')) ||
-        winZips.find((a) => lower(a.name).includes('cuda')) ||
-        winZips.find((a) => lower(a.name).includes('vulkan')) ||
-        winZips[0] ||
+        candidateZips.find((a) => lower(a.name).includes('cuda12')) ||
+        candidateZips.find((a) => lower(a.name).includes('cuda')) ||
+        candidateZips.find((a) => lower(a.name).includes('vulkan')) ||
+        candidateZips[0] ||
         null
       );
     }
     if (variant === 'cpu') {
       return (
-        winZips.find((a) => lower(a.name).includes('avx2') && !lower(a.name).includes('vulkan') && !lower(a.name).includes('cuda') && !lower(a.name).includes('rocm')) ||
-        winZips.find((a) => lower(a.name).includes('-cpu-')) ||
-        winZips.find((a) => lower(a.name).includes('noavx')) ||
-        winZips[0] ||
+        candidateZips.find((a) => lower(a.name).includes('avx2') && !lower(a.name).includes('vulkan') && !lower(a.name).includes('cuda') && !lower(a.name).includes('rocm')) ||
+        candidateZips.find((a) => lower(a.name).includes('-cpu-')) ||
+        candidateZips.find((a) => lower(a.name).includes('noavx')) ||
+        candidateZips[0] ||
         null
       );
     }
     if (variant === 'rocm') {
-      return winZips.find((a) => lower(a.name).includes('rocm')) || winZips.find((a) => lower(a.name).includes('vulkan')) || winZips[0] || null;
+      return candidateZips.find((a) => lower(a.name).includes('rocm')) || candidateZips.find((a) => lower(a.name).includes('vulkan')) || candidateZips[0] || null;
     }
-    return winZips.find((a) => lower(a.name).includes('vulkan')) || winZips.find((a) => lower(a.name).includes('-cpu-')) || winZips[0] || null;
+    return candidateZips.find((a) => lower(a.name).includes('vulkan')) || candidateZips.find((a) => lower(a.name).includes('-cpu-')) || candidateZips[0] || null;
   }
 
   if (platform === 'darwin') {
@@ -239,18 +246,25 @@ export function selectSdReleaseAsset(assets = [], { platform = process.platform,
     return macZips[0] || null;
   }
 
-  // Linux
-  const linuxZips = list.filter((a) => lower(a.name).includes('linux') && lower(a.name).endsWith('.zip'));
+  // Linux (x64 & arm64)
+  const allLinux = list.filter((a) => lower(a.name).includes('linux') && lower(a.name).endsWith('.zip'));
+  const linuxZips =
+    arch === 'arm64'
+      ? allLinux.filter((a) => lower(a.name).includes('arm64') || lower(a.name).includes('aarch64'))
+      : allLinux.filter((a) => !lower(a.name).includes('arm64') && !lower(a.name).includes('aarch64'));
+  const pool = linuxZips.length > 0 ? linuxZips : arch === 'arm64' ? [] : allLinux;
+  if (pool.length === 0) return null;
+
   if (variant === 'cpu') {
-    return linuxZips.find((a) => !lower(a.name).includes('vulkan') && !lower(a.name).includes('rocm') && !lower(a.name).includes('cuda')) || linuxZips[0] || null;
+    return pool.find((a) => !lower(a.name).includes('vulkan') && !lower(a.name).includes('rocm') && !lower(a.name).includes('cuda')) || pool[0] || null;
   }
   if (variant === 'cuda' || variant === 'cuda12') {
-    return linuxZips.find((a) => lower(a.name).includes('cuda')) || linuxZips.find((a) => lower(a.name).includes('vulkan')) || linuxZips[0] || null;
+    return pool.find((a) => lower(a.name).includes('cuda')) || pool.find((a) => lower(a.name).includes('vulkan')) || pool[0] || null;
   }
   if (variant === 'rocm') {
-    return linuxZips.find((a) => lower(a.name).includes('rocm')) || linuxZips.find((a) => lower(a.name).includes('vulkan')) || linuxZips[0] || null;
+    return pool.find((a) => lower(a.name).includes('rocm')) || pool.find((a) => lower(a.name).includes('vulkan')) || pool[0] || null;
   }
-  return linuxZips.find((a) => lower(a.name).includes('vulkan')) || linuxZips.find((a) => !lower(a.name).includes('rocm')) || linuxZips[0] || null;
+  return pool.find((a) => lower(a.name).includes('vulkan')) || pool.find((a) => !lower(a.name).includes('rocm')) || pool[0] || null;
 }
 
 /**
@@ -1045,6 +1059,11 @@ export class ImageGenManager {
     const relJson = await relRes.json();
     const asset = selectSdReleaseAsset(relJson.assets || [], { variant: cleanVariant });
     if (!asset) {
+      if (process.platform === 'win32' && process.arch === 'ia32' && !process.env.PROCESSOR_ARCHITEW6432) {
+        throw new Error(
+          'Локальный бинарник stable-diffusion.cpp выпускается только для 64-битных ОС. На 32-битной Windows x32 вы можете выбрать внешний движок (Forge/A1111, ComfyUI или OpenAI Image API) во вкладке «⚙️ Движок и Ресурсы».'
+        );
+      }
       throw new Error(`Не найден готовый бинарник stable-diffusion.cpp (${cleanVariant}) для ${process.platform}/${process.arch}`);
     }
 

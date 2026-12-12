@@ -44,7 +44,7 @@ import {
   setTheme,
 } from './ui.js';
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 
 const SLASH_COMMANDS = [
   '/help',
@@ -96,6 +96,8 @@ export function parseCliArgs(argv) {
     web: false,
     cli: false,
     port: 3456,
+    lan: false,
+    bind: null,
     noOpen: false,
     help: false,
     version: false,
@@ -152,6 +154,12 @@ export function parseCliArgs(argv) {
       case '--port':
         if (next && Number.isFinite(Number(next))) { opts.port = Number(next); i++; }
         break;
+      case '--lan':
+        opts.lan = true;
+        break;
+      case '--bind':
+        if (next) { opts.bind = next; i++; }
+        break;
       case '--no-open':
         opts.noOpen = true;
         break;
@@ -199,6 +207,8 @@ OllamaCode v${VERSION} — быстрый локальный AI-агент по 
   --web                     Запустить удобный визуальный интерфейс в браузере (по умолчанию при двойном клике)
   --cli                     Запустить классический консольный режим в терминале
   --port <число>            Порт локального веб-интерфейса (по умолчанию 3456)
+  --lan                     Открыть доступ по локальной Wi-Fi сети (0.0.0.0) для Android APK / телефона
+  --bind <ip>               Явный IP-адрес для веб-сервера (по умолчанию 127.0.0.1)
   --no-open                 Не открывать браузер автоматически в режиме --web
   -h, --help                Показать справку
   -v, --version             Показать версию
@@ -629,17 +639,28 @@ async function runWebLauncher(opts) {
     permMode: permMapped,
     think: opts.think,
     port: opts.port,
+    lan: opts.lan,
+    bindHost: opts.bind,
     version: VERSION,
   });
   sp.stop();
 
   const opened = opts.noOpen ? false : openInBrowser(web.url);
 
+  const lanLines = web.lanEnabled
+    ? [
+        `${paint.green('✓')} Режим Wi-Fi / Android APK: ${paint.bold(paint.cyan((web.lanUrls || []).join('  |  ') || `http://<IP-ПК>:${web.port}`))}`,
+      ]
+    : [
+        `${paint.gray('•')} Для подключения с телефона (ollamacode.apk) запустите с флагом ${paint.cyan('--lan')}`,
+      ];
+
   console.log(
     renderPanel(
-      'OLLAMACODE DESKTOP ЗАПУЩЕН',
+      `OLLAMACODE DESKTOP v${VERSION} (${process.platform}/${process.arch})`,
       [
         `${paint.green('✓')} Локальный адрес:  ${paint.bold(paint.cyan(web.url))}`,
+        ...lanLines,
         opened
           ? `${paint.green('✓')} Окно приложения OllamaCode Desktop открыто автоматически`
           : `${paint.gray('•')} Скопируйте ссылку выше и откройте её в любом браузере`,

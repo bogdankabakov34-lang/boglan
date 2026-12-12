@@ -2,6 +2,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
@@ -80,10 +81,67 @@ function sendSse(res, event, data) {
   res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
-function isAllowedHostHeader(hostHeader) {
+function isPrivateLanHost(clean) {
+  const hostOnly = clean.replace(/:\d+$/, '');
+  return (
+    /^192\.168\.\d{1,3}\.\d{1,3}$/.test(hostOnly) ||
+    /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostOnly) ||
+    /^172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(hostOnly) ||
+    /^[a-z0-9-]+\.local$/.test(hostOnly)
+  );
+}
+
+export function isAllowedHostHeader(hostHeader, allowLan = false) {
   if (!hostHeader) return true;
   const clean = String(hostHeader).toLowerCase().trim();
-  return /^127\.0\.0\.1(:\d+)?$/.test(clean) || /^localhost(:\d+)?$/.test(clean) || /^\[::1\](:\d+)?$/.test(clean);
+  if (/^127\.0\.0\.1(:\d+)?$/.test(clean) || /^localhost(:\d+)?$/.test(clean) || /^\[::1\](:\d+)?$/.test(clean)) {
+    return true;
+  }
+  if (allowLan && isPrivateLanHost(clean)) return true;
+  return false;
+}
+
+export function getLocalLanAddresses() {
+  const out = [];
+  try {
+    const nets = os.networkInterfaces();
+    for (const [name, addrs] of Object.entries(nets || {})) {
+      for (const a of addrs || []) {
+        if (!a || a.internal) continue;
+        if (a.family === 'IPv4' || a.family === 4) {
+          out.push({ iface: name, address: a.address });
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return out;
+}
+
+function findLinuxAppBrowser() {
+  const candidates = [
+    'google-chrome',
+    'google-chrome-stable',
+    'chromium',
+    'chromium-browser',
+    'brave-browser',
+    'microsoft-edge',
+    'microsoft-edge-stable',
+    'vivaldi-stable',
+  ];
+  const pathDirs = (process.env.PATH || '/usr/bin:/usr/local/bin:/snap/bin').split(path.delimiter).filter(Boolean);
+  for (const bin of candidates) {
+    for (const dir of pathDirs) {
+      const full = path.join(dir, bin);
+      try {
+        if (fs.existsSync(full) && fs.statSync(full).isFile()) return full;
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return null;
 }
 
 function findWindowsAppBrowser() {
@@ -106,7 +164,7 @@ function findWindowsAppBrowser() {
 }
 
 /**
- * Open the UI as a clean native-looking standalone Desktop App window (--app mode via Edge/Chrome),
+ * Open the UI as a clean native-looking standalone Desktop App window (--app mode via Edge/Chrome/Chromium),
  * falling back seamlessly to the default system browser if no Chromium browser is found.
  */
 export function openInBrowser(url) {
@@ -139,7 +197,15 @@ export function openInBrowser(url) {
         child = spawn('open', [url], { detached: true, stdio: 'ignore' });
       }
     } else {
-      child = spawn('xdg-open', [url], { detached: true, stdio: 'ignore' });
+      const linuxBrowser = findLinuxAppBrowser();
+      if (linuxBrowser) {
+        child = spawn(linuxBrowser, [`--app=${url}`, '--window-size=1280,820', '--new-window'], {
+          detached: true,
+          stdio: 'ignore',
+        });
+      } else {
+        child = spawn('xdg-open', [url], { detached: true, stdio: 'ignore' });
+      }
     }
     child.on('error', () => {});
     child.unref();
@@ -150,7 +216,7 @@ export function openInBrowser(url) {
 }
 
 /**
- * Start the local loopback Web UI server powering OllamaCode's native-style desktop interface.
+ * Start the local loopback (or LAN Wi-Fi for Android APK) Web UI server powering OllamaCode's native-style desktop interface.
  */
 export async function startWebServer({
   workspaceDir = process.cwd(),
@@ -162,7 +228,9 @@ export async function startWebServer({
   permMode = null,
   think = false,
   port = 3456,
-  version = '1.0.0',
+  lan = false,
+  bindHost = null,
+  version = '1.5.0',
   browser = null,
   imageGen = null,
   github = null,
@@ -364,12 +432,16 @@ export async function startWebServer({
     }
   };
 
+  const effectiveBind = bindHost || (lan ? '0.0.0.0' : '127.0.0.1');
+  const isLanEnabled = Boolean(lan) || effectiveBind === '0.0.0.0';
+  let actualPort = port;
+
   const server = http.createServer(async (req, res) => {
     if (req.socket && typeof req.socket.setNoDelay === 'function') {
       req.socket.setNoDelay(true);
     }
 
-    if (!isAllowedHostHeader(req.headers.host)) {
+    if (!isAllowedHostHeader(req.headers.host, isLanEnabled)) {
       sendJson(res, 403, { error: 'Forbidden host header' });
       return;
     }
@@ -377,13 +449,37 @@ export async function startWebServer({
     const parsed = new URL(req.url || '/', 'http://127.0.0.1');
     const pathname = parsed.pathname;
 
-    // Serve single-page Desktop Web UI
+    // Public lightweight discovery ping (used by Android APK LAN auto-scanner; exposes no secrets)
+    if (req.method === 'GET' && pathname === '/api/ping') {
+      const payload = Buffer.from(
+        JSON.stringify({
+          ok: true,
+          app: 'ollamacode',
+          version,
+          hostname: os.hostname(),
+          platform: process.platform,
+          arch: process.arch,
+          lan: isLanEnabled,
+        }),
+        'utf8'
+      );
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': payload.length,
+        'Cache-Control': 'no-store',
+        ...(isLanEnabled ? { 'Access-Control-Allow-Origin': '*' } : {}),
+      });
+      res.end(payload);
+      return;
+    }
+
+    // Serve single-page Desktop / Mobile Web UI
     if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Content-Length': htmlPage.length,
         'Cache-Control': 'no-store',
-        'X-Frame-Options': 'DENY',
+        'X-Frame-Options': 'SAMEORIGIN',
       });
       res.end(htmlPage);
       return;
@@ -403,6 +499,25 @@ export async function startWebServer({
     }
 
     try {
+      // GET /api/lan/info — network URLs & platform info for connecting Android APK over Wi-Fi
+      if (req.method === 'GET' && pathname === '/api/lan/info') {
+        const lanAddrs = getLocalLanAddresses();
+        sendJson(res, 200, {
+          ok: true,
+          lanEnabled: isLanEnabled,
+          bindHost: effectiveBind,
+          port: actualPort,
+          localUrl: `http://127.0.0.1:${actualPort}`,
+          lanUrls: lanAddrs.map((a) => ({ iface: a.iface, ip: a.address, url: `http://${a.address}:${actualPort}` })),
+          hostname: os.hostname(),
+          platform: process.platform,
+          arch: process.arch,
+          is32Bit: process.arch === 'ia32',
+          isWow64: Boolean(process.env.PROCESSOR_ARCHITEW6432),
+          version,
+        });
+        return;
+      }
       // GET /api/imagegen/file/:id — serve generated PNG safely
       if (req.method === 'GET' && pathname.startsWith('/api/imagegen/file/')) {
         const imgId = decodeURIComponent(pathname.slice('/api/imagegen/file/'.length));
@@ -2149,10 +2264,9 @@ export async function startWebServer({
       };
       server.once('error', onError);
       server.once('listening', onListening);
-      server.listen(p, '127.0.0.1');
+      server.listen(p, effectiveBind);
     });
 
-  let actualPort;
   try {
     actualPort = await listenOnPort(port);
   } catch (err) {
@@ -2164,11 +2278,14 @@ export async function startWebServer({
   }
 
   const url = `http://127.0.0.1:${actualPort}`;
+  const lanUrls = isLanEnabled ? getLocalLanAddresses().map((a) => `http://${a.address}:${actualPort}`) : [];
 
   return {
     server,
     port: actualPort,
     url,
+    lanEnabled: isLanEnabled,
+    lanUrls,
     sessionToken,
     close() {
       return new Promise((resolve) => {

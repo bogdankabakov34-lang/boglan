@@ -1,7 +1,7 @@
 {
   "name": "ollama-code",
-  "version": "1.4.0",
-  "description": "Быстрый локальный AI-кодер по типу OpenCode для моделей Ollama (3B–10B) с автопоиском моделей, запросом прав доступа и скоростью консоли",
+  "version": "1.5.0",
+  "description": "Быстрый локальный AI-кодер по типу OpenCode для моделей Ollama (3B–10B) — Windows x64, Windows 10/11 x32, Linux (x64/ARM64/.deb) и Android APK",
   "type": "module",
   "main": "src/cli.js",
   "bin": {
@@ -11,7 +11,16 @@
   "scripts": {
     "start": "node bin/ollamacode.js",
     "test": "node --test test/run-tests.js test/e2e-cli.test.js",
-    "build:exe": "node scripts/build-exe.mjs"
+    "build:exe": "node scripts/build-targets.mjs --target win-x64",
+    "build:win-x64": "node scripts/build-targets.mjs --target win-x64",
+    "build:win-x86": "node scripts/build-targets.mjs --target win-x86",
+    "build:windows": "node scripts/build-targets.mjs --target windows",
+    "build:linux": "node scripts/build-targets.mjs --target linux",
+    "build:linux-x64": "node scripts/build-targets.mjs --target linux-x64",
+    "build:linux-arm64": "node scripts/build-targets.mjs --target linux-arm64",
+    "build:deb": "node scripts/build-targets.mjs --target linux-deb",
+    "build:all": "node scripts/build-targets.mjs --target all",
+    "build:apk": "bash scripts/build-apk.sh"
   },
   "engines": {
     "node": ">=18.0.0"
@@ -23,7 +32,10 @@
     "coding-agent",
     "cli",
     "local-llm",
-    "3b-10b"
+    "3b-10b",
+    "windows",
+    "linux",
+    "android"
   ],
   "license": "MIT"
 }
