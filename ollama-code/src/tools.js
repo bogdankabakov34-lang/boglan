@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { BrowserController, normalizeBrowserAction, READ_ONLY_BROWSER_ACTIONS } from './browser.js';
 import { GitHubManager } from './github.js';
 import { AppStorage } from './storage.js';
+import { McpManager } from './mcp.js';
 
 const READ_ONLY_GITHUB_ACTIONS = new Set([
   'status',
@@ -428,12 +429,20 @@ export class UndoManager {
 }
 
 export class ToolExecutor {
-  constructor({ permissions, undoManager = new UndoManager(), browser = null, github = null, storage = null }) {
+  constructor({ permissions, undoManager = new UndoManager(), browser = null, github = null, storage = null, mcp = null }) {
     this.permissions = permissions;
     this.undo = undoManager;
     this.browser = browser;
     this.github = github;
     this.storage = storage;
+    this.mcp = mcp;
+  }
+
+  getMcp() {
+    if (!this.mcp) {
+      this.mcp = new McpManager({ workspaceDir: this.permissions.workspaceDir });
+    }
+    return this.mcp;
   }
 
   getStorage() {
@@ -492,6 +501,13 @@ export class ToolExecutor {
       case 'memory': {
         const sub = String(args.action || 'list').toLowerCase();
         return sub === 'list' || sub === 'search' ? 'memory_read' : 'memory_write';
+      }
+      case 'mcp': {
+        const sub = String(args.action || (args.tool ? 'call' : 'list')).toLowerCase();
+        if (sub === 'list') return 'mcp_read';
+        const mgr = this.mcp;
+        if (mgr && mgr.isToolReadOnly(args.server, args.tool)) return 'mcp_read';
+        return 'mcp_act';
       }
       default: return 'run';
     }
@@ -706,6 +722,19 @@ export class ToolExecutor {
       };
     }
 
+    if (toolName === 'mcp') {
+      const sub = String(args.action || (args.tool ? 'call' : 'list')).toLowerCase();
+      return {
+        action,
+        targetPath: this.permissions.workspaceDir,
+        displayPath: args.server ? `${args.server} / ${args.tool || 'list'}` : (args.tool || 'MCP'),
+        summary: sub === 'list'
+          ? 'MCP: список подключённых серверов и инструментов'
+          : `MCP [${args.server || 'auto'}]: ${args.tool || 'tool'}`,
+        diff: null,
+      };
+    }
+
     if (toolName === 'run_command') {
       return {
         action,
@@ -745,9 +774,39 @@ export class ToolExecutor {
       case 'browser': return this._browser(args);
       case 'github': return this._github(args);
       case 'memory': return this._memory(args);
+      case 'mcp': return this._mcp(args);
       default:
         return { ok: false, output: `Неизвестный инструмент: ${toolName}` };
     }
+  }
+
+  async _mcp(args = {}) {
+    const mgr = this.getMcp();
+    mgr.setWorkspaceDir(this.permissions.workspaceDir);
+    const sub = String(args.action || (args.tool ? 'call' : 'list')).toLowerCase();
+    if (sub === 'list') {
+      const st = mgr.getStatus();
+      const connected = st.servers.filter((s) => s.status === 'connected');
+      if (connected.length === 0) {
+        return { ok: true, output: 'Нет подключённых MCP-серверов. Подключите их в панели 🔌 MCP.' };
+      }
+      const lines = connected.map(
+        (s) => `• ${s.id} (${s.name}): ${s.tools.map((t) => t.name).join(', ')}`
+      );
+      return { ok: true, output: `Подключённые MCP-серверы (${connected.length}):\n${lines.join('\n')}` };
+    }
+    const toolArgs =
+      typeof args.args === 'string'
+        ? (() => { try { return JSON.parse(args.args); } catch { return { input: args.args }; } })()
+        : (args.args && typeof args.args === 'object' ? args.args : {});
+    const res = await mgr.callTool(args.server || '', args.tool || '', toolArgs);
+    const outText = String(res.text || '').slice(0, 6000);
+    return {
+      ok: Boolean(res.ok),
+      mcpServer: args.server || '',
+      mcpTool: args.tool || '',
+      output: outText || (res.ok ? 'Выполнено' : 'Ошибка MCP'),
+    };
   }
 
   async _memory(args = {}) {

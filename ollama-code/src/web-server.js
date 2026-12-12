@@ -34,6 +34,7 @@ import { GitHubManager } from './github.js';
 import { VoiceManager } from './voice.js';
 import { AppStorage, exportSessionContent } from './storage.js';
 import { SystemTelemetry } from './telemetry.js';
+import { McpManager, discoverExternalMcpConfigs } from './mcp.js';
 import { buildWebUiHtml } from './web-ui.js';
 
 const MAX_JSON_BODY = 75 * 1024 * 1024; // 75 MB (~50 MB file in base64)
@@ -168,6 +169,7 @@ export async function startWebServer({
   voice = null,
   storage = null,
   storageDir = null,
+  mcp = null,
   persistSessionsEnabled = true,
 } = {}) {
   const sessionToken = crypto.randomBytes(24).toString('hex');
@@ -182,10 +184,19 @@ export async function startWebServer({
   const undo = new UndoManager();
   const store = storage || new AppStorage(storageDir ? { baseDir: storageDir } : {});
   const telemetry = new SystemTelemetry();
+  const mcpMgr =
+    mcp ||
+    new McpManager({
+      configPath: storageDir ? path.join(storageDir, 'mcp.json') : null,
+      workspaceDir,
+    });
   const ghMgr = github || new GitHubManager();
-  const tools = new ToolExecutor({ permissions, undoManager: undo, browser, github: ghMgr, storage: store });
+  const tools = new ToolExecutor({ permissions, undoManager: undo, browser, github: ghMgr, storage: store, mcp: mcpMgr });
   const imgGen = imageGen || new ImageGenManager();
   const voiceMgr = voice || new VoiceManager();
+
+  // Auto-connect any saved MCP servers in background
+  mcpMgr.autoConnectSaved().catch(() => {});
 
   let discovery = await discoverOllama({ explicitHost });
   let client = discovery.client;
@@ -1031,6 +1042,7 @@ export async function startWebServer({
           browser: browserSummary,
           github: githubSummary,
           voice: voiceMgr.config,
+          mcp: mcpMgr.getStatus(),
         });
         return;
       }
@@ -1465,6 +1477,118 @@ export async function startWebServer({
         }
         const result = await client.unloadModel(modelName);
         sendJson(res, result.ok ? 200 : 500, result);
+        return;
+      }
+
+      // ===================== MCP HUB API (Quick Connect PC & Apps) =====================
+      if (req.method === 'GET' && pathname === '/api/mcp/status') {
+        mcpMgr.setWorkspaceDir(permissions.workspaceDir);
+        sendJson(res, 200, { ok: true, mcp: mcpMgr.getStatus() });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/mcp/discover') {
+        const discovered = discoverExternalMcpConfigs();
+        sendJson(res, 200, { ok: true, discovered });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/mcp/preset') {
+        const body = await readJsonBody(req);
+        mcpMgr.setWorkspaceDir(permissions.workspaceDir);
+        const env = body.env && typeof body.env === 'object' ? { ...body.env } : {};
+        // Auto-inject saved GitHub PAT when connecting official GitHub MCP
+        if (body.presetId === 'github-mcp' && !env.GITHUB_PERSONAL_ACCESS_TOKEN && ghMgr.hasToken()) {
+          env.GITHUB_PERSONAL_ACCESS_TOKEN = ghMgr.state.token;
+        }
+        const serverView = await mcpMgr.connectPreset(body.presetId, env);
+        agent.refreshWorkspacePrompt();
+        sendJson(res, 200, { ok: true, server: serverView, mcp: mcpMgr.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/mcp/add') {
+        const body = await readJsonBody(req);
+        mcpMgr.setWorkspaceDir(permissions.workspaceDir);
+        const rec = mcpMgr.upsertServer(body || {});
+        let connectError = null;
+        if (body.connectNow !== false) {
+          try {
+            await mcpMgr.connect(rec.id);
+          } catch (err) {
+            connectError = err.message;
+          }
+        }
+        agent.refreshWorkspacePrompt();
+        sendJson(res, 200, {
+          ok: !connectError,
+          error: connectError,
+          server: mcpMgr.getServerView(rec.id),
+          mcp: mcpMgr.getStatus(),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/mcp/import') {
+        const body = await readJsonBody(req);
+        mcpMgr.setWorkspaceDir(permissions.workspaceDir);
+        let added = [];
+        if (body.rawJson) {
+          added = mcpMgr.importFromJson(body.rawJson);
+        } else if (body.server && typeof body.server === 'object') {
+          added = [mcpMgr.upsertServer({ ...body.server, autoConnect: true })];
+        } else {
+          sendJson(res, 400, { error: 'Передайте rawJson или объект server для импорта.' });
+          return;
+        }
+        const results = [];
+        for (const s of added) {
+          if (body.connectNow !== false) {
+            try {
+              await mcpMgr.connect(s.id);
+              results.push({ id: s.id, ok: true });
+            } catch (err) {
+              results.push({ id: s.id, ok: false, error: err.message });
+            }
+          } else {
+            results.push({ id: s.id, ok: true });
+          }
+        }
+        agent.refreshWorkspacePrompt();
+        sendJson(res, 200, { ok: true, imported: results, mcp: mcpMgr.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/mcp/connect') {
+        const body = await readJsonBody(req);
+        mcpMgr.setWorkspaceDir(permissions.workspaceDir);
+        const serverView = await mcpMgr.connect(body.id);
+        agent.refreshWorkspacePrompt();
+        sendJson(res, 200, { ok: true, server: serverView, mcp: mcpMgr.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/mcp/disconnect') {
+        const body = await readJsonBody(req);
+        mcpMgr.disconnect(body.id, true);
+        agent.refreshWorkspacePrompt();
+        sendJson(res, 200, { ok: true, mcp: mcpMgr.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/mcp/remove') {
+        const body = await readJsonBody(req);
+        mcpMgr.removeServer(body.id);
+        agent.refreshWorkspacePrompt();
+        sendJson(res, 200, { ok: true, mcp: mcpMgr.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/mcp/call') {
+        const body = await readJsonBody(req);
+        mcpMgr.setWorkspaceDir(permissions.workspaceDir);
+        const result = await mcpMgr.callTool(body.server || '', body.tool || '', body.args || {});
+        sendJson(res, result.ok ? 200 : 400, { ok: result.ok, output: result.text });
         return;
       }
 
@@ -2008,6 +2132,7 @@ export async function startWebServer({
     close() {
       return new Promise((resolve) => {
         persistSessions(true);
+        mcpMgr.closeAll();
         if (activeAbortController) activeAbortController.abort();
         if (client) client.destroy();
         tools.closeBrowser().finally(() => {

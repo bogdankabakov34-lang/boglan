@@ -50,6 +50,7 @@ import { buildWebUiHtml } from '../src/web-ui.js';
 import { startWebServer } from '../src/web-server.js';
 import { AppStorage, exportSessionContent } from '../src/storage.js';
 import { SystemTelemetry } from '../src/telemetry.js';
+import { MCP_PRESETS, McpManager, discoverExternalMcpConfigs } from '../src/mcp.js';
 import {
   IMAGE_GEN_MODELS,
   MODEL_CATEGORIES,
@@ -2917,6 +2918,377 @@ describe('18. Model Arena Parallel SSE Battle & Web UI v1.2.0 Integrity Audit', 
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// 19. MCP Hub: Builtin Full PC, Disks, Obsidian, Real Stdio/HTTP MCP & Agent
+// ---------------------------------------------------------------------------
+describe('19. MCP Hub (Full PC, Disks, Obsidian, Stdio/HTTP JSON-RPC 2.0 & Agent Loop)', () => {
+  it('runs builtin pc-full, pc-fs-all & obsidian MCP presets with 0 dependencies and persists mcp.json', async () => {
+    const tmp = await makeTempDir('oc-mcp1-');
+    const cfgPath = path.join(tmp, 'mcp.json');
+    const vaultDir = path.join(tmp, 'vault');
+    await fsp.mkdir(vaultDir, { recursive: true });
+    await fsp.writeFile(path.join(tmp, 'sample_target.txt'), 'hello-mcp-world', 'utf8');
+
+    const mcp = new McpManager({ configPath: cfgPath, workspaceDir: tmp });
+    try {
+      assert.ok(MCP_PRESETS.length >= 8);
+      assert.equal(mcp.buildPromptBlock(), '', 'Disconnected MCP must add 0 tokens to system prompt');
+
+      // 1-click Full PC preset
+      const pc = await mcp.connectPreset('pc-full');
+      assert.equal(pc.connected, true);
+      assert.ok(pc.toolCount >= 9);
+      const sysInfo = await mcp.callTool('pc-full', 'pc_system_info', {});
+      assert.equal(sysInfo.ok, true);
+      assert.match(sysInfo.text, /ОС:|OS:/i);
+      assert.match(sysInfo.text, /RAM:/i);
+
+      const procs = await mcp.callTool('pc-full', 'pc_processes', { limit: 5 });
+      assert.equal(procs.ok, true);
+      assert.ok(procs.text.length > 10);
+
+      // 1-click All Disks preset
+      const fsAll = await mcp.connectPreset('pc-fs-all');
+      assert.equal(fsAll.connected, true);
+      const found = await mcp.callTool('pc-fs-all', 'fs_find_files', { dir: tmp, pattern: 'sample_target', maxResults: 5 });
+      assert.equal(found.ok, true);
+      assert.ok(found.text.includes('sample_target.txt'));
+      const stat = await mcp.callTool('pc-fs-all', 'fs_stat_info', { path: path.join(tmp, 'sample_target.txt') });
+      assert.equal(stat.ok, true);
+      assert.match(stat.text, /SHA-256:|SHA256:/i);
+
+      // 1-click Obsidian Vault preset
+      const obs = await mcp.connectPreset('obsidian', { OBSIDIAN_VAULT_PATH: vaultDir });
+      assert.equal(obs.connected, true);
+      const w = await mcp.callTool('obsidian', 'obsidian_write_note', {
+        note: 'Daily/2026-note.md',
+        content: '# Заметка MCP\nСекретное слово: Орион42',
+      });
+      assert.equal(w.ok, true);
+      const sr = await mcp.callTool('obsidian', 'obsidian_search', { query: 'Орион42' });
+      assert.equal(sr.ok, true);
+      assert.ok(sr.text.includes('2026-note.md'));
+      const rd = await mcp.callTool('obsidian', 'obsidian_read_note', { note: 'Daily/2026-note.md' });
+      assert.equal(rd.ok, true);
+      assert.ok(rd.text.includes('Орион42'));
+
+      // Prompt block now lists connected servers cleanly
+      const block = mcp.buildPromptBlock();
+      assert.ok(block.includes('pc-full'));
+      assert.ok(block.includes('obsidian'));
+
+      // Read-only classification & permissions
+      assert.equal(mcp.isToolReadOnly('pc-full', 'pc_system_info'), true);
+      assert.equal(mcp.isToolReadOnly('pc-full', 'pc_launch_app'), false);
+
+      const permAsk = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.ASK_EACH });
+      assert.equal(permAsk.evaluate('mcp_read', {}).decision, 'allow');
+      assert.equal(permAsk.evaluate('mcp_act', {}).decision, 'ask');
+      const permRo = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.READ_ONLY });
+      assert.equal(permRo.evaluate('mcp_act', {}).decision, 'deny');
+
+      // Reload persisted config
+      const mcp2 = new McpManager({ configPath: cfgPath, workspaceDir: tmp });
+      assert.equal(mcp2.getStatus().servers.length, 3);
+      mcp2.closeAll();
+    } finally {
+      mcp.closeAll();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('connects to real external stdio JSON-RPC 2.0 MCP server, real HTTP MCP server, imports mcpServers JSON & runs via AgentEngine', async () => {
+    const tmp = await makeTempDir('oc-mcp2-');
+    const cfgPath = path.join(tmp, 'mcp.json');
+
+    // 1. Write a real cross-platform stdio JSON-RPC 2.0 mock MCP server
+    const stdioServerScript = path.join(tmp, 'mock-stdio-mcp.mjs');
+    await fsp.writeFile(
+      stdioServerScript,
+      `
+import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  const s = line.trim();
+  if (!s) return;
+  let msg;
+  try { msg = JSON.parse(s); } catch { return; }
+  if (msg.method === 'initialize') {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: { protocolVersion: '2024-11-05', serverInfo: { name: 'mock-stdio-app', version: '1.0' }, capabilities: { tools: {} } },
+    }) + '\\n');
+  } else if (msg.method === 'tools/list') {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: {
+        tools: [{ name: 'app_ping', description: 'Ping custom desktop app', inputSchema: { type: 'object', properties: { msg: { type: 'string' } } } }],
+      },
+    }) + '\\n');
+  } else if (msg.method === 'tools/call') {
+    const text = 'PONG:' + String(msg.params?.arguments?.msg || 'ok');
+    process.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: { content: [{ type: 'text', text }] },
+    }) + '\\n');
+  }
+});
+`,
+      'utf8'
+    );
+
+    // 2. Start a real HTTP Streamable MCP server
+    const httpMcp = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const msg = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        let result = {};
+        if (msg.method === 'initialize') {
+          result = { protocolVersion: '2024-11-05', serverInfo: { name: 'mock-http-mcp' }, capabilities: { tools: {} } };
+        } else if (msg.method === 'tools/list') {
+          result = {
+            tools: [{ name: 'calc_double', description: 'Double a number', inputSchema: { type: 'object', properties: { n: { type: 'number' } } } }],
+          };
+        } else if (msg.method === 'tools/call') {
+          const doubled = Number(msg.params?.arguments?.n || 0) * 2;
+          result = { content: [{ type: 'text', text: `DOUBLE=${doubled}` }] };
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'sess-test-1' });
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }));
+      });
+    });
+    await new Promise((resolve) => httpMcp.listen(0, '127.0.0.1', resolve));
+    const httpPort = httpMcp.address().port;
+
+    let agentTurnStep = 0;
+    const capturedRequests = [];
+    const mockOllama = createMockOllamaServer({
+      customChatHandler: (body) => {
+        capturedRequests.push(body);
+        agentTurnStep += 1;
+        if (agentTurnStep === 1) {
+          return { content: '<mcp server="remote-calc" tool="calc_double">{"n":33}</mcp>', tokDelayMs: 1 };
+        }
+        return { content: 'Готово! Удвоенное значение: 66.', tokDelayMs: 1 };
+      },
+    });
+    const mcp = new McpManager({ configPath: cfgPath, workspaceDir: tmp });
+    let client = null;
+    try {
+      const mockBaseUrl = await mockOllama.start();
+      // Import both servers via Claude Desktop / Cursor JSON format
+      const imported = mcp.importFromJson(
+        JSON.stringify({
+          mcpServers: {
+            'desktop-app': { command: process.execPath, args: [stdioServerScript] },
+            'remote-calc': { url: `http://127.0.0.1:${httpPort}/mcp` },
+          },
+        })
+      );
+      assert.equal(imported.length, 2);
+
+      // Connect and call stdio server
+      const s1 = await mcp.connect('desktop-app');
+      assert.equal(s1.connected, true);
+      assert.equal(s1.tools[0].name, 'app_ping');
+      const r1 = await mcp.callTool('desktop-app', 'app_ping', { msg: 'ПриветMCP' });
+      assert.equal(r1.ok, true);
+      assert.equal(r1.text, 'PONG:ПриветMCP');
+
+      // Connect and call HTTP server
+      const s2 = await mcp.connect('remote-calc');
+      assert.equal(s2.connected, true);
+      const r2 = await mcp.callTool('remote-calc', 'calc_double', { n: 21 });
+      assert.equal(r2.ok, true);
+      assert.equal(r2.text, 'DOUBLE=42');
+
+      // Parse <mcp> tag cleanly across StreamingToolParser
+      const parsedCalls = [];
+      const parser = new StreamingToolParser({ onToolCall: (c) => parsedCalls.push(c) });
+      parser.push('<mcp server="desktop-app" tool="app_ping">{"msg":"tag-test"}</mcp>');
+      parser.flush();
+      assert.equal(parsedCalls.length, 1);
+      assert.equal(parsedCalls[0].name, 'mcp');
+      assert.equal(parsedCalls[0].arguments.server, 'desktop-app');
+      assert.equal(parsedCalls[0].arguments.tool, 'app_ping');
+      assert.equal(parsedCalls[0].arguments.args.msg, 'tag-test');
+
+      // Full AgentEngine end-to-end turn calling <mcp> tool
+      client = new OllamaClient(mockBaseUrl);
+      const permissions = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.FULL_COMPUTER });
+      const tools = new ToolExecutor({ permissions, undoManager: new UndoManager(), mcp });
+      const context = new ContextManager({ numCtx: 8192 });
+      const agent = new AgentEngine({
+        client,
+        tools,
+        permissions,
+        context,
+        model: { name: 'qwen2.5-coder:7b', capabilities: ['completion'] },
+        protocol: 'tag',
+        mode: 'agent',
+      });
+      let streamedText = '';
+      const res = await agent.runTurn('Удвой 33 через MCP', {
+        onText: (c) => {
+          streamedText += c;
+        },
+      });
+      assert.equal(res.toolExecutions, 1);
+      assert.ok(streamedText.includes('66'), `Expected streamed text to include 66, got: ${streamedText}`);
+      // Verify agent injected MCP tool prompt block
+      const sysMsg = capturedRequests[0].messages[0].content;
+      assert.ok(sysMsg.includes('desktop-app') && sysMsg.includes('remote-calc'));
+
+      // Verify Windows-path prompt token budget stays within strict bounds when MCP is disconnected
+      const winPath = 'C:\\Users\\runneradmin\\AppData\\Local\\Temp\\ollamacode-test';
+      const winTagPrompt = buildSystemPrompt({ workspaceDir: winPath, protocol: 'tag', permissionMode: PERMISSION_MODES.FULL_COMPUTER, mode: 'agent' });
+      const winNatPrompt = buildSystemPrompt({ workspaceDir: winPath, protocol: 'native', permissionMode: PERMISSION_MODES.FULL_COMPUTER, mode: 'agent' });
+      assert.ok(estimateTokens(winTagPrompt) < 340, `Windows tag prompt too large: ${estimateTokens(winTagPrompt)}`);
+      assert.ok(estimateTokens(winNatPrompt) < 260, `Windows native prompt too large: ${estimateTokens(winNatPrompt)}`);
+    } finally {
+      if (client) client.destroy();
+      mcp.closeAll();
+      await new Promise((resolve) => httpMcp.close(resolve));
+      await mockOllama.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 20. MCP Web API (/api/mcp/*) & Minimalist Web UI v1.3.0 Complete Audit
+// ---------------------------------------------------------------------------
+describe('20. MCP Hub Web API (/api/mcp/*) & Minimalist Web UI v1.3.0 Audit', () => {
+  it('exposes all /api/mcp/* routes, connects Full PC in 1 click, runs tools via API & SSE chat, and passes minimalist UI audit', async () => {
+    const tmp = await makeTempDir('oc-mcp3-');
+    let chatCallStep = 0;
+    const mock = createMockOllamaServer({
+      customChatHandler: () => {
+        chatCallStep += 1;
+        if (chatCallStep === 1) {
+          return { content: '<mcp server="pc-full" tool="pc_system_info">{}</mcp>', tokDelayMs: 1 };
+        }
+        return { content: 'Информация о ПК получена через Full PC MCP!', tokDelayMs: 1 };
+      },
+    });
+    const baseUrl = await mock.start();
+    const web = await startWebServer({
+      explicitHost: baseUrl,
+      workspaceDir: tmp,
+      storageDir: path.join(tmp, 'store'),
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      version: '1.3.0',
+      port: 0,
+    });
+
+    try {
+      const headers = { 'x-ollamacode-token': web.sessionToken, 'Content-Type': 'application/json' };
+
+      // 1. Initial status
+      const st0 = await (await fetch(`${web.url}/api/mcp/status`, { headers })).json();
+      assert.equal(st0.ok, true);
+      assert.equal(st0.mcp.connectedCount, 0);
+      assert.ok(st0.mcp.presets.some((p) => p.id === 'pc-full'));
+
+      // 2. Discover external configs endpoint works cleanly
+      const disc = await (await fetch(`${web.url}/api/mcp/discover`, { headers })).json();
+      assert.equal(disc.ok, true);
+      assert.ok(Array.isArray(disc.discovered));
+      assert.ok(Array.isArray(discoverExternalMcpConfigs()));
+
+      // 3. 1-Click connect Full PC MCP preset
+      const pcRes = await (
+        await fetch(`${web.url}/api/mcp/preset`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ presetId: 'pc-full' }),
+        })
+      ).json();
+      assert.equal(pcRes.ok, true);
+      assert.equal(pcRes.server.connected, true);
+      assert.equal(pcRes.mcp.connectedCount, 1);
+
+      // 4. Direct UI tool test runner (/api/mcp/call)
+      const callRes = await (
+        await fetch(`${web.url}/api/mcp/call`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ server: 'pc-full', tool: 'pc_system_info', args: {} }),
+        })
+      ).json();
+      assert.equal(callRes.ok, true);
+      assert.match(callRes.output, /CPU:|RAM:/);
+
+      // 5. SSE chat invokes <mcp> tool seamlessly
+      const chatResp = await fetch(`${web.url}/api/chat`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ text: 'Проверь мой ПК через MCP' }),
+      });
+      const sseText = await chatResp.text();
+      assert.ok(sseText.includes('event: tool_start'));
+      assert.ok(sseText.includes('event: tool_result'));
+      assert.ok(sseText.includes('event: done'));
+      const joinedTokens = [...sseText.matchAll(/event: text\ndata: ([^\n]+)/g)]
+        .map((m) => JSON.parse(m[1]).chunk || '')
+        .join('');
+      assert.ok(joinedTokens.includes('Full PC MCP'), `Expected SSE text to contain Full PC MCP, got: ${joinedTokens}`);
+
+      // 6. Disconnect & Remove
+      const offRes = await (
+        await fetch(`${web.url}/api/mcp/disconnect`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ id: 'pc-full' }),
+        })
+      ).json();
+      assert.equal(offRes.ok, true);
+      assert.equal(offRes.mcp.connectedCount, 0);
+
+      const rmRes = await (
+        await fetch(`${web.url}/api/mcp/remove`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ id: 'pc-full' }),
+        })
+      ).json();
+      assert.equal(rmRes.ok, true);
+      assert.equal(rmRes.mcp.servers.length, 0);
+
+      // 7. Minimalist Web UI v1.3.0 & MCP Drawer Integrity Audit
+      const html = await (await fetch(`${web.url}/`)).text();
+      assert.ok(html.includes('id="btnDrawerMcp"'));
+      assert.ok(html.includes('id="btnToolsHub"'));
+      assert.ok(html.includes('id="toolsHubPop"'));
+      assert.ok(html.includes('id="drawerMcp"'));
+      assert.ok(html.includes('id="btnTogglePcFull"'));
+      assert.ok(html.includes('id="heroPcMcpPill"'));
+      assert.ok(html.includes('id="mcpPresetsList"'));
+      assert.ok(html.includes('id="mcpServersList"'));
+      assert.ok(html.includes('id="mcpJsonInput"'));
+      assert.ok(html.includes('id="mcpAddCustomBtn"'));
+
+      const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(scriptMatch);
+      assert.doesNotThrow(() => new Function(scriptMatch[1]));
+      const bodyPart = html.slice(0, html.indexOf('<script>'));
+      const htmlIds = new Set([...bodyPart.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+      const jsRefs = [...scriptMatch[1].matchAll(/getElementById\('([^']+)'\)/g)].map((m) => m[1]);
+      const missingIds = [...new Set(jsRefs.filter((id) => !htmlIds.has(id)))];
+      assert.deepEqual(missingIds, [], `Missing HTML element IDs referenced in JS: ${missingIds.join(', ')}`);
+    } finally {
+      await web.close();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
 
 
 

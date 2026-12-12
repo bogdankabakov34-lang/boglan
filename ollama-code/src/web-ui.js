@@ -1016,36 +1016,150 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   }
 
   /* ===================== ULTIMATE FEATURES CSS ===================== */
-  /* Hero quick-action cards on empty stage */
+  /* Minimalist Zen quick-pills on empty stage */
   .hero-cards {
     display: none;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
     width: 100%;
-    max-width: 720px;
+    max-width: 700px;
     margin: 14px auto 0;
-    padding: 0 12px;
+    padding: 0 8px;
   }
-  .stage.is-empty .hero-cards { display: grid; }
+  .stage.is-empty .hero-cards { display: flex; }
   .hero-card {
-    background: var(--surface);
+    background: transparent;
     border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 10px 12px;
-    text-align: left;
+    border-radius: 999px;
+    padding: 6px 12px;
+    text-align: center;
     cursor: pointer;
-    transition: border-color .16s, background .16s, transform .14s;
-    display: flex; flex-direction: column; gap: 3px;
-    color: var(--text);
+    transition: border-color .16s, background .16s, color .16s;
+    display: inline-flex; align-items: center; gap: 6px;
+    color: var(--text-muted);
+    font-size: 12px;
   }
   .hero-card:hover {
-    background: var(--surface-2);
-    border-color: var(--accent);
-    transform: translateY(-1px);
+    background: var(--surface);
+    border-color: var(--border-strong);
+    color: var(--text);
   }
-  .hero-card-t { font-size: 12.5px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
-  .hero-card-d { font-size: 11px; color: var(--text-muted); line-height: 1.35; }
-  @media (max-width: 680px) { .hero-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .hero-card.accent-pill {
+    border-color: rgba(122, 162, 247, 0.35);
+    color: var(--text);
+  }
+  .hero-card.accent-pill:hover {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .hero-card.connected-pill {
+    border-color: var(--success);
+    color: var(--success);
+    background: var(--success-bg);
+  }
+
+  /* Minimalist Topbar & Unified Tools Hub Popover */
+  .topbar {
+    border-bottom: 1px solid var(--border);
+    backdrop-filter: blur(8px);
+  }
+  .tb-mcp-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 28px; padding: 0 10px; border-radius: 999px;
+    border: 1px solid var(--border); background: transparent;
+    color: var(--text-muted); font-size: 12px; font-weight: 500; cursor: pointer;
+    transition: border-color .15s, background .15s, color .15s;
+  }
+  .tb-mcp-btn:hover { background: var(--surface); color: var(--text); border-color: var(--border-strong); }
+  .tb-mcp-btn.has-live {
+    border-color: rgba(74, 222, 128, 0.45);
+    color: var(--text);
+    background: var(--success-bg);
+  }
+  .tb-mcp-dot {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--text-soft);
+  }
+  .tb-mcp-btn.has-live .tb-mcp-dot {
+    background: var(--success); box-shadow: 0 0 6px var(--success);
+  }
+
+  .tools-hub-pop {
+    position: fixed;
+    top: 48px;
+    right: 12px;
+    width: 316px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 14px;
+    box-shadow: var(--shadow);
+    padding: 10px;
+    z-index: 60;
+    display: none;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .tools-hub-pop.show { display: flex; }
+  .tools-hub-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 5px;
+  }
+  .hub-item {
+    display: flex; align-items: center; gap: 8px;
+    padding: 8px 9px; border-radius: 9px;
+    border: 1px solid transparent; background: var(--surface-2);
+    color: var(--text); font-size: 12px; font-weight: 500;
+    cursor: pointer; text-align: left; text-decoration: none;
+    transition: background .12s, border-color .12s;
+    position: relative;
+  }
+  .hub-item:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+  .hub-item.has-live { border-color: rgba(74, 222, 128, 0.35); }
+  .hub-item.has-live::after {
+    content: ""; position: absolute; right: 7px; top: 7px;
+    width: 5px; height: 5px; border-radius: 50%;
+    background: var(--success);
+  }
+  .hub-item svg { width: 14px; height: 14px; stroke: var(--menu-icon); fill: none; stroke-width: 1.9; flex-shrink: 0; }
+  .hub-footer {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding-top: 6px; border-top: 1px solid var(--border);
+  }
+
+  /* MCP Hub Drawer */
+  .mcp-hero-banner {
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    border-radius: 12px;
+    padding: 12px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .mcp-hero-banner.on {
+    border-color: var(--success);
+    background: var(--success-bg);
+  }
+  .mcp-card {
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    border-radius: 10px;
+    padding: 9px 11px;
+    display: flex; flex-direction: column; gap: 5px;
+  }
+  .mcp-card.connected { border-color: rgba(74, 222, 128, 0.45); }
+  .mcp-card.error { border-color: rgba(248, 113, 113, 0.5); }
+  .mcp-tool-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding: 5px 7px; border-radius: 7px; background: var(--bg); border: 1px solid var(--border);
+    font-size: 11.5px;
+  }
+  .mcp-out-box {
+    background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 10px; font: 11.5px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: var(--text); max-height: 180px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+    display: none;
+  }
+  .mcp-out-box.show { display: block; }
 
   /* Floating Scroll-to-Bottom Button */
   .scroll-bottom-btn {
@@ -1105,12 +1219,12 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   .tok-num { color: #f78c6c; }
   .tok-tag { color: #89ddff; }
 
-  /* Message Hover / Footer Action Bar (Edit, Regenerate, Copy, Remember) */
+  /* Message Hover Action Bar (Hidden at rest for minimalist reading, revealed on hover) */
   .msg-actions {
     display: flex; align-items: center; gap: 4px; margin-top: 6px;
-    opacity: 0.72; transition: opacity .15s; flex-wrap: wrap;
+    opacity: 0; transition: opacity .16s ease; flex-wrap: wrap;
   }
-  .msg:hover .msg-actions { opacity: 1; }
+  .msg:hover .msg-actions, .msg:focus-within .msg-actions { opacity: 1; }
   .msg-act-btn {
     background: transparent; border: 1px solid transparent; color: var(--text-muted);
     border-radius: 6px; padding: 3px 7px; font-size: 11.5px; cursor: pointer;
@@ -1264,38 +1378,11 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 </head>
 <body>
 <div class="shell">
-  <!-- TOP TITLE & TABS BAR (OpenCode Desktop style) -->
+  <!-- ULTRA-MINIMALIST TOP BAR -->
   <header class="topbar">
     <div class="tb-left">
       <button class="tb-icon" id="btnDrawerLeft" title="Меню и сессии (≡)">
         <svg viewBox="0 0 24 24"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
-      </button>
-      <button class="tb-icon" id="btnDrawerFiles" title="Файлы и папки компьютера (⊞)">
-        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><path d="M17.5 14v7M14 17.5h7"/></svg>
-      </button>
-      <button class="tb-icon" id="btnDrawerBrowser" title="Управление браузером и сайтами (🌐)">
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
-      </button>
-      <button class="tb-icon" id="btnDrawerImagine" title="Локальная генерация изображений (без цензуры)">
-        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
-      </button>
-      <button class="tb-icon" id="btnDrawerGithub" title="GitHub: подключение репозиториев и полный контроль проектами">
-        <svg viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>
-      </button>
-      <button class="tb-icon" id="btnJarvisHud" title="Голосовой режим J.A.R.V.I.S. (Alt+V)">
-        <svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
-      </button>
-      <button class="tb-icon" id="btnDrawerStudio" title="Студия ИИ: Персоны, Долговременная Память и Быстрые Промпты">
-        <svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-4 12.74V17a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-2.26A7 7 0 0 0 12 2z"/><line x1="9" y1="22" x2="15" y2="22"/></svg>
-      </button>
-      <button class="tb-icon" id="btnArenaTop" title="Арена Моделей — сравнение 2 ИИ бок о бок">
-        <svg viewBox="0 0 24 24"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/><path d="M19 21l2-2"/><path d="M14.5 6.5L18 3h3v3l-3.5 3.5"/><path d="M5 14l4 4"/><path d="M7 17l-3 3"/><path d="M3 19l2 2"/></svg>
-      </button>
-      <button class="tb-icon" id="btnDrawerMonitor" title="Монитор ПК: CPU, RAM, GPU, VRAM и выгрузка моделей">
-        <svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-      </button>
-      <button class="tb-icon" id="btnPalette" title="Быстрый поиск и команды (Ctrl+K)">
-        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.5" y2="16.5"/></svg>
       </button>
 
       <div class="tabs" id="tabsBar"></div>
@@ -1306,8 +1393,8 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     </div>
 
     <div class="tb-right">
-      <!-- LIVE REAL-TIME TOKEN SPEED HUD -->
-      <div class="speed-pill" id="speedPill" title="Скорость генерации в реальном времени (ток/с)">
+      <!-- LIVE REAL-TIME TOKEN SPEED (Compact Minimalist) -->
+      <div class="speed-pill" id="speedPill" title="Скорость генерации (ток/с)">
         <span class="speed-dot"></span>
         <span class="speed-num" id="hudSpeed">0.0 ток/с</span>
         <svg class="spark" viewBox="0 0 42 15" preserveAspectRatio="none">
@@ -1316,29 +1403,82 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         <span class="sp-tok" id="hudTokens">0 ток.</span>
       </div>
 
+      <!-- 1-CLICK MCP HUB PILL (PC & Apps) -->
+      <button class="tb-mcp-btn" id="btnDrawerMcp" title="Быстрое подключение MCP программ и всего ПК">
+        <span class="tb-mcp-dot"></span>
+        <span id="mcpTopLbl">MCP</span>
+      </button>
+
       <button class="tb-pill-btn" id="btnUndoTop" style="display:none" title="Откатить последнее изменение файла">
         <span>↩</span><span class="lbl" id="undoTopLbl">Откат</span>
       </button>
 
-      <button class="tb-pill-btn" id="btnPermTop" title="Настроить уровень доступа к компьютеру">
-        <span id="permTopDot" style="color:var(--success)">●</span>
-        <span class="lbl" id="permTopLbl">Полный доступ</span>
+      <!-- UNIFIED MINIMALIST TOOLS HUB POPOVER TRIGGER -->
+      <button class="tb-icon" id="btnToolsHub" title="Инструменты: Файлы, Браузер, Фото, GitHub, Джарвис, Арена, Монитор (⊞)">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
       </button>
 
-      <a class="tb-pill-btn tb-donate-btn" id="btnDonateTop" href="https://www.donationalerts.com/r/torgovec_ah" target="_blank" rel="noopener noreferrer" title="Поддержать автора на DonationAlerts">
-        <svg viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
-        <span class="lbl">Поддержать</span>
-      </a>
-
-      <button class="tb-icon" id="btnThemeTop" title="Переключить тему (Тёмная / Изумрудная / Киберпанк / Светлая)">
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
-      </button>
-
-      <button class="pull-circle" id="btnPullTop" title="Библиотека ИИ-моделей: Abliterated, Код, Vision, Генерация фото">
+      <button class="pull-circle" id="btnPullTop" title="Библиотека ИИ-моделей">
         <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="17"/><polyline points="7 12 12 17 17 12"/></svg>
       </button>
     </div>
   </header>
+
+  <!-- UNIFIED MINIMALIST TOOLS HUB POPOVER (all secondary tools tucked cleanly here) -->
+  <div class="tools-hub-pop" id="toolsHubPop">
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:0 2px">
+      <span style="font-size:11px;font-weight:600;color:var(--text-soft);letter-spacing:0.04em;text-transform:uppercase">Инструменты</span>
+      <button class="btn btn-sm" id="btnPalette" style="font-size:11px;padding:2px 7px" title="Быстрый поиск (Ctrl+K)">⌘ Ctrl+K</button>
+    </div>
+    <div class="tools-hub-grid">
+      <button class="hub-item" id="btnDrawerFiles" title="Файлы и папки компьютера">
+        <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        <span>Файлы ПК</span>
+      </button>
+      <button class="hub-item" id="btnDrawerBrowser" title="Управление браузером">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+        <span>Браузер</span>
+      </button>
+      <button class="hub-item" id="btnDrawerImagine" title="Локальная генерация фото">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
+        <span>Фото-студия</span>
+      </button>
+      <button class="hub-item" id="btnDrawerGithub" title="GitHub репозитории">
+        <svg viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>
+        <span>GitHub</span>
+      </button>
+      <button class="hub-item" id="btnJarvisHud" title="Голосовой режим J.A.R.V.I.S. (Alt+V)">
+        <svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+        <span>J.A.R.V.I.S.</span>
+      </button>
+      <button class="hub-item" id="btnDrawerStudio" title="Персоны, Память и Промпты">
+        <svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-4 12.74V17a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-2.26A7 7 0 0 0 12 2z"/></svg>
+        <span>Студия ИИ</span>
+      </button>
+      <button class="hub-item" id="btnArenaTop" title="Арена 2 Моделей">
+        <svg viewBox="0 0 24 24"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M14.5 6.5L18 3h3v3l-3.5 3.5"/></svg>
+        <span>Арена 2 ИИ</span>
+      </button>
+      <button class="hub-item" id="btnDrawerMonitor" title="Монитор ПК и VRAM">
+        <svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        <span>Монитор ПК</span>
+      </button>
+    </div>
+    <div class="hub-footer">
+      <button class="tb-pill-btn" id="btnPermTop" style="height:26px;font-size:11.5px" title="Уровень доступа к ПК">
+        <span id="permTopDot" style="color:var(--success)">●</span>
+        <span class="lbl" id="permTopLbl">Полный доступ</span>
+      </button>
+      <div style="display:flex;align-items:center;gap:4px">
+        <a class="tb-pill-btn tb-donate-btn" id="btnDonateTop" style="height:26px;font-size:11px;padding:0 8px" href="https://www.donationalerts.com/r/torgovec_ah" target="_blank" rel="noopener noreferrer" title="Поддержать автора">
+          <svg viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+        </a>
+        <button class="tb-icon" id="btnThemeTop" style="width:26px;height:26px" title="Сменить тему">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
 
   <!-- MAIN STAGE (Hero Centered on Empty Session, Smooth Stream when Chatting!) -->
   <main class="stage is-empty" id="stage">
@@ -1458,31 +1598,19 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         </div>
         <div class="ctx-warn footer-warn" id="ctxWarnBottom">⚠️ Большой контекст может вызвать нехватку памяти на этом ПК</div>
 
-        <!-- Quick Wow Cards shown only on empty session -->
+        <!-- Minimalist Zen Quick Pills (shown only on empty session) -->
         <div class="hero-cards" id="heroCards">
-          <button class="hero-card" data-hero-prompt="Создай красивую и плавную интерактивную мини-игру «Неоновый Арканоид» в одном самодостаточном \`\`\`html блоке (Canvas + CSS + JS, эффекты частиц, счёт, управление мышью и клавишами).">
-            <div class="hero-card-t">🎮 HTML-игра с Live Preview</div>
-            <div class="hero-card-d">Напишет игру и запустит прямо в окне предпросмотра</div>
+          <button class="hero-card accent-pill" id="heroPcMcpPill" data-hero-action="mcp-pc-quick">
+            <span>🖥️</span><span id="heroPcMcpLbl">Подключить весь ПК (MCP)</span>
           </button>
-          <button class="hero-card" data-hero-action="arena">
-            <div class="hero-card-t">⚔️ Арена 2 Моделей</div>
-            <div class="hero-card-d">Сравнить две локальные ИИ бок о бок + рейтинг</div>
-          </button>
-          <button class="hero-card" data-hero-action="studio-memory">
-            <div class="hero-card-t">🧠 Память и Персоны</div>
-            <div class="hero-card-d">Роли ИИ, быстрые промпты и память между сессиями</div>
-          </button>
-          <button class="hero-card" data-hero-action="monitor">
-            <div class="hero-card-t">📊 Монитор ПК &amp; VRAM</div>
-            <div class="hero-card-d">CPU, RAM, GPU, температура и выгрузка моделей</div>
-          </button>
-          <button class="hero-card" data-hero-action="imagine">
-            <div class="hero-card-t">🎨 Генерация фото (без цензуры)</div>
-            <div class="hero-card-d">Локальная студия stable-diffusion.cpp</div>
+          <button class="hero-card" data-hero-action="mcp">
+            <span>🔌</span><span>MCP программ</span>
           </button>
           <button class="hero-card" data-hero-action="jarvis">
-            <div class="hero-card-t">🎙 Голосовой J.A.R.V.I.S.</div>
-            <div class="hero-card-d">Живое общение голосом и голографический HUD</div>
+            <span>🎙</span><span>Джарвис</span>
+          </button>
+          <button class="hero-card" data-hero-action="arena">
+            <span>⚔️</span><span>Арена ИИ</span>
           </button>
         </div>
       </div>
@@ -1537,6 +1665,10 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 
     <div class="pop-div"></div>
     <div class="section-lbl"><span>Управление и инструменты</span></div>
+    <button class="btn" id="dlMcp">
+      <svg class="menu-ico" viewBox="0 0 24 24"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
+      <span>MCP: Подключить ПК и программы</span>
+    </button>
     <button class="btn" id="dlStudio">
       <svg class="menu-ico" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-4 12.74V17a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-2.26A7 7 0 0 0 12 2z"/><line x1="9" y1="22" x2="15" y2="22"/></svg>
       <span>Персоны, Память ИИ и Промпты</span>
@@ -2375,6 +2507,87 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   </div>
 </aside>
 
+<!-- RIGHT DRAWER: 1-CLICK MCP HUB (Full PC & Apps) -->
+<aside class="drawer right" id="drawerMcp" style="width:430px">
+  <div class="drawer-head">
+    <span style="display:inline-flex;align-items:center;gap:7px">🔌 MCP — Весь ПК и Программы</span>
+    <button class="tb-icon" id="closeMcp">✕</button>
+  </div>
+  <div class="drawer-body">
+    <!-- PROMINENT 1-CLICK FULL PC MCP TOGGLE -->
+    <div class="mcp-hero-banner" id="mcpPcBanner">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <div>
+          <div style="font-size:13.5px;font-weight:700">🖥️ Весь компьютер (Full PC MCP)</div>
+          <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px" id="mcpPcSub">
+            Программы, окна, процессы, буфер, скриншот, громкость — 0 зависимостей
+          </div>
+        </div>
+        <button class="btn btn-primary btn-sm" id="btnTogglePcFull">Подключить</button>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn btn-sm" id="btnQuickFsAll" style="flex:1">💾 + Все диски ПК</button>
+        <button class="btn btn-sm" id="btnQuickDiscover" style="flex:1">🔍 Импорт из программ</button>
+      </div>
+    </div>
+
+    <!-- MCP TABS -->
+    <div class="studio-tabs">
+      <button class="studio-tab active" data-mcp-tab="presets">⚡ Быстро</button>
+      <button class="studio-tab" data-mcp-tab="active">🔌 Активные (<span id="mcpActiveCnt">0</span>)</button>
+      <button class="studio-tab" data-mcp-tab="custom">➕ Свой / JSON</button>
+    </div>
+
+    <!-- PANE 1: 1-CLICK PRESETS CATALOG -->
+    <div class="studio-pane active" id="mcpPanePresets">
+      <div style="font-size:11.5px;color:var(--text-muted)">
+        Подключайте системные возможности и любимые программы в 1 клик. Подключённые MCP-инструменты сразу становятся доступны ИИ в чате.
+      </div>
+      <div id="mcpPresetsList" style="display:flex;flex-direction:column;gap:7px"></div>
+    </div>
+
+    <!-- PANE 2: CONNECTED / SAVED SERVERS + LIVE TOOL RUNNER -->
+    <div class="studio-pane" id="mcpPaneActive">
+      <div id="mcpServersList" style="display:flex;flex-direction:column;gap:8px"></div>
+      <div class="mcp-out-box" id="mcpTestOutput"></div>
+    </div>
+
+    <!-- PANE 3: AUTO-DISCOVER, JSON PASTE & CUSTOM SERVER -->
+    <div class="studio-pane" id="mcpPaneCustom">
+      <div class="section-lbl">
+        <span>🔍 Найдено на этом ПК (Claude / Cursor / VS Code)</span>
+        <button class="btn btn-sm" id="mcpDiscoverBtn">Сканировать</button>
+      </div>
+      <div id="mcpDiscoveredList" style="display:flex;flex-direction:column;gap:6px">
+        <div style="font-size:11.5px;color:var(--text-soft)">Нажмите «Сканировать», чтобы автоматически импортировать MCP из Claude Desktop, Cursor, VS Code или Windsurf.</div>
+      </div>
+
+      <div class="pop-div"></div>
+      <div class="section-lbl"><span>➕ Добавить свой MCP-сервер</span></div>
+      <div style="display:grid;grid-template-columns:1fr 110px;gap:6px">
+        <input class="input" id="mcpNewName" placeholder="Название (напр. My App)" />
+        <select class="select" id="mcpNewTransport">
+          <option value="stdio">stdio (CLI)</option>
+          <option value="http">HTTP / SSE</option>
+        </select>
+      </div>
+      <div id="mcpStdioFields" style="display:flex;flex-direction:column;gap:6px">
+        <input class="input" id="mcpNewCmd" placeholder="Команда (напр. npx, uvx, python, node)" />
+        <input class="input" id="mcpNewArgs" placeholder="Аргументы через пробел (напр. -y @modelcontextprotocol/server-memory)" />
+      </div>
+      <div id="mcpHttpFields" style="display:none;flex-direction:column;gap:6px">
+        <input class="input" id="mcpNewUrl" placeholder="URL (напр. http://127.0.0.1:8080/mcp)" />
+      </div>
+      <button class="btn btn-primary btn-sm" id="mcpAddCustomBtn">⚡ Подключить сервер</button>
+
+      <div class="pop-div"></div>
+      <div class="section-lbl"><span>📋 Быстрый импорт JSON (mcpServers)</span></div>
+      <textarea class="input" id="mcpJsonInput" rows="4" placeholder='{"mcpServers": {"my-app": {"command": "npx", "args": ["-y", "..."]}}}' style="font-family:monospace;font-size:11.5px"></textarea>
+      <button class="btn btn-sm" id="mcpImportJsonBtn">📥 Импортировать и подключить JSON</button>
+    </div>
+  </div>
+</aside>
+
 <!-- MODEL ARENA MODAL (Side-by-Side 2-Model Battle + Leaderboard) -->
 <div class="modal-bg" id="arenaModal">
   <div class="modal arena-modal">
@@ -2808,12 +3021,25 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 
   // --- Popovers & Drawers management ---
   const closeAllPopovers = () => {
-    ['slashPop', 'atPop', 'plusPop', 'modelPop'].forEach((id) => document.getElementById(id).classList.remove('show'));
+    ['slashPop', 'atPop', 'plusPop', 'modelPop', 'toolsHubPop'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.classList.remove('show');
+    });
   };
   document.addEventListener('click', (e) => {
-    if (!e.target.closest('.popover') && !e.target.closest('#btnPlus') && !e.target.closest('#btnModelTrigger')) {
+    if (!e.target.closest('.popover') && !e.target.closest('#toolsHubPop') && !e.target.closest('#btnToolsHub') && !e.target.closest('#btnPlus') && !e.target.closest('#btnModelTrigger')) {
       closeAllPopovers();
     }
+  });
+  document.getElementById('btnToolsHub').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const pop = document.getElementById('toolsHubPop');
+    const wasOpen = pop.classList.contains('show');
+    closeAllPopovers();
+    if (!wasOpen) pop.classList.add('show');
+  });
+  document.querySelectorAll('#toolsHubPop button, #toolsHubPop a').forEach((el) => {
+    el.addEventListener('click', () => document.getElementById('toolsHubPop').classList.remove('show'));
   });
 
   const closeDrawers = () => {
@@ -2825,6 +3051,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     document.getElementById('drawerVoice').classList.remove('open');
     document.getElementById('drawerStudio').classList.remove('open');
     document.getElementById('drawerMonitor').classList.remove('open');
+    document.getElementById('drawerMcp').classList.remove('open');
     document.getElementById('drawerBackdrop').classList.remove('show');
     document.getElementById('btnDrawerLeft').classList.remove('active');
     document.getElementById('btnDrawerFiles').classList.remove('active');
@@ -2833,6 +3060,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     document.getElementById('btnDrawerGithub').classList.remove('active');
     document.getElementById('btnDrawerStudio').classList.remove('active');
     document.getElementById('btnDrawerMonitor').classList.remove('active');
+    document.getElementById('btnDrawerMcp').classList.remove('active');
     if (window.__stopMonitorPoll) window.__stopMonitorPoll();
   };
   document.getElementById('drawerBackdrop').addEventListener('click', closeDrawers);
@@ -2844,6 +3072,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   document.getElementById('closeVoice').addEventListener('click', closeDrawers);
   document.getElementById('closeStudio').addEventListener('click', closeDrawers);
   document.getElementById('closeMonitor').addEventListener('click', closeDrawers);
+  document.getElementById('closeMcp').addEventListener('click', closeDrawers);
 
   document.getElementById('btnDrawerLeft').addEventListener('click', () => {
     const isOpen = document.getElementById('drawerLeft').classList.contains('open');
@@ -3938,9 +4167,11 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     S.activeMessages = s.activeMessages || [];
     S.browser = s.browser || { running: false };
     S.github = s.github || null;
+    S.mcp = s.mcp || { servers: [], presets: [], connectedCount: 0, totalTools: 0 };
     if (s.voice) S.voice = { ...S.voice, ...s.voice };
 
     renderChrome();
+    if (window.__renderMcpChrome) window.__renderMcpChrome();
     renderTabs();
     renderAllMessages();
     updateVisionBar();
@@ -4648,6 +4879,8 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 
   // --- Interactive / Commands & @ Context Popovers ---
   const SLASH_CMDS = [
+    { cmd: '/mcp', desc: '🔌 MCP Hub: подключить весь ПК и программы в 1 клик', run: () => openMcpDrawer('presets') },
+    { cmd: '/pc', desc: '🖥️ Мгновенно подключить/отключить MCP всего ПК', run: () => togglePcFullMcp() },
     { cmd: '/new', desc: 'Новая сессия чата', run: () => createNewSession() },
     { cmd: '/arena', desc: 'Арена Моделей — сравнение 2 ИИ бок о бок (⚔️)', run: () => openArenaModal() },
     { cmd: '/studio', desc: 'Студия ИИ: Персоны, Долговременная Память и Промпты (🧠)', run: () => openStudioDrawer('personas') },
@@ -6318,7 +6551,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     chatScrollEl.scrollTo({ top: chatScrollEl.scrollHeight, behavior: 'smooth' });
   });
 
-  // --- Hero Quick-Action Cards ---
+  // --- Hero Quick-Action Pills ---
   document.querySelectorAll('#heroCards .hero-card').forEach((card) => {
     card.addEventListener('click', () => {
       if (card.dataset.heroPrompt) {
@@ -6326,7 +6559,9 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         return;
       }
       const act = card.dataset.heroAction;
-      if (act === 'arena') openArenaModal();
+      if (act === 'mcp-pc-quick') togglePcFullMcp();
+      else if (act === 'mcp') openMcpDrawer('presets');
+      else if (act === 'arena') openArenaModal();
       else if (act === 'studio-memory') openStudioDrawer('personas');
       else if (act === 'monitor') openMonitorDrawer();
       else if (act === 'imagine') openImagineDrawer();
@@ -6338,7 +6573,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   let activeStudioTab = 'personas';
   function setStudioTab(tab) {
     activeStudioTab = tab;
-    document.querySelectorAll('.studio-tab').forEach((b) => b.classList.toggle('active', b.dataset.studioTab === tab));
+    document.querySelectorAll('.studio-tab[data-studio-tab]').forEach((b) => b.classList.toggle('active', b.dataset.studioTab === tab));
     document.getElementById('studioPanePersonas').classList.toggle('active', tab === 'personas');
     document.getElementById('studioPaneMemory').classList.toggle('active', tab === 'memory');
     document.getElementById('studioPanePrompts').classList.toggle('active', tab === 'prompts');
@@ -6346,7 +6581,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     else if (tab === 'personas') renderPersonasList();
     else if (tab === 'prompts') renderPromptsList();
   }
-  document.querySelectorAll('.studio-tab').forEach((b) => {
+  document.querySelectorAll('.studio-tab[data-studio-tab]').forEach((b) => {
     b.addEventListener('click', () => setStudioTab(b.dataset.studioTab));
   });
 
@@ -6998,6 +7233,359 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     a.download = 'ollamacode_artifact.' + ext;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  });
+
+  // --- 1-CLICK MCP HUB (Full PC & Programs) ---
+  let activeMcpTab = 'presets';
+  function setMcpTab(tab) {
+    activeMcpTab = tab;
+    document.querySelectorAll('.studio-tab[data-mcp-tab]').forEach((b) => b.classList.toggle('active', b.dataset.mcpTab === tab));
+    document.getElementById('mcpPanePresets').classList.toggle('active', tab === 'presets');
+    document.getElementById('mcpPaneActive').classList.toggle('active', tab === 'active');
+    document.getElementById('mcpPaneCustom').classList.toggle('active', tab === 'custom');
+    if (tab === 'custom') runMcpDiscover(false);
+  }
+  document.querySelectorAll('.studio-tab[data-mcp-tab]').forEach((b) => {
+    b.addEventListener('click', () => setMcpTab(b.dataset.mcpTab));
+  });
+
+  function renderMcpChrome() {
+    const mcp = S.mcp || { servers: [], presets: [], connectedCount: 0, totalTools: 0 };
+    const btn = document.getElementById('btnDrawerMcp');
+    const lbl = document.getElementById('mcpTopLbl');
+    const pcSrv = (mcp.servers || []).find((x) => x.id === 'pc-full');
+    const pcOn = Boolean(pcSrv && pcSrv.connected);
+
+    btn.classList.toggle('has-live', mcp.connectedCount > 0);
+    if (mcp.connectedCount === 0) lbl.textContent = 'MCP';
+    else if (pcOn && mcp.connectedCount === 1) lbl.textContent = 'MCP · ПК (' + mcp.totalTools + ')';
+    else lbl.textContent = 'MCP · ' + mcp.connectedCount + ' (' + mcp.totalTools + ')';
+
+    const heroPill = document.getElementById('heroPcMcpPill');
+    const heroLbl = document.getElementById('heroPcMcpLbl');
+    if (heroPill && heroLbl) {
+      heroPill.classList.toggle('connected-pill', pcOn);
+      heroLbl.textContent = pcOn ? 'Весь ПК подключён (' + (pcSrv.toolCount || 10) + ' инстр.)' : 'Подключить весь ПК (MCP)';
+    }
+
+    const banner = document.getElementById('mcpPcBanner');
+    const pcBtn = document.getElementById('btnTogglePcFull');
+    const pcSub = document.getElementById('mcpPcSub');
+    if (banner && pcBtn) {
+      banner.classList.toggle('on', pcOn);
+      pcBtn.textContent = pcOn ? '✓ Подключён (Выкл)' : '⚡ Подключить';
+      pcBtn.className = pcOn ? 'btn btn-sm' : 'btn btn-primary btn-sm';
+      if (pcSub) {
+        pcSub.textContent = pcOn
+          ? 'Активно ' + (pcSrv.toolCount || 10) + ' системных MCP-инструментов — ИИ видит окна, процессы, программы, буфер, скриншоты'
+          : 'Программы, окна, процессы, буфер, скриншот, громкость — 0 зависимостей';
+      }
+    }
+
+    const fsSrv = (mcp.servers || []).find((x) => x.id === 'pc-fs-all');
+    const fsBtn = document.getElementById('btnQuickFsAll');
+    if (fsBtn) {
+      const fsOn = Boolean(fsSrv && fsSrv.connected);
+      fsBtn.textContent = fsOn ? '✓ Диски ПК подключены' : '💾 + Все диски ПК';
+    }
+
+    const cntEl = document.getElementById('mcpActiveCnt');
+    if (cntEl) cntEl.textContent = String(mcp.connectedCount || 0);
+  }
+  window.__renderMcpChrome = renderMcpChrome;
+
+  async function refreshMcpStatus() {
+    try {
+      const r = await api('/api/mcp/status');
+      S.mcp = r.mcp || S.mcp;
+      renderMcpUi();
+    } catch {}
+  }
+
+  function renderMcpUi() {
+    renderMcpChrome();
+    const mcp = S.mcp || { servers: [], presets: [] };
+    const srvById = new Map((mcp.servers || []).map((s) => [s.id, s]));
+
+    // 1. Presets list
+    const presetsEl = document.getElementById('mcpPresetsList');
+    presetsEl.innerHTML = '';
+    for (const p of mcp.presets || []) {
+      const existing = srvById.get(p.id);
+      const isOn = Boolean(existing && existing.connected);
+      const card = document.createElement('div');
+      card.className = 'mcp-card' + (isOn ? ' connected' : '');
+      const badgeText = p.builtin ? '⚡ 0 мс · Встроенный' : (p.transport === 'http' ? '🌐 HTTP/SSE' : '📦 ' + p.command);
+      card.innerHTML =
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+          '<div style="font-size:13px;font-weight:600">' + esc(p.icon + ' ' + p.name) + '</div>' +
+          '<button class="btn btn-sm ' + (isOn ? '' : 'btn-primary') + '" data-preset-btn>' + (isOn ? '✓ Выкл' : 'Подключить') + '</button>' +
+        '</div>' +
+        '<div style="font-size:11.5px;color:var(--text-muted);line-height:1.4">' + esc(p.description) + '</div>' +
+        '<div style="display:flex;gap:5px;flex-wrap:wrap">' +
+          '<span class="pill" style="font-size:10.5px">' + esc(badgeText) + '</span>' +
+          (isOn ? '<span class="pill" style="font-size:10.5px;color:var(--success)">● ' + (existing.toolCount || 0) + ' инстр.</span>' : '') +
+        '</div>';
+      card.querySelector('[data-preset-btn]').addEventListener('click', async (e) => {
+        const b = e.currentTarget;
+        b.disabled = true;
+        try {
+          if (isOn) {
+            const r = await api('/api/mcp/disconnect', { method: 'POST', body: { id: p.id } });
+            S.mcp = r.mcp;
+            renderMcpUi();
+          } else {
+            const env = {};
+            for (const reqKey of p.requiresEnv || []) {
+              const label = reqKey === 'OBSIDIAN_VAULT_PATH'
+                ? 'Укажите путь к папке вашего Obsidian Vault (можно оставить пустым для текущей папки):'
+                : 'Введите значение для ' + reqKey + ':';
+              const val = prompt(label, '');
+              if (val === null) { b.disabled = false; return; }
+              if (val.trim()) env[reqKey] = val.trim();
+            }
+            b.textContent = 'Подключение...';
+            const r = await api('/api/mcp/preset', { method: 'POST', body: { presetId: p.id, env } });
+            S.mcp = r.mcp;
+            renderMcpUi();
+          }
+        } catch (err) {
+          alert('Ошибка MCP (' + p.name + '): ' + err.message);
+          await refreshMcpStatus();
+        } finally {
+          b.disabled = false;
+        }
+      });
+      presetsEl.appendChild(card);
+    }
+
+    // 2. Active & Saved servers list with direct 1-click tool tester
+    const listEl = document.getElementById('mcpServersList');
+    listEl.innerHTML = '';
+    const servers = mcp.servers || [];
+    if (!servers.length) {
+      listEl.innerHTML = '<div style="font-size:12px;color:var(--text-muted);text-align:center;padding:16px">Пока нет подключённых MCP-серверов.<br/>Нажмите <strong>«⚡ Подключить»</strong> на карточке «Весь компьютер» сверху!</div>';
+    } else {
+      for (const s of servers) {
+        const card = document.createElement('div');
+        card.className = 'mcp-card' + (s.connected ? ' connected' : (s.error ? ' error' : ''));
+        const statusTxt = s.connected
+          ? '<span style="color:var(--success)">● Подключён · ' + s.toolCount + ' инстр.</span>'
+          : (s.error ? '<span style="color:var(--danger)">✕ ' + esc(s.error.slice(0, 70)) + '</span>' : '<span style="color:var(--text-soft)">○ Отключён</span>');
+        card.innerHTML =
+          '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px">' +
+            '<div><div style="font-size:13px;font-weight:600">' + esc((s.icon || '🔌') + ' ' + s.name) + '</div>' +
+            '<div style="font-size:11px;margin-top:1px">' + statusTxt + '</div></div>' +
+            '<div style="display:flex;gap:4px">' +
+              '<button class="btn btn-sm" data-mcp-toggle>' + (s.connected ? 'Выкл' : 'Вкл') + '</button>' +
+              '<button class="btn btn-sm btn-danger" data-mcp-del title="Удалить">✕</button>' +
+            '</div>' +
+          '</div>';
+
+        card.querySelector('[data-mcp-toggle]').addEventListener('click', async (e) => {
+          e.currentTarget.disabled = true;
+          try {
+            const ep = s.connected ? '/api/mcp/disconnect' : '/api/mcp/connect';
+            const r = await api(ep, { method: 'POST', body: { id: s.id } });
+            S.mcp = r.mcp;
+            renderMcpUi();
+          } catch (err) {
+            alert('Ошибка MCP: ' + err.message);
+            await refreshMcpStatus();
+          }
+        });
+        card.querySelector('[data-mcp-del]').addEventListener('click', async () => {
+          const r = await api('/api/mcp/remove', { method: 'POST', body: { id: s.id } });
+          S.mcp = r.mcp;
+          renderMcpUi();
+        });
+
+        if (s.connected && s.tools && s.tools.length) {
+          const det = document.createElement('details');
+          det.style.marginTop = '4px';
+          det.innerHTML = '<summary style="cursor:pointer;font-size:11.5px;color:var(--text-muted)">Инструменты (' + s.tools.length + ') — нажми ▶ Тест</summary>';
+          const toolsWrap = document.createElement('div');
+          toolsWrap.style.cssText = 'display:flex;flex-direction:column;gap:4px;margin-top:6px';
+          for (const t of s.tools) {
+            const row = document.createElement('div');
+            row.className = 'mcp-tool-row';
+            row.innerHTML =
+              '<div style="min-width:0"><strong style="font-family:monospace">' + esc(t.name) + '</strong>' +
+              '<div style="font-size:10.5px;color:var(--text-soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(t.description || '') + '</div></div>' +
+              '<button class="btn btn-sm" style="padding:2px 7px;font-size:11px;flex-shrink:0" data-run-tool>▶ Тест</button>';
+            row.querySelector('[data-run-tool]').addEventListener('click', async () => {
+              const reqKeys = (t.inputSchema && Array.isArray(t.inputSchema.required)) ? t.inputSchema.required : [];
+              const args = {};
+              for (const k of reqKeys) {
+                const v = prompt('Параметр "' + k + '" для ' + s.id + '/' + t.name + ':', '');
+                if (v === null) return;
+                args[k] = v;
+              }
+              const outBox = document.getElementById('mcpTestOutput');
+              outBox.classList.add('show');
+              outBox.textContent = '⏳ Вызов ' + s.id + '/' + t.name + '...';
+              try {
+                const r = await api('/api/mcp/call', { method: 'POST', body: { server: s.id, tool: t.name, args } });
+                outBox.textContent = '✓ ' + s.id + '/' + t.name + ':\\n\\n' + (r.output || '(пусто)');
+              } catch (err) {
+                outBox.textContent = '✕ Ошибка: ' + err.message;
+              }
+            });
+            toolsWrap.appendChild(row);
+          }
+          det.appendChild(toolsWrap);
+          card.appendChild(det);
+        }
+        listEl.appendChild(card);
+      }
+    }
+  }
+
+  async function togglePcFullMcp() {
+    const mcp = S.mcp || { servers: [] };
+    const pcSrv = (mcp.servers || []).find((x) => x.id === 'pc-full');
+    try {
+      if (pcSrv && pcSrv.connected) {
+        const r = await api('/api/mcp/disconnect', { method: 'POST', body: { id: 'pc-full' } });
+        S.mcp = r.mcp;
+      } else {
+        const r = await api('/api/mcp/preset', { method: 'POST', body: { presetId: 'pc-full' } });
+        S.mcp = r.mcp;
+      }
+      renderMcpUi();
+    } catch (err) {
+      alert('Ошибка подключения Весь ПК MCP: ' + err.message);
+    }
+  }
+
+  async function runMcpDiscover(showEmptyNotice = true) {
+    const el = document.getElementById('mcpDiscoveredList');
+    el.innerHTML = '<div style="font-size:11.5px;color:var(--text-muted)">🔍 Поиск MCP-конфигов в Claude Desktop, Cursor, VS Code, Windsurf...</div>';
+    try {
+      const r = await api('/api/mcp/discover');
+      const list = r.discovered || [];
+      el.innerHTML = '';
+      if (!list.length) {
+        el.innerHTML = '<div style="font-size:11.5px;color:var(--text-soft)">' + (showEmptyNotice ? 'На этом ПК пока не найдено внешних MCP-конфигов (Claude Desktop / Cursor / VS Code). Вы можете добавить любой MCP ниже!' : 'Внешние MCP-конфиги не найдены.') + '</div>';
+        return;
+      }
+      for (const item of list) {
+        const row = document.createElement('div');
+        row.className = 'mcp-tool-row';
+        row.innerHTML =
+          '<div style="min-width:0"><strong>' + esc(item.name) + '</strong> <span class="pill" style="font-size:10px">' + esc(item.source) + '</span>' +
+          '<div style="font-size:10.5px;color:var(--text-soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(item.transport === 'http' ? item.url : [item.command, ...(item.args || [])].join(' ')) + '</div></div>' +
+          '<button class="btn btn-primary btn-sm" style="flex-shrink:0">Импорт</button>';
+        row.querySelector('button').addEventListener('click', async (e) => {
+          e.currentTarget.disabled = true;
+          e.currentTarget.textContent = '...';
+          try {
+            const res = await api('/api/mcp/import', { method: 'POST', body: { server: item, connectNow: true } });
+            S.mcp = res.mcp;
+            renderMcpUi();
+            setMcpTab('active');
+          } catch (err) {
+            alert('Ошибка импорта: ' + err.message);
+          } finally {
+            e.currentTarget.disabled = false;
+            e.currentTarget.textContent = 'Импорт';
+          }
+        });
+        el.appendChild(row);
+      }
+    } catch (err) {
+      el.innerHTML = '<div style="font-size:11.5px;color:var(--danger)">' + esc(err.message) + '</div>';
+    }
+  }
+
+  function openMcpDrawer(tab = 'presets') {
+    const isOpen = document.getElementById('drawerMcp').classList.contains('open');
+    closeDrawers();
+    if (!isOpen || tab !== activeMcpTab) {
+      document.getElementById('drawerMcp').classList.add('open');
+      document.getElementById('drawerBackdrop').classList.add('show');
+      document.getElementById('btnDrawerMcp').classList.add('active');
+      setMcpTab(tab);
+      refreshMcpStatus();
+    }
+  }
+
+  document.getElementById('btnDrawerMcp').addEventListener('click', () => openMcpDrawer('presets'));
+  document.getElementById('dlMcp').addEventListener('click', () => { closeDrawers(); openMcpDrawer('presets'); });
+  document.getElementById('btnTogglePcFull').addEventListener('click', togglePcFullMcp);
+  document.getElementById('btnQuickFsAll').addEventListener('click', async () => {
+    const fsSrv = (S.mcp?.servers || []).find((x) => x.id === 'pc-fs-all');
+    try {
+      const r = fsSrv && fsSrv.connected
+        ? await api('/api/mcp/disconnect', { method: 'POST', body: { id: 'pc-fs-all' } })
+        : await api('/api/mcp/preset', { method: 'POST', body: { presetId: 'pc-fs-all' } });
+      S.mcp = r.mcp;
+      renderMcpUi();
+    } catch (err) { alert(err.message); }
+  });
+  document.getElementById('btnQuickDiscover').addEventListener('click', () => setMcpTab('custom'));
+  document.getElementById('mcpDiscoverBtn').addEventListener('click', () => runMcpDiscover(true));
+
+  document.getElementById('mcpNewTransport').addEventListener('change', (e) => {
+    const isHttp = e.target.value === 'http';
+    document.getElementById('mcpStdioFields').style.display = isHttp ? 'none' : 'flex';
+    document.getElementById('mcpHttpFields').style.display = isHttp ? 'flex' : 'none';
+  });
+
+  document.getElementById('mcpAddCustomBtn').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const name = document.getElementById('mcpNewName').value.trim();
+    const transport = document.getElementById('mcpNewTransport').value;
+    const command = document.getElementById('mcpNewCmd').value.trim();
+    const argsRaw = document.getElementById('mcpNewArgs').value.trim();
+    const url = document.getElementById('mcpNewUrl').value.trim();
+    if (!name) return alert('Укажите название MCP-сервера.');
+    if (transport === 'stdio' && !command) return alert('Укажите команду запуска (например, npx, python или путь к .exe).');
+    if (transport === 'http' && !url) return alert('Укажите URL сервера (например, http://127.0.0.1:8080/mcp).');
+    btn.disabled = true;
+    btn.textContent = 'Подключение...';
+    try {
+      const args = argsRaw ? argsRaw.match(/(?:[^\\s"]+|"[^"]*")+/g).map((s) => s.replace(/^"|"$/g, '')) : [];
+      const r = await api('/api/mcp/add', {
+        method: 'POST',
+        body: { name, transport, command, args, url, connectNow: true, autoConnect: true },
+      });
+      S.mcp = r.mcp;
+      document.getElementById('mcpNewName').value = '';
+      document.getElementById('mcpNewCmd').value = '';
+      document.getElementById('mcpNewArgs').value = '';
+      document.getElementById('mcpNewUrl').value = '';
+      renderMcpUi();
+      setMcpTab('active');
+      if (!r.ok && r.error) alert('Сервер сохранён, но не удалось подключиться сразу:\\n' + r.error);
+    } catch (err) {
+      alert('Ошибка: ' + err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '⚡ Подключить сервер';
+    }
+  });
+
+  document.getElementById('mcpImportJsonBtn').addEventListener('click', async (e) => {
+    const raw = document.getElementById('mcpJsonInput').value.trim();
+    if (!raw) return alert('Вставьте JSON конфигурацию mcpServers.');
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const r = await api('/api/mcp/import', { method: 'POST', body: { rawJson: raw, connectNow: true } });
+      S.mcp = r.mcp;
+      document.getElementById('mcpJsonInput').value = '';
+      renderMcpUi();
+      setMcpTab('active');
+      const failed = (r.imported || []).filter((x) => !x.ok);
+      if (failed.length) {
+        alert('Импортировано! Ошибки подключения:\\n' + failed.map((x) => x.id + ': ' + x.error).join('\\n'));
+      }
+    } catch (err) {
+      alert('Ошибка JSON импорта: ' + err.message);
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   // Global keyboard shortcuts (Ctrl+K palette, Alt+V Jarvis HUD, Space inside Jarvis HUD)

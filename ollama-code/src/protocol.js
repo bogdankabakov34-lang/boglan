@@ -275,6 +275,22 @@ export const NATIVE_TOOLS = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'mcp',
+      description: 'Call any connected MCP server tool (full PC control, apps, Obsidian, Blender, SQLite, etc.) or list connected MCP tools',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', description: 'call | list' },
+          server: { type: 'string', description: 'MCP server id (e.g. pc-full, pc-fs-all, obsidian)' },
+          tool: { type: 'string', description: 'Tool name on that MCP server' },
+          args: { type: 'object', description: 'Arguments object for the MCP tool' },
+        },
+      },
+    },
+  },
 ];
 
 const KNOWN_TOOL_NAMES = new Set(NATIVE_TOOLS.map((t) => t.function.name));
@@ -290,6 +306,7 @@ export function buildSystemPrompt({
   systemPaths = null,
   personaPrompt = '',
   memoryBlock = '',
+  mcpBlock = '',
 } = {}) {
   const sys = systemPaths || getSystemPaths(workspaceDir || process.cwd());
   const extras = [];
@@ -298,6 +315,9 @@ export function buildSystemPrompt({
   }
   if (memoryBlock && String(memoryBlock).trim()) {
     extras.push(String(memoryBlock).trim());
+  }
+  if (mcpBlock && String(mcpBlock).trim()) {
+    extras.push(String(mcpBlock).trim());
   }
   const suffix = extras.length > 0 ? `\n\n${extras.join('\n\n')}` : '';
 
@@ -411,7 +431,7 @@ export function detectActionIntent(userInput) {
 }
 
 const EMPTY_TAGS = new Set(['read', 'ls', 'grep', 'delete', 'mkdir', 'move', 'copy']);
-const BLOCK_TAGS = new Set(['write', 'edit', 'run', 'browser', 'github', 'memory', 'tool', 'tool_call']);
+const BLOCK_TAGS = new Set(['write', 'edit', 'run', 'browser', 'github', 'memory', 'mcp', 'tool', 'tool_call']);
 const ALL_TAGS = [...EMPTY_TAGS, ...BLOCK_TAGS];
 
 /**
@@ -584,6 +604,26 @@ function buildToolCallFromTag(tagName, attrs, body = '') {
         arguments: args,
       };
     }
+    case 'mcp': {
+      const args = { ...attrs };
+      const bodyClean = stripOuterSingleNewlines(body).trim();
+      if (!args.action) args.action = args.tool ? 'call' : 'list';
+      let parsedArgs = {};
+      if (typeof args.args === 'string' && args.args.trim()) {
+        try { parsedArgs = JSON.parse(args.args); } catch { parsedArgs = { input: args.args }; }
+      } else if (bodyClean) {
+        try { parsedArgs = JSON.parse(bodyClean); } catch { parsedArgs = { input: bodyClean }; }
+      }
+      return {
+        name: 'mcp',
+        arguments: {
+          action: args.action,
+          server: args.server || args.id || '',
+          tool: args.tool || args.name || '',
+          args: parsedArgs,
+        },
+      };
+    }
     case 'edit': {
       const oldMatch = body.match(/<old>([\s\S]*?)<\/old>/i);
       const newMatch = body.match(/<new>([\s\S]*?)<\/new>/i);
@@ -744,6 +784,9 @@ export function normalizeToolAlias(name) {
     remember: 'memory',
     save_memory: 'memory',
     recall: 'memory',
+    mcp: 'mcp',
+    mcp_call: 'mcp',
+    mcp_tool: 'mcp',
   };
   return aliases[n] || n;
 }

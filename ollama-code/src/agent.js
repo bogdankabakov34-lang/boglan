@@ -208,6 +208,7 @@ export class AgentEngine {
       model: this.model,
     });
     const memoryBlock = this.storage ? this.storage.buildMemoryPromptBlock() : '';
+    const mcpBlock = this.tools?.mcp ? this.tools.mcp.buildPromptBlock() : '';
     const prompt = buildSystemPrompt({
       protocol: this.activeProtocol,
       mode: this.mode,
@@ -215,6 +216,7 @@ export class AgentEngine {
       systemPaths: this.permissions.getSystemPaths(),
       personaPrompt: this.persona?.prompt || '',
       memoryBlock,
+      mcpBlock,
     });
     this.context.setSystemPrompt(prompt);
     this.context.setNumCtx(this.numCtx);

@@ -271,6 +271,8 @@ export class PermissionManager {
     const isGithubAct = action === 'github_act';
     const isMemoryRead = action === 'memory_read';
     const isMemoryWrite = action === 'memory_write';
+    const isMcpRead = action === 'mcp_read';
+    const isMcpAct = action === 'mcp_act';
     const isMutatingFileOp =
       action === 'write' || action === 'edit' || action === 'mkdir' || action === 'move' || action === 'copy';
     const isDeleteOp = action === 'delete';
@@ -416,6 +418,40 @@ export class PermissionManager {
       return {
         decision: 'allow',
         reason: 'Сохранение факта в локальную долговременную память',
+        insideWorkspace: true,
+        resolvedPath: targetPath,
+      };
+    }
+
+    // Connected MCP servers (PC control, apps, Obsidian, Blender, external tools)
+    if (isMcpRead || isMcpAct) {
+      if (isMcpRead) {
+        return {
+          decision: 'allow',
+          reason: 'Чтение данных через подключённый MCP-сервер',
+          insideWorkspace: true,
+          resolvedPath: targetPath,
+        };
+      }
+      if (this.mode === PERMISSION_MODES.READ_ONLY) {
+        return {
+          decision: 'deny',
+          reason: 'Режим «Только чтение»: изменяющие действия MCP отключены. Включите через /perm.',
+          insideWorkspace: true,
+          resolvedPath: targetPath,
+        };
+      }
+      if (this.mode === PERMISSION_MODES.FULL_COMPUTER || this.alwaysAllowedOps.has('mcp_act')) {
+        return {
+          decision: 'allow',
+          reason: 'Полный доступ: выполнение инструмента MCP разрешено',
+          insideWorkspace: true,
+          resolvedPath: targetPath,
+        };
+      }
+      return {
+        decision: 'ask',
+        reason: 'Действие через подключённый MCP-сервер (программа / ПК)',
         insideWorkspace: true,
         resolvedPath: targetPath,
       };

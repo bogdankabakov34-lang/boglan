@@ -19,6 +19,7 @@ import { MODEL_LIBRARY, shouldShowContextMemoryWarning } from './models-catalog.
 import { VoiceManager } from './voice.js';
 import { AppStorage } from './storage.js';
 import { SystemTelemetry } from './telemetry.js';
+import { McpManager } from './mcp.js';
 import { openInBrowser, startWebServer } from './web-server.js';
 import {
   LinePrompt,
@@ -63,6 +64,7 @@ const SLASH_COMMANDS = [
   '/models',
   '/pull',
   '/perm',
+  '/mcp',
   '/dir',
   '/undo',
   '/diff',
@@ -213,6 +215,7 @@ function printSlashHelp() {
     `${paint.cyan('/model')} ${paint.gray('[имя]')}             Выбрать модель Ollama (стрелки ↑/↓ + автопрогрев)`,
     `${paint.cyan('/pull')} ${paint.gray('<модель>')}           Скачать модель из Ollama (напр.: /pull qwen2.5-coder:7b)`,
     `${paint.cyan('/perm')} ${paint.gray('[режим]')}            Настроить права доступа к ПК (workspace | ask | full | readonly)`,
+    `${paint.cyan('/mcp')} ${paint.gray('[pc|presets|add|off]')} Подключить MCP программ или всего ПК (/mcp pc — в 1 команду!)`,
     `${paint.cyan('/dir')} ${paint.gray('<путь>')}              Сменить рабочую папку`,
     `${paint.cyan('/undo')} ${paint.gray('[list]')}             Откатить последнее изменение файла (или история правок)`,
     `${paint.cyan('/diff')}                    Показать цветные diff всех изменений за сессию`,
@@ -739,7 +742,9 @@ export async function runCli(argv = process.argv.slice(2)) {
 
   const permissions = new PermissionManager({ workspaceDir: opts.dir });
   const undoManager = new UndoManager();
-  const tools = new ToolExecutor({ permissions, undoManager });
+  const mcpManager = new McpManager({ workspaceDir: opts.dir });
+  mcpManager.autoConnectSaved().catch(() => {});
+  const tools = new ToolExecutor({ permissions, undoManager, mcp: mcpManager });
 
   const prompt = new LinePrompt({
     completer: buildCompleter(permissions),
@@ -1155,6 +1160,58 @@ export async function runCli(argv = process.argv.slice(2)) {
           permissions.setWorkspaceDir(target);
           agent.refreshWorkspacePrompt();
           console.log(`${paint.green('✓')} Рабочая папка: ${paint.cyan(permissions.workspaceDir)}`);
+          continue;
+        }
+
+        if (cmd === '/mcp') {
+          const parts = argStr.split(/\s+/).filter(Boolean);
+          const sub = (parts[0] || '').toLowerCase();
+          mcpManager.setWorkspaceDir(permissions.workspaceDir);
+          if (!sub || sub === 'status' || sub === 'list') {
+            const st = mcpManager.getStatus();
+            const rows = st.servers.length
+              ? st.servers.map(
+                  (s) =>
+                    `  ${s.connected ? paint.green('●') : paint.gray('○')} ${paint.bold(s.id)} (${s.name}) — ${
+                      s.connected ? `${s.toolCount} инстр.` : s.error ? paint.red(s.error) : 'отключён'
+                    }`
+                )
+              : ['  Нет подключённых MCP. Быстрый старт: /mcp pc (весь ПК) или /mcp presets'];
+            console.log(renderPanel('🔌 MCP HUB (Программы и Весь ПК)', rows, c.primary));
+          } else if (sub === 'pc' || sub === 'full') {
+            const sv = await mcpManager.connectPreset('pc-full');
+            agent.refreshWorkspacePrompt();
+            console.log(`${paint.green('✓')} Подключён Full PC MCP (${sv.toolCount} системных инструментов)!`);
+          } else if (sub === 'presets') {
+            const rows = mcpManager.getStatus().presets.map(
+              (p) => `  ${paint.cyan(p.id.padEnd(16))} ${p.icon} ${paint.bold(p.name)} — ${p.description}`
+            );
+            console.log(renderPanel('КАТАЛОГ MCP ПРЕСЕТОВ (/mcp connect <id>)', rows, c.primary));
+          } else if (sub === 'connect' && parts[1]) {
+            const targetId = parts[1];
+            const isPreset = mcpManager.getStatus().presets.some((p) => p.id === targetId);
+            const sv = isPreset ? await mcpManager.connectPreset(targetId) : await mcpManager.connect(targetId);
+            agent.refreshWorkspacePrompt();
+            console.log(`${paint.green('✓')} MCP "${sv.name}" подключён (${sv.toolCount} инстр.).`);
+          } else if ((sub === 'off' || sub === 'disconnect') && parts[1]) {
+            mcpManager.disconnect(parts[1], true);
+            agent.refreshWorkspacePrompt();
+            console.log(`${paint.yellow('○')} MCP "${parts[1]}" отключён.`);
+          } else if (sub === 'add' && parts.length >= 3) {
+            const name = parts[1];
+            const target = parts[2];
+            const isUrl = /^https?:\/\//i.test(target);
+            const rec = mcpManager.upsertServer(
+              isUrl
+                ? { name, transport: 'http', url: target, autoConnect: true }
+                : { name, transport: 'stdio', command: target, args: parts.slice(3), autoConnect: true }
+            );
+            const sv = await mcpManager.connect(rec.id);
+            agent.refreshWorkspacePrompt();
+            console.log(`${paint.green('✓')} MCP "${sv.name}" добавлен и подключён (${sv.toolCount} инстр.).`);
+          } else {
+            console.log(paint.gray('Использование: /mcp | /mcp pc | /mcp presets | /mcp connect <id> | /mcp off <id> | /mcp add <имя> <cmd|url> [args]'));
+          }
           continue;
         }
 
@@ -1650,6 +1707,7 @@ export async function runCli(argv = process.argv.slice(2)) {
     }
   } finally {
     if (webHandle) await webHandle.close().catch(() => {});
+    mcpManager.closeAll();
     await tools.closeBrowser().catch(() => {});
     prompt.close();
     client.destroy();
