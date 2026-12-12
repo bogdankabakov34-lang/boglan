@@ -181,17 +181,20 @@ function safeReadJson(filePath, fallback) {
 function safeWriteJsonSync(filePath, data) {
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-  fs.renameSync(tmp, filePath);
-}
-
-async function safeWriteJsonAsync(filePath, data) {
-  const dir = path.dirname(filePath);
-  await fsp.mkdir(dir, { recursive: true });
-  const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(3).toString('hex')}.tmp`;
-  await fsp.writeFile(tmp, JSON.stringify(data, null, 2), 'utf8');
-  await fsp.rename(tmp, filePath);
+  const content = JSON.stringify(data, null, 2);
+  const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  fs.writeFileSync(tmp, content, 'utf8');
+  try {
+    fs.renameSync(tmp, filePath);
+  } catch {
+    // Windows EPERM/EBUSY fallback when antivirus or rapid consecutive writes lock rename
+    fs.writeFileSync(filePath, content, 'utf8');
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      // ignore
+    }
+  }
 }
 
 function escapeHtml(str) {
@@ -378,8 +381,7 @@ export class AppStorage {
     this._saveTimer = setTimeout(() => {
       this._saveTimer = null;
       try {
-        const payload = getPayloadFn();
-        safeWriteJsonAsync(this.sessionsFile, payload).catch(() => {});
+        safeWriteJsonSync(this.sessionsFile, getPayloadFn());
       } catch {
         // non-fatal
       }

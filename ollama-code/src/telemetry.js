@@ -24,36 +24,40 @@ function readCpuTimes() {
 
 function queryNvidiaSmi() {
   return new Promise((resolve) => {
-    execFile(
-      'nvidia-smi',
-      [
-        '--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw',
-        '--format=csv,noheader,nounits',
-      ],
-      { timeout: 1800, windowsHide: true },
-      (err, stdout) => {
-        if (err || !stdout) return resolve([]);
-        const gpus = [];
-        for (const rawLine of stdout.split(/\r?\n/)) {
-          const line = rawLine.trim();
-          if (!line) continue;
-          const parts = line.split(',').map((s) => s.trim());
-          if (parts.length < 4) continue;
-          const memUsedMb = parseFloat(parts[2]) || 0;
-          const memTotalMb = parseFloat(parts[3]) || 0;
-          gpus.push({
-            name: parts[0] || 'NVIDIA GPU',
-            utilPct: Math.min(100, Math.max(0, Math.round(parseFloat(parts[1]) || 0))),
-            vramUsedMb: Math.round(memUsedMb),
-            vramTotalMb: Math.round(memTotalMb),
-            vramPct: memTotalMb > 0 ? Math.min(100, Math.round((memUsedMb / memTotalMb) * 100)) : 0,
-            tempC: Number.isFinite(parseFloat(parts[4])) ? Math.round(parseFloat(parts[4])) : null,
-            powerW: Number.isFinite(parseFloat(parts[5])) ? Number(parseFloat(parts[5]).toFixed(1)) : null,
-          });
+    try {
+      execFile(
+        'nvidia-smi',
+        [
+          '--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw',
+          '--format=csv,noheader,nounits',
+        ],
+        { timeout: 1800, windowsHide: true },
+        (err, stdout) => {
+          if (err || !stdout) return resolve([]);
+          const gpus = [];
+          for (const rawLine of stdout.split(/\r?\n/)) {
+            const line = rawLine.trim();
+            if (!line) continue;
+            const parts = line.split(',').map((s) => s.trim());
+            if (parts.length < 4) continue;
+            const memUsedMb = parseFloat(parts[2]) || 0;
+            const memTotalMb = parseFloat(parts[3]) || 0;
+            gpus.push({
+              name: parts[0] || 'NVIDIA GPU',
+              utilPct: Math.min(100, Math.max(0, Math.round(parseFloat(parts[1]) || 0))),
+              vramUsedMb: Math.round(memUsedMb),
+              vramTotalMb: Math.round(memTotalMb),
+              vramPct: memTotalMb > 0 ? Math.min(100, Math.round((memUsedMb / memTotalMb) * 100)) : 0,
+              tempC: Number.isFinite(parseFloat(parts[4])) ? Math.round(parseFloat(parts[4])) : null,
+              powerW: Number.isFinite(parseFloat(parts[5])) ? Number(parseFloat(parts[5]).toFixed(1)) : null,
+            });
+          }
+          resolve(gpus);
         }
-        resolve(gpus);
-      }
-    );
+      );
+    } catch {
+      resolve([]);
+    }
   });
 }
 

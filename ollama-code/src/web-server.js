@@ -310,9 +310,10 @@ export async function startWebServer({
           .slice(0, 70),
     }));
 
-  // Warm up active model in VRAM immediately in background!
+  // Warm up active model in VRAM immediately in background (tracked so /api/ollama/unload never races it!)
+  let pendingWarmup = null;
   if (discovery.connected && activeModel && client) {
-    client.warmupModel(activeModel.name, initialNumCtx, '30m').catch(() => {});
+    pendingWarmup = client.warmupModel(activeModel.name, initialNumCtx, '30m').catch(() => {});
   }
 
   const uploadedAttachments = new Map();
@@ -1458,6 +1459,10 @@ export async function startWebServer({
           sendJson(res, 400, { error: 'Укажите модель для выгрузки.' });
           return;
         }
+        if (pendingWarmup) {
+          await pendingWarmup.catch(() => {});
+          pendingWarmup = null;
+        }
         const result = await client.unloadModel(modelName);
         sendJson(res, result.ok ? 200 : 500, result);
         return;
@@ -2006,6 +2011,7 @@ export async function startWebServer({
         if (activeAbortController) activeAbortController.abort();
         if (client) client.destroy();
         tools.closeBrowser().finally(() => {
+          if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
           server.close(() => resolve());
         });
       });
