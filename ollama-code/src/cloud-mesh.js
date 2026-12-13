@@ -20,10 +20,15 @@ export const CLOUD_STRATEGIES = {
 };
 
 /**
- * Curated catalog of verified free high-speed OpenAI-compatible inference servers (2026).
- * Grouped into zero-key (instant out-of-the-box) and free-key (no credit card, 100–2000+ tok/s).
+ * Curated catalog of 24 verified OpenAI-compatible inference servers (late 2026).
+ * Categories:
+ *  - fast_free: Permanent or renewable free-tier APIs (no credit card required)
+ *  - keyless:   Zero-registration anonymous servers that work out of the box
+ *  - turbo_key: Additional ultra-fast / optional-key providers
+ *  - custom:    Any self-hosted vLLM / LM Studio / llama.cpp / VPS / LAN OpenAI gateway
  */
 export const FREE_PROVIDER_PRESETS = [
+  // ===================== 1. FAST FREE TIERS (NO CARD) =====================
   {
     id: 'groq',
     name: 'Groq LPU (Сверхбыстрый)',
@@ -34,16 +39,17 @@ export const FREE_PROVIDER_PRESETS = [
     envKeys: ['GROQ_API_KEY'],
     baseUrl: 'https://api.groq.com/openai/v1',
     defaultModel: 'openai/gpt-oss-120b',
+    defaultFallbackModels: ['qwen/qwen3.8-27b', 'openai/gpt-oss-20b'],
     suggestedModels: [
       'openai/gpt-oss-120b',
-      'openai/gpt-oss-20b',
       'qwen/qwen3.8-27b',
-      'llama-3.3-70b-versatile',
-      'llama-3.1-8b-instant',
+      'openai/gpt-oss-20b',
+      'groq/compound',
+      'groq/compound-mini',
     ],
     speedHint: '500–1000+ ток/с',
-    speedScore: 820,
-    freeLimits: '30 запр/мин · 1 000 запр/день · 200K токенов/день (без карты)',
+    speedScore: 840,
+    freeLimits: '30 запр/мин · 1 000 запр/день · 200K токенов/день на каждую модель (без карты)',
     signupUrl: 'https://console.groq.com/keys',
     supportsTools: true,
     supportsVision: false,
@@ -60,16 +66,17 @@ export const FREE_PROVIDER_PRESETS = [
     envKeys: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
     defaultModel: 'gemini-2.5-flash',
+    defaultFallbackModels: ['gemini-2.5-flash-lite', 'gemma-4-31b-it'],
     suggestedModels: [
-      'gemini-3.6-flash',
-      'gemini-3.5-flash-lite',
       'gemini-2.5-flash',
+      'gemini-2.5-flash-lite',
+      'gemini-3.6-flash',
       'gemini-2.5-pro',
       'gemma-4-31b-it',
     ],
     speedHint: '150–350 ток/с',
-    speedScore: 340,
-    freeLimits: 'Постоянный Free-тариф без карты (Flash + Gemma 4, большой контекст)',
+    speedScore: 360,
+    freeLimits: 'Постоянный Free-тариф без карты (Flash + Flash-Lite + Gemma 4, большой контекст)',
     signupUrl: 'https://aistudio.google.com/apikey',
     supportsTools: true,
     supportsVision: true,
@@ -79,13 +86,14 @@ export const FREE_PROVIDER_PRESETS = [
   {
     id: 'nvidia_nim',
     name: 'NVIDIA NIM Free Endpoints',
-    badge: '~40 RPM · Без лимита токенов',
+    badge: '~40 RPM · 70B–480B модели',
     category: 'fast_free',
     requiresKey: true,
     defaultApiKey: '',
     envKeys: ['NVIDIA_API_KEY', 'NVAPI_KEY'],
     baseUrl: 'https://integrate.api.nvidia.com/v1',
     defaultModel: 'deepseek-ai/deepseek-v4.1-flash',
+    defaultFallbackModels: ['nvidia/nemotron-3-super-120b-a12b', 'meta/llama-3.3-70b-instruct'],
     suggestedModels: [
       'deepseek-ai/deepseek-v4.1-flash',
       'nvidia/nemotron-3-super-120b-a12b',
@@ -94,7 +102,7 @@ export const FREE_PROVIDER_PRESETS = [
       'qwen/qwen3-coder-480b-a35b-instruct',
     ],
     speedHint: '120–300 ток/с',
-    speedScore: 280,
+    speedScore: 300,
     freeLimits: 'До 40 запр/мин бесплатно (NVIDIA Developer Program, без карты)',
     signupUrl: 'https://build.nvidia.com',
     supportsTools: true,
@@ -105,13 +113,14 @@ export const FREE_PROVIDER_PRESETS = [
   {
     id: 'openrouter',
     name: 'OpenRouter (:free Auto-Router)',
-    badge: 'Десятки :free моделей',
+    badge: '20+ :free моделей · Автороутер',
     category: 'fast_free',
     requiresKey: true,
     defaultApiKey: '',
     envKeys: ['OPENROUTER_API_KEY'],
     baseUrl: 'https://openrouter.ai/api/v1',
     defaultModel: 'openrouter/free',
+    defaultFallbackModels: ['google/gemma-4-31b-it:free', 'nvidia/nemotron-3-super-120b-a12b:free'],
     suggestedModels: [
       'openrouter/free',
       'google/gemma-4-31b-it:free',
@@ -119,9 +128,9 @@ export const FREE_PROVIDER_PRESETS = [
       'qwen/qwen3-coder:free',
       'meta-llama/llama-3.3-70b-instruct:free',
     ],
-    speedHint: '80–250 ток/с',
-    speedScore: 210,
-    freeLimits: '20 запр/мин · 50 запр/день бесплатно (1 000/день после 1 пополнения)',
+    speedHint: '90–260 ток/с',
+    speedScore: 230,
+    freeLimits: '20 запр/мин · 50 запр/день бесплатно (1 000/день после $10 пополнения)',
     signupUrl: 'https://openrouter.ai/keys',
     supportsTools: true,
     supportsVision: true,
@@ -132,76 +141,53 @@ export const FREE_PROVIDER_PRESETS = [
     },
   },
   {
-    id: 'cerebras',
-    name: 'Cerebras Wafer-Scale',
-    badge: '1000–2000+ т/с 🚀',
+    id: 'zai_glm',
+    name: 'Z.ai / Zhipu GLM Flash (Free $0)',
+    badge: 'Постоянно $0 · Без карты и тел.',
     category: 'fast_free',
     requiresKey: true,
     defaultApiKey: '',
-    envKeys: ['CEREBRAS_API_KEY'],
-    baseUrl: 'https://api.cerebras.ai/v1',
-    defaultModel: 'gpt-oss-120b',
+    envKeys: ['ZAI_API_KEY', 'ZAI_GLM_API_KEY', 'ZHIPU_API_KEY'],
+    baseUrl: 'https://api.z.ai/api/paas/v4',
+    defaultModel: 'glm-4.7-flash',
+    defaultFallbackModels: ['glm-4.5-flash', 'glm-4.6V-flash'],
     suggestedModels: [
-      'gpt-oss-120b',
-      'qwen-3.8-27b',
-      'llama-3.3-70b',
+      'glm-4.7-flash',
+      'glm-4.5-flash',
+      'glm-4.6V-flash',
     ],
-    speedHint: '1000–2000+ ток/с',
-    speedScore: 980,
-    freeLimits: 'Рекордная скорость на чипах WSE (стартовый $5 триал или свой ключ)',
-    signupUrl: 'https://cloud.cerebras.ai',
-    supportsTools: true,
-    supportsVision: false,
-    supportsThinking: true,
-    extraHeaders: {},
-  },
-  {
-    id: 'sambanova',
-    name: 'SambaNova Cloud RDU',
-    badge: 'Быстрый RDU · Free Tier',
-    category: 'fast_free',
-    requiresKey: true,
-    defaultApiKey: '',
-    envKeys: ['SAMBANOVA_API_KEY'],
-    baseUrl: 'https://api.sambanova.ai/v1',
-    defaultModel: 'Meta-Llama-3.3-70B-Instruct',
-    suggestedModels: [
-      'gpt-oss-120b',
-      'Meta-Llama-3.3-70B-Instruct',
-      'DeepSeek-V3.2',
-      'gemma-4-31B-it',
-    ],
-    speedHint: '250–600 ток/с',
-    speedScore: 460,
-    freeLimits: '20 запр/мин · 200K токенов/день на бесплатном тарифе',
-    signupUrl: 'https://cloud.sambanova.ai/apis',
-    supportsTools: true,
-    supportsVision: false,
-    supportsThinking: true,
-    extraHeaders: {},
-  },
-  {
-    id: 'ollama_cloud',
-    name: 'Ollama Cloud (Официальный)',
-    badge: 'Free сессии · OpenAI API',
-    category: 'fast_free',
-    requiresKey: true,
-    defaultApiKey: '',
-    envKeys: ['OLLAMA_CLOUD_API_KEY', 'OLLAMA_API_KEY'],
-    baseUrl: 'https://ollama.com/v1',
-    defaultModel: 'qwen3-coder:480b-cloud',
-    suggestedModels: [
-      'qwen3-coder:480b-cloud',
-      'deepseek-v3.1:671b-cloud',
-      'gpt-oss:120b-cloud',
-      'gemma4:31b-cloud',
-    ],
-    speedHint: '100–250 ток/с',
-    speedScore: 220,
-    freeLimits: 'Бесплатный облачный тариф Ollama (обновление квоты каждые 5 ч / 7 дней)',
-    signupUrl: 'https://ollama.com/settings/keys',
+    speedHint: '100–240 ток/с',
+    speedScore: 225,
+    freeLimits: 'Официально $0 навсегда на GLM Flash (без карты, без телефона, можно для коммерции)',
+    signupUrl: 'https://z.ai/manage-apikey/apikey-list',
     supportsTools: true,
     supportsVision: true,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'cohere',
+    name: 'Cohere Trial API (Free)',
+    badge: '20 RPM · 1000 запр/мес · Без карты',
+    category: 'fast_free',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['COHERE_API_KEY', 'CO_API_KEY'],
+    baseUrl: 'https://api.cohere.ai/compatibility/v1',
+    defaultModel: 'command-a-03-2025',
+    defaultFallbackModels: ['command-a-reasoning-08-2025', 'north-mini-code-1-0'],
+    suggestedModels: [
+      'command-a-03-2025',
+      'command-a-reasoning-08-2025',
+      'north-mini-code-1-0',
+      'command-r-08-2024',
+    ],
+    speedHint: '90–210 ток/с',
+    speedScore: 195,
+    freeLimits: 'Бесплатный Trial-ключ без карты: 20 запр/мин, 1 000 вызовов/мес (некоммерч.)',
+    signupUrl: 'https://dashboard.cohere.com/api-keys',
+    supportsTools: true,
+    supportsVision: false,
     supportsThinking: true,
     extraHeaders: {},
   },
@@ -216,18 +202,151 @@ export const FREE_PROVIDER_PRESETS = [
     envKeys: ['CLOUDFLARE_API_TOKEN'],
     baseUrl: 'https://api.cloudflare.com/client/v4/accounts/{accountId}/ai/v1',
     defaultModel: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+    defaultFallbackModels: ['@cf/openai/gpt-oss-120b', '@cf/qwen/qwen2.5-coder-32b-instruct'],
     suggestedModels: [
       '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+      '@cf/openai/gpt-oss-120b',
+      '@cf/openai/gpt-oss-20b',
       '@cf/qwen/qwen2.5-coder-32b-instruct',
       '@cf/meta/llama-3.1-8b-instruct-fast',
     ],
-    speedHint: '90–200 ток/с',
-    speedScore: 170,
-    freeLimits: '10 000 бесплатных Neurons каждый день без карты (нужен Account ID + API Token)',
+    speedHint: '100–220 ток/с',
+    speedScore: 205,
+    freeLimits: '10 000 бесплатных Neurons каждый день без карты (до 300 RPM; нужен Account ID)',
     signupUrl: 'https://dash.cloudflare.com',
     supportsTools: true,
     supportsVision: false,
     supportsThinking: false,
+    extraHeaders: {},
+  },
+  {
+    id: 'ollama_cloud',
+    name: 'Ollama Cloud (Официальный)',
+    badge: 'Free квоты 5ч / 7д · 480B+',
+    category: 'fast_free',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['OLLAMA_CLOUD_API_KEY', 'OLLAMA_API_KEY'],
+    baseUrl: 'https://ollama.com/v1',
+    defaultModel: 'qwen3-coder:480b-cloud',
+    defaultFallbackModels: ['gpt-oss:120b-cloud', 'deepseek-v3.1:671b-cloud'],
+    suggestedModels: [
+      'qwen3-coder:480b-cloud',
+      'gpt-oss:120b-cloud',
+      'gpt-oss:20b-cloud',
+      'deepseek-v3.1:671b-cloud',
+      'gemma4:31b-cloud',
+    ],
+    speedHint: '100–250 ток/с',
+    speedScore: 240,
+    freeLimits: 'Бесплатный облачный тариф Ollama (обновление квоты каждые 5 ч / 7 дней)',
+    signupUrl: 'https://ollama.com/settings/keys',
+    supportsTools: true,
+    supportsVision: true,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'anyapi',
+    name: 'AnyAPI Free Gateway',
+    badge: '20 RPM · 200 RPD · Без карты',
+    category: 'fast_free',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['ANYAPI_API_KEY'],
+    baseUrl: 'https://api.anyapi.ai/v1',
+    defaultModel: 'gpt-oss-120b',
+    defaultFallbackModels: ['qwen3-coder', 'gemma-4-31b'],
+    suggestedModels: [
+      'gpt-oss-120b',
+      'qwen3-coder',
+      'gemma-4-31b',
+      'deepseek-chat',
+      'llama-3.3-70b',
+    ],
+    speedHint: '90–220 ток/с',
+    speedScore: 200,
+    freeLimits: '20 запр/мин · 200 запр/день бесплатно через единый OpenAI-шлюз',
+    signupUrl: 'https://anyapi.ai',
+    supportsTools: true,
+    supportsVision: false,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'meganova',
+    name: 'MegaNova AI (Free Tier)',
+    badge: '20–200 RPM · Обновляемый Free',
+    category: 'fast_free',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['MEGANOVA_API_KEY'],
+    baseUrl: 'https://api.meganova.ai/v1',
+    defaultModel: 'zai-org/GLM-4.7-Flash',
+    defaultFallbackModels: ['mistralai/Mistral-Small-3.2-24B-Instruct-2506', 'meganova-ai/manta-flash-1.0'],
+    suggestedModels: [
+      'zai-org/GLM-4.7-Flash',
+      'mistralai/Mistral-Small-3.2-24B-Instruct-2506',
+      'meganova-ai/manta-flash-1.0',
+    ],
+    speedHint: '90–210 ток/с',
+    speedScore: 190,
+    freeLimits: 'Обновляемая бесплатная квота 50–500 запр/день без карты',
+    signupUrl: 'https://meganova.ai',
+    supportsTools: true,
+    supportsVision: false,
+    supportsThinking: false,
+    extraHeaders: {},
+  },
+  {
+    id: 'fireworks',
+    name: 'Fireworks AI (Быстрый GPU)',
+    badge: '150–400 т/с · $1 старт без карты',
+    category: 'fast_free',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['FIREWORKS_API_KEY'],
+    baseUrl: 'https://api.fireworks.ai/inference/v1',
+    defaultModel: 'accounts/fireworks/models/gpt-oss-120b',
+    defaultFallbackModels: ['accounts/fireworks/models/llama-v3p3-70b-instruct'],
+    suggestedModels: [
+      'accounts/fireworks/models/gpt-oss-120b',
+      'accounts/fireworks/models/llama-v3p3-70b-instruct',
+      'accounts/fireworks/models/deepseek-v3p1',
+    ],
+    speedHint: '150–400 ток/с',
+    speedScore: 350,
+    freeLimits: '$1 стартовый кредит без привязки карты (10 RPM), высокая скорость инференса',
+    signupUrl: 'https://fireworks.ai/account/api-keys',
+    supportsTools: true,
+    supportsVision: false,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'alibaba_qwen',
+    name: 'Alibaba Model Studio (Qwen Intl)',
+    badge: '60 RPM · ~1M ток/модель',
+    category: 'fast_free',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['DASHSCOPE_API_KEY', 'ALIBABA_MODEL_STUDIO_API_KEY'],
+    baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+    defaultModel: 'qwen-plus',
+    defaultFallbackModels: ['qwen-turbo', 'qwen3-coder-plus'],
+    suggestedModels: [
+      'qwen-plus',
+      'qwen-turbo',
+      'qwen3-coder-plus',
+      'qwen-max',
+    ],
+    speedHint: '100–260 ток/с',
+    speedScore: 235,
+    freeLimits: 'Международный endpoint (Сингапур): ~1M бесплатных токенов на модель (90 дней, 60 RPM)',
+    signupUrl: 'https://modelstudio.console.alibabacloud.com',
+    supportsTools: true,
+    supportsVision: true,
+    supportsThinking: true,
     extraHeaders: {},
   },
   {
@@ -240,6 +359,7 @@ export const FREE_PROVIDER_PRESETS = [
     envKeys: ['POLLINATIONS_API_KEY'],
     baseUrl: 'https://gen.pollinations.ai/v1',
     defaultModel: 'openai-fast',
+    defaultFallbackModels: ['openai', 'gemini-fast', 'qwen-coder'],
     suggestedModels: [
       'openai-fast',
       'openai',
@@ -248,12 +368,41 @@ export const FREE_PROVIDER_PRESETS = [
       'qwen-coder',
     ],
     speedHint: '80–180 ток/с',
-    speedScore: 165,
-    freeLimits: 'Бесплатные баллы Quest Pollen через GitHub без карты',
+    speedScore: 175,
+    freeLimits: 'Бесплатные баллы Quest Pollen через GitHub без карты (sk_ ключ)',
     signupUrl: 'https://enter.pollinations.ai/keys',
     supportsTools: true,
     supportsVision: true,
     supportsThinking: false,
+    extraHeaders: {},
+  },
+
+  // ===================== 2. KEYLESS / ZERO-SIGNUP SERVERS =====================
+  {
+    id: 'ovhcloud_free',
+    name: 'OVHcloud AI Endpoints EU (Без ключа)',
+    badge: 'Без регистрации · Евро-сервер',
+    category: 'keyless',
+    requiresKey: false,
+    defaultApiKey: '',
+    envKeys: ['OVH_AI_ENDPOINTS_ACCESS_TOKEN'],
+    baseUrl: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1',
+    defaultModel: 'gpt-oss-120b',
+    defaultFallbackModels: ['Qwen3.8-27B', 'Qwen3-Coder-30B-A3B-Instruct', 'Meta-Llama-3_3-70B-Instruct'],
+    suggestedModels: [
+      'gpt-oss-120b',
+      'Qwen3.8-27B',
+      'Qwen3-Coder-30B-A3B-Instruct',
+      'Meta-Llama-3_3-70B-Instruct',
+      'Mistral-Nemo-Instruct-2407',
+    ],
+    speedHint: '60–160 ток/с',
+    speedScore: 155,
+    freeLimits: 'Европейский ЦОД без регистрации (2 RPM на модель; авто-ротация моделей; с ключом 400 RPM)',
+    signupUrl: 'https://endpoints.ai.cloud.ovh.net',
+    supportsTools: true,
+    supportsVision: false,
+    supportsThinking: true,
     extraHeaders: {},
   },
   {
@@ -266,10 +415,11 @@ export const FREE_PROVIDER_PRESETS = [
     envKeys: [],
     baseUrl: 'https://text.pollinations.ai/openai',
     defaultModel: 'openai',
+    defaultFallbackModels: ['openai-fast'],
     suggestedModels: ['openai', 'openai-fast'],
     speedHint: '40–120 ток/с',
-    speedScore: 110,
-    freeLimits: 'Без ключа и регистрации (лимит по IP ~100 отв/день; при 402/429 авто-переход)',
+    speedScore: 115,
+    freeLimits: 'Без ключа и регистрации (~100 отв/день на IP; при 402/429 мгновенный переход)',
     signupUrl: 'https://pollinations.ai',
     supportsTools: false,
     supportsVision: false,
@@ -286,9 +436,10 @@ export const FREE_PROVIDER_PRESETS = [
     envKeys: ['AIHORDE_API_KEY'],
     baseUrl: 'https://oai.aihorde.net/v1',
     defaultModel: 'auto',
+    defaultFallbackModels: [],
     suggestedModels: ['auto'],
     speedHint: '20–90 ток/с',
-    speedScore: 60,
+    speedScore: 65,
     freeLimits: 'Бесплатная волонтёрская GPU-сеть (анонимный ключ 0000000000, без карты)',
     signupUrl: 'https://aihorde.net/register',
     supportsTools: false,
@@ -296,20 +447,204 @@ export const FREE_PROVIDER_PRESETS = [
     supportsThinking: false,
     extraHeaders: {},
   },
+
+  // ===================== 3. ADDITIONAL ULTRA-FAST / KEY PROVIDERS =====================
+  {
+    id: 'cerebras',
+    name: 'Cerebras Wafer-Scale',
+    badge: '1000–2000+ т/с 🚀',
+    category: 'turbo_key',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['CEREBRAS_API_KEY'],
+    baseUrl: 'https://api.cerebras.ai/v1',
+    defaultModel: 'gpt-oss-120b',
+    defaultFallbackModels: ['qwen-3.8-27b'],
+    suggestedModels: [
+      'gpt-oss-120b',
+      'qwen-3.8-27b',
+      'llama-3.3-70b',
+    ],
+    speedHint: '1000–2000+ ток/с',
+    speedScore: 980,
+    freeLimits: 'Рекордная скорость на чипах WSE ($5 триал 30 дн. или свой API-ключ)',
+    signupUrl: 'https://cloud.cerebras.ai',
+    supportsTools: true,
+    supportsVision: false,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'sambanova',
+    name: 'SambaNova Cloud RDU',
+    badge: '250–600 т/с · RDU',
+    category: 'turbo_key',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['SAMBANOVA_API_KEY'],
+    baseUrl: 'https://api.sambanova.ai/v1',
+    defaultModel: 'gpt-oss-120b',
+    defaultFallbackModels: ['Meta-Llama-3.3-70B-Instruct', 'DeepSeek-V3.2'],
+    suggestedModels: [
+      'gpt-oss-120b',
+      'Meta-Llama-3.3-70B-Instruct',
+      'DeepSeek-V3.2',
+      'gemma-4-31B-it',
+    ],
+    speedHint: '250–600 ток/с',
+    speedScore: 460,
+    freeLimits: 'Высокоскоростной RDU-кластер (20 RPM / 200K TPD на аккаунтах с Free/кредитами)',
+    signupUrl: 'https://cloud.sambanova.ai/apis',
+    supportsTools: true,
+    supportsVision: false,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'siliconflow',
+    name: 'SiliconFlow (Free Open Models)',
+    badge: 'Free малые модели · 1000 RPM',
+    category: 'turbo_key',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['SILICONFLOW_API_KEY'],
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    defaultModel: 'Qwen/Qwen3-8B',
+    defaultFallbackModels: ['deepseek-ai/DeepSeek-R1-0528-Qwen3-8B', 'THUDM/GLM-4-9B-0414'],
+    suggestedModels: [
+      'Qwen/Qwen3-8B',
+      'deepseek-ai/DeepSeek-R1-0528-Qwen3-8B',
+      'THUDM/GLM-4-9B-0414',
+      'XingChenAGI/Xing4.0-29B',
+    ],
+    speedHint: '120–260 ток/с',
+    speedScore: 215,
+    freeLimits: 'Постоянно бесплатные открытые модели 7B–29B (требуется верификация аккаунта)',
+    signupUrl: 'https://cloud.siliconflow.cn',
+    supportsTools: true,
+    supportsVision: false,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'huggingface',
+    name: 'Hugging Face Inference Router',
+    badge: '200+ моделей · Мульти-провайдер',
+    category: 'turbo_key',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['HF_TOKEN', 'HUGGINGFACE_API_KEY'],
+    baseUrl: 'https://router.huggingface.co/v1',
+    defaultModel: 'openai/gpt-oss-120b',
+    defaultFallbackModels: ['deepseek-ai/DeepSeek-V3-0324', 'Qwen/Qwen3-Coder-480B-A35B-Instruct'],
+    suggestedModels: [
+      'openai/gpt-oss-120b',
+      'deepseek-ai/DeepSeek-V3-0324',
+      'Qwen/Qwen3-Coder-480B-A35B-Instruct',
+      'meta-llama/Llama-3.3-70B-Instruct',
+    ],
+    speedHint: '100–280 ток/с',
+    speedScore: 245,
+    freeLimits: 'Единый роутер 200+ моделей Hugging Face (HF токен с балансом / PRO)',
+    signupUrl: 'https://huggingface.co/settings/tokens',
+    supportsTools: true,
+    supportsVision: true,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'mistral',
+    name: 'Mistral La Plateforme (EU)',
+    badge: 'Евро-сервер · Codestral',
+    category: 'turbo_key',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['MISTRAL_API_KEY'],
+    baseUrl: 'https://api.mistral.ai/v1',
+    defaultModel: 'mistral-small-latest',
+    defaultFallbackModels: ['codestral-latest', 'open-mistral-nemo'],
+    suggestedModels: [
+      'mistral-small-latest',
+      'codestral-latest',
+      'open-mistral-nemo',
+      'mistral-large-latest',
+    ],
+    speedHint: '100–240 ток/с',
+    speedScore: 220,
+    freeLimits: 'Быстрые европейские модели Mistral и Codestral (нужен активный ключ)',
+    signupUrl: 'https://console.mistral.ai/api-keys',
+    supportsTools: true,
+    supportsVision: true,
+    supportsThinking: false,
+    extraHeaders: {},
+  },
+  {
+    id: 'deepseek',
+    name: 'DeepSeek Direct API',
+    badge: 'Прямой V3 / Reasoner',
+    category: 'turbo_key',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['DEEPSEEK_API_KEY'],
+    baseUrl: 'https://api.deepseek.com/v1',
+    defaultModel: 'deepseek-chat',
+    defaultFallbackModels: ['deepseek-reasoner'],
+    suggestedModels: [
+      'deepseek-chat',
+      'deepseek-reasoner',
+    ],
+    speedHint: '80–180 ток/с',
+    speedScore: 185,
+    freeLimits: 'Прямой высокостабильный API DeepSeek (по своему API-ключу)',
+    signupUrl: 'https://platform.deepseek.com/api_keys',
+    supportsTools: true,
+    supportsVision: false,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'together',
+    name: 'Together AI (GPU Cluster)',
+    badge: 'Высокая скорость · Open Models',
+    category: 'turbo_key',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['TOGETHER_API_KEY'],
+    baseUrl: 'https://api.together.xyz/v1',
+    defaultModel: 'Prism-ML/Ternary-Bonsai-27B',
+    defaultFallbackModels: ['openai/gpt-oss-120b', 'Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8'],
+    suggestedModels: [
+      'Prism-ML/Ternary-Bonsai-27B',
+      'openai/gpt-oss-120b',
+      'Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8',
+      'meta-llama/Llama-3.3-70B-Instruct-Turbo',
+    ],
+    speedHint: '140–320 ток/с',
+    speedScore: 310,
+    freeLimits: 'Быстрый облачный GPU-кластер (включая $0 модель Ternary-Bonsai-27B при активном ключе)',
+    signupUrl: 'https://api.together.xyz/settings/api-keys',
+    supportsTools: true,
+    supportsVision: true,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+
+  // ===================== 4. CUSTOM / SELF-HOSTED =====================
   {
     id: 'custom_openai',
     name: 'Свой OpenAI-совместимый сервер',
-    badge: 'vLLM / LM Studio / VPS / Proxy',
+    badge: 'vLLM / LM Studio / VPS / LAN',
     category: 'custom',
     requiresKey: false,
     defaultApiKey: '',
     envKeys: [],
     baseUrl: 'http://127.0.0.1:8000/v1',
     defaultModel: 'default',
+    defaultFallbackModels: [],
     suggestedModels: [],
     speedHint: 'Зависит от сервера',
-    speedScore: 200,
-    freeLimits: 'Любой OpenAI-совместимый URL (/v1/chat/completions)',
+    speedScore: 260,
+    freeLimits: 'Любой OpenAI-совместимый URL (/v1/chat/completions) или Ollama LAN (/v1)',
     signupUrl: '',
     supportsTools: true,
     supportsVision: true,
@@ -342,6 +677,23 @@ export function parseKeyPool(rawKey) {
   return Array.from(new Set(parts));
 }
 
+export function parseModelList(rawModels) {
+  if (Array.isArray(rawModels)) {
+    return Array.from(new Set(rawModels.map((s) => String(s || '').trim()).filter(Boolean)));
+  }
+  if (typeof rawModels === 'string') {
+    return Array.from(
+      new Set(
+        rawModels
+          .split(/[\r\n,;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      )
+    );
+  }
+  return [];
+}
+
 export function parseRetryAfterMs(headerVal) {
   if (headerVal === undefined || headerVal === null || headerVal === '') return null;
   const str = String(headerVal).trim();
@@ -372,11 +724,9 @@ export function resolveOpenAiEndpoint(baseUrl, suffix = '/chat/completions', acc
     clean = `https://${clean}`;
   }
   clean = clean.replace(/\/+$/, '');
-  // If user pasted the full /chat/completions endpoint directly, handle gracefully
   if (/\/chat\/completions$/i.test(clean)) {
     return suffix === '/chat/completions' ? clean : clean.replace(/\/chat\/completions$/i, suffix);
   }
-  // Pollinations classic endpoint https://text.pollinations.ai/openai accepts POST directly or /chat/completions
   if (/text\.pollinations\.ai\/openai$/i.test(clean) && suffix === '/chat/completions') {
     return `${clean}/chat/completions`;
   }
@@ -401,6 +751,7 @@ export function classifyProviderError(err, consecutiveFailures = 1) {
     return {
       kind: 'timeout',
       retryable: true,
+      nodeWide: true,
       cooldownMs: table[attemptIdx],
       status: 'cooldown',
       label: err.code === 'TTFT_TIMEOUT' ? 'Таймаут первого токена (TTFT)' : 'Таймаут ответа сервера',
@@ -414,6 +765,7 @@ export function classifyProviderError(err, consecutiveFailures = 1) {
       kind: 'rate_limit',
       retryable: true,
       rotateKeyFirst: true,
+      tryFallbackModel: true,
       cooldownMs: retryAfter ?? table[attemptIdx],
       status: 'cooldown',
       label: code === 402 ? 'Лимит бесплатной квоты (402)' : 'Лимит запросов (429 Rate Limit)',
@@ -425,6 +777,7 @@ export function classifyProviderError(err, consecutiveFailures = 1) {
       kind: 'auth',
       retryable: true,
       rotateKeyFirst: true,
+      nodeWide: true,
       cooldownMs: 600000,
       status: 'auth_error',
       label: `Ошибка ключа/доступа (HTTP ${code || 401})`,
@@ -435,6 +788,7 @@ export function classifyProviderError(err, consecutiveFailures = 1) {
     return {
       kind: 'model_not_found',
       retryable: true,
+      tryFallbackModel: true,
       cooldownMs: 180000,
       status: 'degraded',
       label: 'Модель недоступна на сервере (404)',
@@ -457,17 +811,18 @@ export function classifyProviderError(err, consecutiveFailures = 1) {
     return {
       kind: 'server_error',
       retryable: true,
+      nodeWide: true,
       cooldownMs: table[attemptIdx],
       status: 'cooldown',
       label: `Сбой сервера (HTTP ${code})`,
     };
   }
 
-  // Network / DNS / Socket reset
   const table = [10000, 30000, 90000, 180000];
   return {
     kind: 'network',
     retryable: true,
+    nodeWide: true,
     cooldownMs: table[attemptIdx],
     status: 'offline',
     label: `Сетевая ошибка (${err.code || 'connection'})`,
@@ -558,8 +913,8 @@ export function convertOllamaToolsToOpenAi(tools) {
 }
 
 // Persistent HTTP/HTTPS keep-alive agents for minimal TLS handshake overhead across turns
-const sharedHttpAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 60000, maxSockets: 16 });
-const sharedHttpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 60000, maxSockets: 16 });
+const sharedHttpAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 60000, maxSockets: 24 });
+const sharedHttpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 60000, maxSockets: 24 });
 
 /**
  * Low-level OpenAI-compatible SSE streaming request with:
@@ -632,7 +987,7 @@ export function openaiChatStream({
       'Content-Type': 'application/json',
       'Content-Length': payload.length,
       Accept: 'text/event-stream, application/json',
-      'User-Agent': 'OllamaCode/1.6',
+      'User-Agent': 'OllamaCode/1.7',
       ...(extraHeaders || {}),
     };
     if (apiKey && String(apiKey).trim()) {
@@ -649,7 +1004,7 @@ export function openaiChatStream({
     let doneReason = 'stop';
     let usagePromptTokens = 0;
     let usageCompletionTokens = 0;
-    const toolCallMap = new Map(); // index -> { id, name, argumentsStr }
+    const toolCallMap = new Map();
 
     let ttftTimer = null;
     let idleTimer = null;
@@ -1033,15 +1388,20 @@ export function openaiChatStream({
 /**
  * Fetch available models from an OpenAI-compatible /models endpoint.
  */
-export async function fetchOpenAiModels({ baseUrl, accountId = '', apiKey = '', extraHeaders = {}, timeoutMs = 8000 }) {
+export async function fetchOpenAiModels({ baseUrl, accountId = '', apiKey = '', extraHeaders = {}, timeoutMs = 8000, signal = null }) {
   const urlStr = resolveOpenAiEndpoint(baseUrl, '/models', accountId);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const onExtAbort = () => ctrl.abort();
+  if (signal) {
+    if (signal.aborted) ctrl.abort();
+    else signal.addEventListener('abort', onExtAbort, { once: true });
+  }
   const t0 = performance.now();
   try {
     const headers = {
       Accept: 'application/json',
-      'User-Agent': 'OllamaCode/1.6',
+      'User-Agent': 'OllamaCode/1.7',
       ...(extraHeaders || {}),
     };
     if (apiKey && String(apiKey).trim()) {
@@ -1053,6 +1413,7 @@ export async function fetchOpenAiModels({ baseUrl, accountId = '', apiKey = '', 
       const text = await res.text().catch(() => '');
       const err = new Error(text.slice(0, 220) || `HTTP ${res.status}`);
       err.statusCode = res.status;
+      err.retryAfter = res.headers.get('retry-after') || null;
       throw err;
     }
     const json = await res.json().catch(() => ({}));
@@ -1077,6 +1438,7 @@ export async function fetchOpenAiModels({ baseUrl, accountId = '', apiKey = '', 
     return { ok: true, latencyMs, models: ids.slice(0, 120) };
   } finally {
     clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onExtAbort);
   }
 }
 
@@ -1095,39 +1457,63 @@ function safeWriteJsonAtomic(filePath, data) {
 }
 
 /**
- * Uninterrupted Multi-Provider Free Cloud Failover Mesh Manager.
+ * Uninterrupted Multi-Provider Free Cloud Failover Mesh Manager (v1.7.0).
  * Features:
- *  - Circuit breaker with adaptive cooldowns & Retry-After parsing
- *  - Multi-key rotation per provider node
- *  - Speed-weighted (EMA tok/s), manual priority, and Round-Robin quota balancing
- *  - TTFT Stall Watchdog + Mid-Stream recovery
+ *  - 24 curated OpenAI-compatible servers (including 3 zero-key out-of-the-box nodes)
+ *  - Active "Known-Working" (заведомо рабочий) verification & Verified-First routing
+ *  - Instant Parallel Rescue Probe on node failure: filters out dead standbys in parallel
+ *    and routes straight to the fastest verified-working server!
+ *  - Sticky active working node promotion + background health monitor heartbeat
+ *  - Multi-key rotation + multi-model fallback per provider node
+ *  - Circuit breaker with Retry-After + TTFT Stall Watchdog + Mid-Stream recovery
  *  - Seamless local Ollama fallback
  */
 export class CloudMeshManager {
   constructor({ configPath = null } = {}) {
     this.configPath = configPath || path.join(os.homedir(), '.ollamacode', 'cloud-mesh.json');
     this.rrCursor = 0;
-    this.health = new Map(); // nodeId -> live circuit breaker & speed metrics
-    this.events = []; // recent routing / failover log (max 30)
+    this.health = new Map(); // nodeId -> live circuit breaker, verification & speed metrics
+    this.events = []; // recent routing / failover log (max 40)
+    this.activeWorkingNodeId = null; // Sticky proven-working server
+    this._monitorTimer = null;
+    this._probeInFlight = null;
     this.config = this._loadConfig();
     this._ingestEnvKeys();
     this._ensureHealthRecords();
   }
 
   _defaultNodes() {
-    const p1 = getProviderPreset('pollinations_free');
-    const p2 = getProviderPreset('aihorde_free');
+    const pOvh = getProviderPreset('ovhcloud_free');
+    const pPol = getProviderPreset('pollinations_free');
+    const pHorde = getProviderPreset('aihorde_free');
     return [
       {
-        id: 'node_pollinations_free',
-        presetId: p1.id,
-        name: p1.name,
-        baseUrl: p1.baseUrl,
+        id: 'node_ovhcloud_free',
+        presetId: pOvh.id,
+        name: pOvh.name,
+        baseUrl: pOvh.baseUrl,
         apiKey: '',
         accountId: '',
-        model: p1.defaultModel,
+        model: pOvh.defaultModel,
+        fallbackModels: [...(pOvh.defaultFallbackModels || [])],
         enabled: true,
-        priority: 100,
+        priority: 95,
+        supportsTools: true,
+        supportsVision: false,
+        supportsThinking: true,
+        extraHeaders: {},
+      },
+      {
+        id: 'node_pollinations_free',
+        presetId: pPol.id,
+        name: pPol.name,
+        baseUrl: pPol.baseUrl,
+        apiKey: '',
+        accountId: '',
+        model: pPol.defaultModel,
+        fallbackModels: [...(pPol.defaultFallbackModels || [])],
+        enabled: true,
+        priority: 105,
         supportsTools: false,
         supportsVision: false,
         supportsThinking: false,
@@ -1135,14 +1521,15 @@ export class CloudMeshManager {
       },
       {
         id: 'node_aihorde_free',
-        presetId: p2.id,
-        name: p2.name,
-        baseUrl: p2.baseUrl,
-        apiKey: p2.defaultApiKey,
+        presetId: pHorde.id,
+        name: pHorde.name,
+        baseUrl: pHorde.baseUrl,
+        apiKey: pHorde.defaultApiKey,
         accountId: '',
-        model: p2.defaultModel,
+        model: pHorde.defaultModel,
+        fallbackModels: [],
         enabled: true,
-        priority: 110,
+        priority: 115,
         supportsTools: false,
         supportsVision: false,
         supportsThinking: false,
@@ -1157,9 +1544,15 @@ export class CloudMeshManager {
       strategy: CLOUD_STRATEGIES.FASTEST,
       firstTokenTimeoutMs: 14000,
       idleTimeoutMs: 25000,
-      maxFailoverAttempts: 6,
+      maxFailoverAttempts: 10,
       autoFallbackLocal: true,
       seamlessMidStreamResume: true,
+      preferVerifiedWorking: true,
+      rescueProbeOnFailure: true,
+      rescueProbeTimeoutMs: 2800,
+      verifiedTtlMs: 180000, // 3 minutes freshness window for "заведомо рабочий"
+      autoHealthMonitor: true,
+      healthCheckIntervalSec: 90,
       nodes: this._defaultNodes(),
     };
   }
@@ -1193,8 +1586,9 @@ export class CloudMeshManager {
           name: preset.name,
           baseUrl: preset.baseUrl,
           apiKey: String(envVal).trim(),
-          accountId: process.env.CLOUDFLARE_ACCOUNT_ID || '',
+          accountId: preset.needsAccountId ? (process.env.CLOUDFLARE_ACCOUNT_ID || '') : '',
           model: preset.defaultModel,
+          fallbackModels: [...(preset.defaultFallbackModels || [])],
           enabled: true,
           priority: prio,
           supportsTools: Boolean(preset.supportsTools),
@@ -1210,6 +1604,12 @@ export class CloudMeshManager {
   _sanitizeNode(raw, fallbackPriority = 50) {
     const preset = getProviderPreset(raw?.presetId);
     const id = String(raw?.id || '').trim() || `node_${crypto.randomBytes(4).toString('hex')}`;
+    const model = String(raw?.model || preset?.defaultModel || 'auto').trim().slice(0, 140);
+    const fbRaw = raw?.fallbackModels !== undefined
+      ? parseModelList(raw.fallbackModels)
+      : (preset?.defaultFallbackModels ? [...preset.defaultFallbackModels] : []);
+    const fallbackModels = fbRaw.filter((m) => m && m !== model).slice(0, 6);
+
     return {
       id,
       presetId: preset ? preset.id : String(raw?.presetId || 'custom_openai'),
@@ -1217,7 +1617,8 @@ export class CloudMeshManager {
       baseUrl: String(raw?.baseUrl || preset?.baseUrl || '').trim(),
       apiKey: typeof raw?.apiKey === 'string' ? raw.apiKey.trim() : (preset?.defaultApiKey || ''),
       accountId: typeof raw?.accountId === 'string' ? raw.accountId.trim() : '',
-      model: String(raw?.model || preset?.defaultModel || 'auto').trim().slice(0, 140),
+      model,
+      fallbackModels,
       enabled: raw?.enabled !== false,
       priority: Number.isFinite(Number(raw?.priority)) ? Number(raw.priority) : fallbackPriority,
       supportsTools: typeof raw?.supportsTools === 'boolean' ? raw.supportsTools : Boolean(preset?.supportsTools ?? true),
@@ -1239,11 +1640,17 @@ export class CloudMeshManager {
     return {
       mode: validModes.includes(raw?.mode) ? raw.mode : CLOUD_MODES.LOCAL_ONLY,
       strategy: validStrategies.includes(raw?.strategy) ? raw.strategy : CLOUD_STRATEGIES.FASTEST,
-      firstTokenTimeoutMs: Math.max(3000, Math.min(60000, Number(raw?.firstTokenTimeoutMs) || 14000)),
-      idleTimeoutMs: Math.max(5000, Math.min(120000, Number(raw?.idleTimeoutMs) || 25000)),
-      maxFailoverAttempts: Math.max(1, Math.min(15, Number(raw?.maxFailoverAttempts) || 6)),
+      firstTokenTimeoutMs: Math.max(2000, Math.min(60000, Number(raw?.firstTokenTimeoutMs) || 14000)),
+      idleTimeoutMs: Math.max(4000, Math.min(120000, Number(raw?.idleTimeoutMs) || 25000)),
+      maxFailoverAttempts: Math.max(1, Math.min(25, Number(raw?.maxFailoverAttempts) || 10)),
       autoFallbackLocal: raw?.autoFallbackLocal !== false,
       seamlessMidStreamResume: raw?.seamlessMidStreamResume !== false,
+      preferVerifiedWorking: raw?.preferVerifiedWorking !== false,
+      rescueProbeOnFailure: raw?.rescueProbeOnFailure !== false,
+      rescueProbeTimeoutMs: Math.max(600, Math.min(10000, Number(raw?.rescueProbeTimeoutMs) || 2800)),
+      verifiedTtlMs: Math.max(15000, Math.min(900000, Number(raw?.verifiedTtlMs) || 180000)),
+      autoHealthMonitor: raw?.autoHealthMonitor !== false,
+      healthCheckIntervalSec: Math.max(20, Math.min(600, Number(raw?.healthCheckIntervalSec) || 90)),
       nodes,
     };
   }
@@ -1261,6 +1668,9 @@ export class CloudMeshManager {
     for (const id of Array.from(this.health.keys())) {
       if (!liveIds.has(id)) this.health.delete(id);
     }
+    if (this.activeWorkingNodeId && !liveIds.has(this.activeWorkingNodeId)) {
+      this.activeWorkingNodeId = null;
+    }
     for (const node of this.config.nodes) {
       if (!this.health.has(node.id)) {
         this.health.set(node.id, {
@@ -1270,6 +1680,8 @@ export class CloudMeshManager {
           lastError: '',
           lastErrorKind: '',
           lastLatencyMs: null,
+          verifiedAt: 0, // ms timestamp of last confirmed live response ("заведомо рабочий")
+          verifiedLatencyMs: null,
           avgTokPerSec: 0,
           avgTtftMs: 0,
           successCount: 0,
@@ -1286,7 +1698,6 @@ export class CloudMeshManager {
   _getHealth(nodeId) {
     this._ensureHealthRecords();
     const h = this.health.get(nodeId);
-    // Auto-transition expired cooldowns to half-open healthy state!
     if (h && h.cooldownUntil > 0 && Date.now() >= h.cooldownUntil) {
       h.cooldownUntil = 0;
       if (h.status === 'cooldown' || h.status === 'offline' || h.status === 'degraded') {
@@ -1294,6 +1705,14 @@ export class CloudMeshManager {
       }
     }
     return h;
+  }
+
+  isNodeVerified(nodeId, now = Date.now()) {
+    const h = this._getHealth(nodeId);
+    if (!h) return false;
+    if (h.status !== 'healthy' || h.cooldownUntil > now) return false;
+    if (!h.verifiedAt) return false;
+    return (now - h.verifiedAt) <= this.config.verifiedTtlMs;
   }
 
   _recordEvent(type, message, meta = {}) {
@@ -1304,19 +1723,24 @@ export class CloudMeshManager {
       message,
       ...meta,
     });
-    if (this.events.length > 30) this.events.length = 30;
+    if (this.events.length > 40) this.events.length = 40;
   }
 
   _recordSuccess(node, metrics = {}) {
     const h = this._getHealth(node.id);
     if (!h) return;
+    const now = Date.now();
     h.status = 'healthy';
     h.consecutiveFailures = 0;
     h.cooldownUntil = 0;
     h.lastError = '';
     h.lastErrorKind = '';
     h.successCount++;
-    h.lastSuccessAt = new Date().toISOString();
+    h.lastSuccessAt = new Date(now).toISOString();
+    h.verifiedAt = now;
+    if (metrics.ttftMs > 0) {
+      h.verifiedLatencyMs = Math.round(metrics.ttftMs);
+    }
     h.totalTokens += Number(metrics.evalCount || 0);
     if (metrics.tokPerSec > 0) {
       h.avgTokPerSec = h.avgTokPerSec > 0
@@ -1328,6 +1752,7 @@ export class CloudMeshManager {
         ? Math.round(h.avgTtftMs * 0.65 + metrics.ttftMs * 0.35)
         : Math.round(metrics.ttftMs);
     }
+    this.activeWorkingNodeId = node.id;
   }
 
   _recordFailure(node, err) {
@@ -1335,6 +1760,10 @@ export class CloudMeshManager {
     if (!h) return { kind: 'unknown', retryable: true, cooldownMs: 15000, label: 'Ошибка' };
     h.consecutiveFailures++;
     h.failCount++;
+    h.verifiedAt = 0; // Immediately revoke "заведомо рабочий" status!
+    if (this.activeWorkingNodeId === node.id) {
+      this.activeWorkingNodeId = null;
+    }
     const cls = classifyProviderError(err, h.consecutiveFailures);
     h.lastError = String(err?.message || cls.label).slice(0, 220);
     h.lastErrorKind = cls.kind;
@@ -1359,9 +1788,6 @@ export class CloudMeshManager {
     });
   }
 
-  /**
-   * True if OllamaCode can currently serve a chat request (either locally or via Cloud Mesh).
-   */
   canServe(localConnected, localModel) {
     const hasLocal = Boolean(localConnected && localModel);
     const hasCloud = this.isCloudActive() && this.getEnabledReadyCloudNodes().length > 0;
@@ -1370,15 +1796,15 @@ export class CloudMeshManager {
     return hasLocal || hasCloud;
   }
 
-  /**
-   * Provide a synthetic virtual model descriptor when user chats via Cloud Mesh without local Ollama.
-   */
   getVirtualModelInfo(localModel = null) {
     if (localModel) return localModel;
     if (!this.isCloudActive()) return null;
     const ready = this.getEnabledReadyCloudNodes();
     if (ready.length === 0) return null;
-    const primary = ready[0];
+    const primary =
+      (this.activeWorkingNodeId && ready.find((n) => n.id === this.activeWorkingNodeId)) ||
+      ready.find((n) => this.isNodeVerified(n.id)) ||
+      ready[0];
     return {
       name: `⚡ ${primary.name} (${primary.model})`,
       size: 0,
@@ -1396,7 +1822,38 @@ export class CloudMeshManager {
     };
   }
 
+  /**
+   * Background Health Monitor: periodically probes enabled ready servers so the cluster
+   * always maintains a fresh map of "заведомо рабочих" (verified-working) standby servers!
+   */
+  startHealthMonitor({ immediate = false } = {}) {
+    this.stopHealthMonitor();
+    if (!this.config.autoHealthMonitor) return;
+    const intervalMs = Math.max(20000, (this.config.healthCheckIntervalSec || 90) * 1000);
+    const tick = () => {
+      if (!this.isCloudActive() || !this.config.autoHealthMonitor) return;
+      if (this._probeInFlight) return;
+      const ready = this.getEnabledReadyCloudNodes();
+      if (ready.length === 0) return;
+      this.probeAllNodes({ silent: true, timeoutMs: 4500 }).catch(() => {});
+    };
+    if (immediate) tick();
+    this._monitorTimer = setInterval(tick, intervalMs);
+    if (typeof this._monitorTimer.unref === 'function') {
+      this._monitorTimer.unref();
+    }
+  }
+
+  stopHealthMonitor() {
+    if (this._monitorTimer) {
+      clearInterval(this._monitorTimer);
+      this._monitorTimer = null;
+    }
+  }
+
   updateConfig(patch = {}) {
+    const prevInterval = this.config.healthCheckIntervalSec;
+    const prevAuto = this.config.autoHealthMonitor;
     this.config = this._sanitizeConfig({
       ...this.config,
       ...patch,
@@ -1404,11 +1861,14 @@ export class CloudMeshManager {
     });
     this._ensureHealthRecords();
     this._saveConfig();
+    if (this._monitorTimer && (prevInterval !== this.config.healthCheckIntervalSec || prevAuto !== this.config.autoHealthMonitor)) {
+      if (this.config.autoHealthMonitor) this.startHealthMonitor({ immediate: false });
+      else this.stopHealthMonitor();
+    }
     return this.getStatus();
   }
 
   quickEnableTurbo() {
-    // Ensure at least keyless fallback nodes exist if user has no ready nodes
     if (this.getEnabledReadyCloudNodes().length === 0) {
       const defaults = this._defaultNodes();
       for (const dn of defaults) {
@@ -1433,7 +1893,6 @@ export class CloudMeshManager {
     const existing = existingIdx >= 0 ? this.config.nodes[existingIdx] : null;
     const preset = getProviderPreset(input.presetId || existing?.presetId);
 
-    // Keep existing API key if UI submitted empty/undefined while editing and didn't request clearKey
     let nextApiKey = existing?.apiKey ?? (preset?.defaultApiKey || '');
     if (input.clearKey === true) {
       nextApiKey = '';
@@ -1441,7 +1900,7 @@ export class CloudMeshManager {
       nextApiKey = input.apiKey.trim();
     }
 
-    const defaultPrio = preset?.category === 'fast_free' ? 15 : 90;
+    const defaultPrio = preset?.category === 'fast_free' ? 15 : preset?.category === 'turbo_key' ? 25 : 95;
     const sanitized = this._sanitizeNode(
       {
         ...(existing || {}),
@@ -1464,7 +1923,6 @@ export class CloudMeshManager {
     }
     this.config.nodes.sort((a, b) => a.priority - b.priority);
     this._ensureHealthRecords();
-    // Reset health when credentials or model change
     this.resetHealth(sanitized.id);
     this._saveConfig();
     this._recordEvent('config', `Сохранён узел: ${sanitized.name} (${sanitized.model})`);
@@ -1476,6 +1934,7 @@ export class CloudMeshManager {
     if (idx === -1) throw new Error('Узел не найден.');
     const [removed] = this.config.nodes.splice(idx, 1);
     this.health.delete(nodeId);
+    if (this.activeWorkingNodeId === nodeId) this.activeWorkingNodeId = null;
     this._saveConfig();
     this._recordEvent('config', `Удалён узел: ${removed.name}`);
     return this.getStatus();
@@ -1513,21 +1972,40 @@ export class CloudMeshManager {
   _nodeSpeedRank(node) {
     const h = this._getHealth(node.id);
     const preset = getProviderPreset(node.presetId);
-    // Prefer real measured EMA tok/s (adjusted by TTFT penalty), else preset speedScore
+    const stickyBonus = this.activeWorkingNodeId === node.id && this.isNodeVerified(node.id) ? 45 : 0;
     if (h && h.avgTokPerSec > 0) {
       const ttftPenalty = Math.min(80, (h.avgTtftMs || 0) / 80);
-      return h.avgTokPerSec * 2 - ttftPenalty;
+      return h.avgTokPerSec * 2 - ttftPenalty + stickyBonus;
     }
-    return (preset?.speedScore || 120) - (node.priority * 0.25);
+    const latencyBonus = h && h.verifiedLatencyMs > 0 ? Math.max(0, 60 - h.verifiedLatencyMs / 40) : 0;
+    return (preset?.speedScore || 120) + latencyBonus + stickyBonus - (node.priority * 0.25);
+  }
+
+  _sortHealthyBucket(bucket) {
+    if (bucket.length <= 1) return bucket;
+    if (this.config.strategy === CLOUD_STRATEGIES.FASTEST) {
+      bucket.sort((a, b) => this._nodeSpeedRank(b) - this._nodeSpeedRank(a));
+    } else if (this.config.strategy === CLOUD_STRATEGIES.PRIORITY) {
+      bucket.sort((a, b) => a.priority - b.priority);
+    } else if (this.config.strategy === CLOUD_STRATEGIES.ROUND_ROBIN) {
+      bucket.sort((a, b) => a.priority - b.priority);
+      const shift = this.rrCursor % bucket.length;
+      this.rrCursor = (this.rrCursor + 1) % 1000000;
+      const rotated = [...bucket.slice(shift), ...bucket.slice(0, shift)];
+      bucket.splice(0, bucket.length, ...rotated);
+    }
+    return bucket;
   }
 
   /**
-   * Build the ordered uninterrupted failover execution plan for the current request.
+   * Build the ordered uninterrupted failover execution plan.
+   * When `preferVerifiedWorking` is true (default), freshly verified ("заведомо рабочие")
+   * healthy servers ALWAYS come ahead of unverified servers!
    */
   selectExecutionPlan({ localConnected = false, localModelName = null } = {}) {
     const mode = this.config.mode;
     const localStep = localConnected && localModelName
-      ? { kind: 'local', id: 'local_ollama', name: 'Локальная Ollama', model: localModelName }
+      ? { kind: 'local', id: 'local_ollama', name: 'Локальная Ollama', model: localModelName, verified: true }
       : null;
 
     if (mode === CLOUD_MODES.LOCAL_ONLY) {
@@ -1537,32 +2015,39 @@ export class CloudMeshManager {
     const readyCloud = this.getEnabledReadyCloudNodes();
     const now = Date.now();
 
-    const healthyNodes = [];
+    const verifiedNodes = [];
+    const unverifiedNodes = [];
     const cooldownNodes = [];
 
     for (const node of readyCloud) {
       const h = this._getHealth(node.id);
       if (h.cooldownUntil > now) {
         cooldownNodes.push({ node, cooldownUntil: h.cooldownUntil, isAuthErr: h.status === 'auth_error' });
+      } else if (this.config.preferVerifiedWorking && this.isNodeVerified(node.id, now)) {
+        verifiedNodes.push(node);
       } else {
-        healthyNodes.push(node);
+        unverifiedNodes.push(node);
       }
     }
 
-    // Order healthy nodes according to routing strategy
-    if (this.config.strategy === CLOUD_STRATEGIES.FASTEST) {
-      healthyNodes.sort((a, b) => this._nodeSpeedRank(b) - this._nodeSpeedRank(a));
-    } else if (this.config.strategy === CLOUD_STRATEGIES.PRIORITY) {
-      healthyNodes.sort((a, b) => a.priority - b.priority);
-    } else if (this.config.strategy === CLOUD_STRATEGIES.ROUND_ROBIN && healthyNodes.length > 1) {
-      healthyNodes.sort((a, b) => a.priority - b.priority);
-      const shift = this.rrCursor % healthyNodes.length;
-      this.rrCursor = (this.rrCursor + 1) % 1000000;
-      const rotated = [...healthyNodes.slice(shift), ...healthyNodes.slice(0, shift)];
-      healthyNodes.splice(0, healthyNodes.length, ...rotated);
+    let orderedHealthy;
+    if (this.config.preferVerifiedWorking && verifiedNodes.length > 0 && this.config.strategy !== CLOUD_STRATEGIES.ROUND_ROBIN) {
+      this._sortHealthyBucket(verifiedNodes);
+      this._sortHealthyBucket(unverifiedNodes);
+      orderedHealthy = [...verifiedNodes, ...unverifiedNodes];
+    } else {
+      const combined = [...verifiedNodes, ...unverifiedNodes];
+      this._sortHealthyBucket(combined);
+      if (this.config.preferVerifiedWorking && verifiedNodes.length > 0 && this.config.strategy === CLOUD_STRATEGIES.ROUND_ROBIN) {
+        // In Round-Robin, still rotate verified nodes ahead of unverified nodes
+        this._sortHealthyBucket(verifiedNodes);
+        this._sortHealthyBucket(unverifiedNodes);
+        orderedHealthy = [...verifiedNodes, ...unverifiedNodes];
+      } else {
+        orderedHealthy = combined;
+      }
     }
 
-    // Sort cooldown nodes by earliest expiry (skipping auth_error unless literally nothing else)
     cooldownNodes.sort((a, b) => {
       if (a.isAuthErr !== b.isAuthErr) return a.isAuthErr ? 1 : -1;
       return a.cooldownUntil - b.cooldownUntil;
@@ -1570,6 +2055,7 @@ export class CloudMeshManager {
 
     const expandNodeKeys = (node, lastResort = false) => {
       const keys = parseKeyPool(node.apiKey);
+      const isVer = this.isNodeVerified(node.id, now);
       if (keys.length <= 1) {
         return [{
           kind: 'cloud',
@@ -1580,6 +2066,8 @@ export class CloudMeshManager {
           keyIndex: 0,
           keyCount: keys.length,
           model: node.model,
+          fallbackModels: [...(node.fallbackModels || [])],
+          verified: isVer,
           lastResort,
         }];
       }
@@ -1592,11 +2080,13 @@ export class CloudMeshManager {
         keyIndex: idx,
         keyCount: keys.length,
         model: node.model,
+        fallbackModels: [...(node.fallbackModels || [])],
+        verified: isVer,
         lastResort,
       }));
     };
 
-    const cloudHealthySteps = healthyNodes.flatMap((n) => expandNodeKeys(n, false));
+    const cloudHealthySteps = orderedHealthy.flatMap((n) => expandNodeKeys(n, false));
     const cloudLastResortSteps = cooldownNodes
       .filter((c) => !c.isAuthErr)
       .flatMap((c) => expandNodeKeys(c.node, true));
@@ -1610,7 +2100,6 @@ export class CloudMeshManager {
       plan.push(...cloudHealthySteps);
       plan.push(...cloudLastResortSteps);
     } else {
-      // TURBO_FAILOVER: fastest healthy free clouds -> local Ollama safety net -> last-resort cloud retry
       plan.push(...cloudHealthySteps);
       if (this.config.autoFallbackLocal && localStep) plan.push(localStep);
       if (plan.length === 0) plan.push(...cloudLastResortSteps);
@@ -1621,24 +2110,28 @@ export class CloudMeshManager {
 
   /**
    * Probe a single node's reachability, latency, and live model list.
+   * Marks passing nodes as freshly `verified` ("заведомо рабочий").
    */
-  async probeNode(nodeId) {
+  async probeNode(nodeId, { timeoutMs = 7000, signal = null, rescueMode = false } = {}) {
     const node = this.config.nodes.find((n) => n.id === nodeId);
     if (!node) throw new Error('Узел не найден.');
     const h = this._getHealth(node.id);
     const keys = parseKeyPool(node.apiKey);
     const preset = getProviderPreset(node.presetId);
-    h.lastCheckedAt = new Date().toISOString();
+    const now = Date.now();
+    h.lastCheckedAt = new Date(now).toISOString();
 
     if (preset?.requiresKey && keys.length === 0) {
       h.status = 'auth_error';
+      h.verifiedAt = 0;
       h.lastError = 'Требуется бесплатный API-ключ.';
-      return { id: node.id, ok: false, error: h.lastError, latencyMs: null, models: [] };
+      return { id: node.id, name: node.name, ok: false, verified: false, definitiveDead: true, error: h.lastError, latencyMs: null, models: [] };
     }
     if (preset?.needsAccountId && !node.accountId) {
       h.status = 'auth_error';
+      h.verifiedAt = 0;
       h.lastError = 'Укажите Cloudflare Account ID.';
-      return { id: node.id, ok: false, error: h.lastError, latencyMs: null, models: [] };
+      return { id: node.id, name: node.name, ok: false, verified: false, definitiveDead: true, error: h.lastError, latencyMs: null, models: [] };
     }
 
     try {
@@ -1647,42 +2140,161 @@ export class CloudMeshManager {
         accountId: node.accountId,
         apiKey: keys[0] || '',
         extraHeaders: node.extraHeaders,
-        timeoutMs: 7000,
+        timeoutMs,
+        signal,
       });
       h.status = 'healthy';
       h.consecutiveFailures = 0;
       h.cooldownUntil = 0;
       h.lastError = '';
+      h.lastErrorKind = '';
       h.lastLatencyMs = res.latencyMs;
+      h.verifiedAt = Date.now();
+      h.verifiedLatencyMs = res.latencyMs;
       h.liveModels = res.models;
-      return { id: node.id, name: node.name, ok: true, latencyMs: res.latencyMs, modelsCount: res.models.length, models: res.models };
+      return {
+        id: node.id,
+        name: node.name,
+        ok: true,
+        verified: true,
+        definitiveDead: false,
+        modelsSupported: true,
+        latencyMs: res.latencyMs,
+        modelsCount: res.models.length,
+        models: res.models,
+      };
     } catch (err) {
-      // Some keyless gateways (like text.pollinations.ai/openai) return 404 on /models even when /chat/completions works!
-      if (err.statusCode === 404 && !preset?.requiresKey) {
+      const code = Number(err.statusCode || 0);
+      // Keyless gateways like text.pollinations.ai/openai return 404 on /models while /chat/completions works
+      if ((code === 404 || code === 405) && !preset?.requiresKey) {
         h.status = 'healthy';
+        h.consecutiveFailures = 0;
+        h.cooldownUntil = 0;
         h.lastError = '';
-        h.lastLatencyMs = h.lastLatencyMs ?? 150;
+        h.lastLatencyMs = h.lastLatencyMs ?? 180;
+        h.verifiedAt = Date.now();
+        h.verifiedLatencyMs = h.lastLatencyMs;
         return {
           id: node.id,
           name: node.name,
           ok: true,
+          verified: true,
+          definitiveDead: false,
+          modelsSupported: false,
           latencyMs: h.lastLatencyMs,
           modelsCount: preset?.suggestedModels?.length || 1,
           models: preset?.suggestedModels || [node.model],
           note: 'Сервер отвечает (список /models не используется)',
         };
       }
-      this._recordFailure(node, err);
-      return { id: node.id, name: node.name, ok: false, error: err.message, statusCode: err.statusCode || 0, latencyMs: null, models: [] };
+
+      // In rescueMode, distinguish definitively dead servers (network/timeout/401/403/429/402/502/503/504)
+      // from gateways that simply don't implement GET /models (404/405/500/501)
+      const isDefinitiveDead =
+        !code ||
+        code === 401 ||
+        code === 402 ||
+        code === 403 ||
+        code === 429 ||
+        code === 502 ||
+        code === 503 ||
+        code === 504;
+
+      if (!rescueMode || isDefinitiveDead) {
+        this._recordFailure(node, err);
+      }
+
+      return {
+        id: node.id,
+        name: node.name,
+        ok: false,
+        verified: false,
+        definitiveDead: isDefinitiveDead,
+        error: err.message,
+        statusCode: code,
+        latencyMs: null,
+        models: [],
+      };
     }
   }
 
-  async probeAllNodes() {
-    const enabled = this.config.nodes.filter((n) => n.enabled);
-    const results = await Promise.all(enabled.map((n) => this.probeNode(n.id)));
-    const okCount = results.filter((r) => r.ok).length;
-    this._recordEvent('probe', `Проверка кластера: ${okCount}/${results.length} узлов готовы к работе`);
-    return { results, status: this.getStatus() };
+  async probeAllNodes({ silent = false, timeoutMs = 6000 } = {}) {
+    if (this._probeInFlight) return await this._probeInFlight;
+    const run = (async () => {
+      const enabled = this.config.nodes.filter((n) => n.enabled);
+      const results = await Promise.all(enabled.map((n) => this.probeNode(n.id, { timeoutMs })));
+      const okResults = results.filter((r) => r.ok).sort((a, b) => (a.latencyMs ?? 9999) - (b.latencyMs ?? 9999));
+      if (okResults.length > 0 && (!this.activeWorkingNodeId || !this.isNodeVerified(this.activeWorkingNodeId))) {
+        this.activeWorkingNodeId = okResults[0].id;
+      }
+      if (!silent) {
+        this._recordEvent(
+          'probe',
+          `Проверка кластера: ${okResults.length}/${results.length} заведомо рабочих узлов` +
+            (okResults[0] ? ` (лучший: ${okResults[0].name}, ${okResults[0].latencyMs} мс)` : '')
+        );
+      }
+      return { results, bestNode: okResults[0] || null, status: this.getStatus() };
+    })();
+    this._probeInFlight = run;
+    try {
+      return await run;
+    } finally {
+      this._probeInFlight = null;
+    }
+  }
+
+  /**
+   * 1-Click "Find Known-Working Server": probes all enabled servers in parallel
+   * and pins the fastest verified-working server as the active primary target!
+   */
+  async findBestVerifiedNode({ timeoutMs = 5000 } = {}) {
+    const out = await this.probeAllNodes({ silent: true, timeoutMs });
+    const okList = out.results
+      .filter((r) => r.ok)
+      .sort((a, b) => (a.latencyMs ?? 9999) - (b.latencyMs ?? 9999));
+    if (okList.length > 0) {
+      const best = okList[0];
+      this.activeWorkingNodeId = best.id;
+      this._recordEvent('verified', `🎯 Выбран заведомо рабочий сервер: ${best.name} (${best.latencyMs} мс, всего живых: ${okList.length})`);
+      return { ok: true, best, verifiedCount: okList.length, results: out.results, status: this.getStatus() };
+    }
+    this._recordEvent('probe', '⚠ Ни один облачный узел не ответил на проверку — при генерации сработает резерв на локальную Ollama');
+    return { ok: false, best: null, verifiedCount: 0, results: out.results, status: this.getStatus() };
+  }
+
+  /**
+   * Instant Parallel Rescue Probe invoked inside chatStream() when the active server fails
+   * and remaining standby servers are not yet freshly verified.
+   * Eliminates dead standby nodes in parallel (<=2.8s) and promotes the fastest proven-working server!
+   */
+  async rescueProbeStandby(candidateNodes = [], { timeoutMs = null, signal = null } = {}) {
+    const uniqueNodes = [];
+    const seen = new Set();
+    for (const n of candidateNodes) {
+      if (!n || seen.has(n.id)) continue;
+      seen.add(n.id);
+      uniqueNodes.push(n);
+    }
+    if (uniqueNodes.length === 0) return { aliveIds: new Set(), deadIds: new Set(), results: [] };
+
+    const effTimeout = Math.max(500, Number(timeoutMs) || this.config.rescueProbeTimeoutMs || 2800);
+    const results = await Promise.all(
+      uniqueNodes.map((n) =>
+        this.probeNode(n.id, { timeoutMs: effTimeout, signal, rescueMode: true }).catch((err) => ({
+          id: n.id,
+          name: n.name,
+          ok: false,
+          verified: false,
+          definitiveDead: true,
+          error: err.message,
+          latencyMs: null,
+        }))
+      )
+    );
+    const aliveIds = new Set(results.filter((r) => r.ok).map((r) => r.id));
+    const deadIds = new Set(results.filter((r) => !r.ok && r.definitiveDead).map((r) => r.id));
+    return { aliveIds, deadIds, results };
   }
 
   async fetchModelsForNode({ nodeId = null, baseUrl = '', apiKey = '', accountId = '', presetId = '' } = {}) {
@@ -1704,6 +2316,10 @@ export class CloudMeshManager {
       if (existing) {
         const h = this._getHealth(existing.id);
         h.liveModels = res.models;
+        h.verifiedAt = Date.now();
+        h.verifiedLatencyMs = res.latencyMs;
+        h.lastLatencyMs = res.latencyMs;
+        h.status = 'healthy';
       }
       return { ok: true, models: res.models.length > 0 ? res.models : (preset?.suggestedModels || []), latencyMs: res.latencyMs };
     } catch (err) {
@@ -1717,6 +2333,11 @@ export class CloudMeshManager {
 
   /**
    * Execute an uninterrupted chatStream across the failover plan!
+   * When a server goes down:
+   *  1. If rate_limit/404 and node has fallbackModels, can rotate model seamlessly;
+   *  2. Always switches to a VERIFIED ("заведомо рабочий") standby server first;
+   *  3. If no remaining standby is freshly verified, runs a fast parallel rescue probe
+   *     to instantly eliminate dead servers and jump straight to the fastest live server!
    */
   async chatStream({
     localClient = null,
@@ -1749,6 +2370,7 @@ export class CloudMeshManager {
     let accumulatedContent = '';
     let accumulatedThinking = '';
     let failoverCount = 0;
+    let rescueProbeDone = false;
 
     for (let idx = 0; idx < plan.length; idx++) {
       if (signal?.aborted) {
@@ -1761,7 +2383,6 @@ export class CloudMeshManager {
       let emittedTextThisAttempt = '';
       let emittedThinkThisAttempt = '';
 
-      // If a previous node died mid-stream after sending partial text, ask the backup node to seamlessly continue!
       const isContinuation = accumulatedContent.length >= 12 && this.config.seamlessMidStreamResume;
       const attemptMessages = isContinuation
         ? [
@@ -1795,6 +2416,7 @@ export class CloudMeshManager {
             nodeId: target.id,
             nodeName: target.name,
             nodeModel: target.model,
+            verified: target.kind === 'local' ? true : this.isNodeVerified(target.id),
             failoverCount,
           });
         }
@@ -1829,6 +2451,7 @@ export class CloudMeshManager {
               nodeId: 'local_ollama',
               nodeName: 'Локальная Ollama',
               nodeModel: target.model,
+              verified: true,
               failoverCount,
             },
           };
@@ -1838,7 +2461,7 @@ export class CloudMeshManager {
           const next = plan[idx + 1];
           if (next) {
             failoverCount++;
-            const note = `⚡ ${target.name} недоступна (${err.message.slice(0, 80)}) → бесшовный переход на ${next.name}`;
+            const note = `⚡ ${target.name} недоступна (${err.message.slice(0, 80)}) → автопереключение на ${next.name}`;
             this._recordEvent('failover', note, { from: target.name, to: next.name });
             if (onFailover) onFailover({ from: target.name, to: next.name, reason: err.message, attempt: failoverCount, message: note });
           }
@@ -1846,14 +2469,16 @@ export class CloudMeshManager {
         }
       }
 
-      // ---------- CLOUD NODE EXECUTION (with smart compat fallback) ----------
+      // ---------- CLOUD NODE EXECUTION (with smart compat + multi-model fallback) ----------
       const node = target.node;
-      const runCloudAttempt = async ({ allowTools, allowVision, includeUsage }) => {
+      let usedModel = target.model;
+
+      const runCloudAttempt = async ({ modelId, allowTools, allowVision, includeUsage }) => {
         return await openaiChatStream({
           baseUrl: node.baseUrl,
           accountId: node.accountId,
           apiKey: target.apiKey,
-          model: target.model,
+          model: modelId,
           messages: attemptMessages,
           tools: allowTools && node.supportsTools ? tools : undefined,
           options,
@@ -1872,13 +2497,43 @@ export class CloudMeshManager {
       try {
         let res;
         try {
-          res = await runCloudAttempt({ allowTools: true, allowVision: true, includeUsage: true });
+          res = await runCloudAttempt({ modelId: usedModel, allowTools: true, allowVision: true, includeUsage: true });
         } catch (firstErr) {
           if (firstErr?.name === 'AbortError' || signal?.aborted) throw firstErr;
-          // Auto-retry same fast node once without tools/stream_options/images if HTTP 400 compatibility rejection
           const clsFirst = classifyProviderError(firstErr, 1);
+
+          // 1) Compatibility retry without tools/vision/stream_options
           if (clsFirst.kind === 'compat' && !emittedTextThisAttempt && !emittedThinkThisAttempt) {
-            res = await runCloudAttempt({ allowTools: false, allowVision: false, includeUsage: false });
+            res = await runCloudAttempt({ modelId: usedModel, allowTools: false, allowVision: false, includeUsage: false });
+          } else if (
+            // 2) Multi-model fallback on same provider when per-model 429 or 404 model_not_found occurs
+            clsFirst.tryFallbackModel &&
+            !emittedTextThisAttempt &&
+            !emittedThinkThisAttempt &&
+            Array.isArray(target.fallbackModels) &&
+            target.fallbackModels.length > 0
+          ) {
+            let recovered = null;
+            let lastModelErr = firstErr;
+            for (const altModel of target.fallbackModels) {
+              if (signal?.aborted) throw firstErr;
+              try {
+                const fbNote = `⚡ ${target.name}: ${clsFirst.label} на ${usedModel} → запасная модель ${altModel}`;
+                this._recordEvent('model_fallback', fbNote, { node: target.name, fromModel: usedModel, toModel: altModel });
+                usedModel = altModel;
+                recovered = await runCloudAttempt({ modelId: altModel, allowTools: true, allowVision: true, includeUsage: true });
+                failoverCount++;
+                break;
+              } catch (altErr) {
+                if (altErr?.name === 'AbortError' || signal?.aborted) throw altErr;
+                lastModelErr = altErr;
+                const altCls = classifyProviderError(altErr, 1);
+                // If provider itself is down (5xx/network/auth), stop trying other models on dead host!
+                if (altCls.nodeWide) break;
+              }
+            }
+            if (!recovered) throw lastModelErr;
+            res = recovered;
           } else {
             throw firstErr;
           }
@@ -1886,7 +2541,10 @@ export class CloudMeshManager {
 
         this._recordSuccess(node, res.metrics);
         if (failoverCount > 0) {
-          this._recordEvent('recovered', `✓ Ответ успешно получен через резервный узел ${target.name} (${res.metrics.tokPerSec} ток/с)`);
+          this._recordEvent(
+            'recovered',
+            `✓ Ответ успешно получен через заведомо рабочий узел ${target.name} [${usedModel}] (${res.metrics.tokPerSec} ток/с)`
+          );
         }
 
         return {
@@ -1898,14 +2556,14 @@ export class CloudMeshManager {
             provider: node.presetId || 'cloud',
             nodeId: node.id,
             nodeName: target.name,
-            nodeModel: target.model,
+            nodeModel: usedModel,
+            verified: true,
             failoverCount,
           },
         };
       } catch (err) {
         if (err?.name === 'AbortError' || signal?.aborted) throw err;
 
-        // If node has multiple keys and error is rate_limit/auth, only put the whole node on cooldown after last key fails!
         const hasMoreKeysSameNode = target.keyCount > 1 && plan[idx + 1]?.id === target.id;
         const cls = hasMoreKeysSameNode
           ? classifyProviderError(err, 1)
@@ -1913,14 +2571,96 @@ export class CloudMeshManager {
 
         failures.push({ name: target.name, reason: `${cls.label}: ${err.message.slice(0, 100)}` });
 
+        // ---------- INSTANT PARALLEL RESCUE PROBE TO FIND A KNOWN-WORKING STANDBY SERVER! ----------
+        let skippedDeadNames = [];
+        const remainingSlice = plan.slice(idx + 1);
+        const remainingCloudSteps = remainingSlice.filter((s) => s.kind === 'cloud' && s.id !== target.id);
+
+        if (
+          !hasMoreKeysSameNode &&
+          !rescueProbeDone &&
+          this.config.rescueProbeOnFailure &&
+          remainingCloudSteps.length >= 1 &&
+          remainingSlice.length > 1
+        ) {
+          const alreadyVerifiedRemaining = remainingCloudSteps.filter((s) => this.isNodeVerified(s.id));
+          if (alreadyVerifiedRemaining.length === 0) {
+            rescueProbeDone = true;
+            const probeOut = await this.rescueProbeStandby(
+              remainingCloudSteps.map((s) => s.node),
+              { timeoutMs: this.config.rescueProbeTimeoutMs, signal }
+            );
+            const resultById = new Map(probeOut.results.map((r) => [r.id, r]));
+
+            // Remove definitively dead cloud nodes from remaining plan & promote fastest proven-working nodes to front!
+            const keptTail = [];
+            const verifiedTail = [];
+            const localTail = [];
+            const seenDead = new Set();
+
+            for (const step of remainingSlice) {
+              if (step.kind === 'local') {
+                localTail.push(step);
+              } else if (probeOut.deadIds.has(step.id)) {
+                if (!seenDead.has(step.id)) {
+                  seenDead.add(step.id);
+                  skippedDeadNames.push(step.name);
+                  const deadRes = resultById.get(step.id);
+                  failures.push({ name: step.name, reason: `Исключён проверкой: ${deadRes?.error || 'недоступен'}` });
+                }
+              } else if (probeOut.aliveIds.has(step.id)) {
+                step.verified = true;
+                verifiedTail.push(step);
+              } else {
+                keptTail.push(step);
+              }
+            }
+
+            verifiedTail.sort((a, b) => {
+              const ra = resultById.get(a.id);
+              const rb = resultById.get(b.id);
+              const aFull = ra?.modelsSupported !== false ? 0 : 1;
+              const bFull = rb?.modelsSupported !== false ? 0 : 1;
+              if (aFull !== bFull) return aFull - bFull;
+              return (ra?.latencyMs ?? 99999) - (rb?.latencyMs ?? 99999);
+            });
+            const reorderedTail = [...verifiedTail, ...keptTail, ...localTail];
+            plan.splice(idx + 1, remainingSlice.length, ...reorderedTail);
+
+            if (verifiedTail.length > 0) {
+              const bestId = verifiedTail[0].id;
+              const bestLat = resultById.get(bestId)?.latencyMs;
+              this.activeWorkingNodeId = bestId;
+              this._recordEvent(
+                'rescue_probe',
+                `🎯 Быстрая проверка резерва: найден заведомо рабочий ${verifiedTail[0].name}` +
+                  (bestLat !== null && bestLat !== undefined ? ` (${bestLat} мс)` : '') +
+                  (skippedDeadNames.length > 0 ? `, пропущено нерабочих: ${skippedDeadNames.length}` : '')
+              );
+            } else if (skippedDeadNames.length > 0) {
+              this._recordEvent(
+                'rescue_probe',
+                `⚠ Быстрая проверка резерва: ${skippedDeadNames.length} облачных узлов недоступны — мгновенный переход на резерв`
+              );
+            }
+          }
+        }
+
         const next = plan[idx + 1];
         if (next) {
           failoverCount++;
           const midStreamTag = emittedTextThisAttempt.length >= 12 ? ' (бесшовное продолжение ответа)' : '';
-          const note = `⚡ ${target.name}: ${cls.label} → автопереключение на ${next.name}${midStreamTag}`;
+          const nextIsVerified = next.kind === 'local' || this.isNodeVerified(next.id) || Boolean(next.verified);
+          const nextHealth = next.kind === 'cloud' ? this._getHealth(next.id) : null;
+          const pingTag = nextHealth?.verifiedLatencyMs ? ` (${nextHealth.verifiedLatencyMs} мс)` : '';
+          const verifiedLabel = nextIsVerified ? 'заведомо рабочий ' : '';
+          const skippedTag = skippedDeadNames.length > 0 ? ` [пропущено нерабочих: ${skippedDeadNames.length}]` : '';
+          const note = `⚡ ${target.name}: ${cls.label} → переход на ${verifiedLabel}${next.name}${pingTag}${skippedTag}${midStreamTag}`;
           this._recordEvent('failover', note, {
             from: target.name,
             to: next.name,
+            verified: nextIsVerified,
+            skippedDead: skippedDeadNames,
             kind: cls.kind,
             midStream: emittedTextThisAttempt.length >= 12,
           });
@@ -1928,6 +2668,9 @@ export class CloudMeshManager {
             onFailover({
               from: target.name,
               to: next.name,
+              verified: nextIsVerified,
+              latencyMs: nextHealth?.verifiedLatencyMs ?? null,
+              skippedDead: skippedDeadNames,
               kind: cls.kind,
               reason: err.message,
               attempt: failoverCount,
@@ -1942,7 +2685,7 @@ export class CloudMeshManager {
 
     const summary = failures.map((f, i) => `${i + 1}) ${f.name} — ${f.reason}`).join('\n');
     throw new Error(
-      `Все узлы генерации (${failures.length}) временно недоступны:\n${summary}\nОткройте «⚡ Турбо-кластер», чтобы добавить бесплатный ключ (Groq / Gemini / NVIDIA NIM / OpenRouter) или запустить локальную Ollama.`
+      `Все узлы генерации (${failures.length}) временно недоступны:\n${summary}\nОткройте «⚡ Турбо-кластер», чтобы добавить бесплатный ключ (Groq / Gemini / NVIDIA NIM / Z.ai / OpenRouter) или запустить локальную Ollama.`
     );
   }
 
@@ -1950,11 +2693,15 @@ export class CloudMeshManager {
     const h = this._getHealth(node.id);
     const preset = getProviderPreset(node.presetId);
     const keys = parseKeyPool(node.apiKey);
-    const cooldownRemainingSec = h.cooldownUntil > Date.now()
-      ? Math.max(1, Math.ceil((h.cooldownUntil - Date.now()) / 1000))
+    const now = Date.now();
+    const cooldownRemainingSec = h.cooldownUntil > now
+      ? Math.max(1, Math.ceil((h.cooldownUntil - now) / 1000))
       : 0;
     const missingKey = Boolean(preset?.requiresKey && keys.length === 0);
     const missingAccount = Boolean(preset?.needsAccountId && !node.accountId);
+    const verified = !missingKey && !missingAccount && this.isNodeVerified(node.id, now);
+    const verifiedAgeSec = verified && h.verifiedAt > 0 ? Math.max(0, Math.round((now - h.verifiedAt) / 1000)) : null;
+
     return {
       id: node.id,
       presetId: node.presetId,
@@ -1962,6 +2709,7 @@ export class CloudMeshManager {
       baseUrl: node.baseUrl,
       accountId: node.accountId || '',
       model: node.model,
+      fallbackModels: [...(node.fallbackModels || [])],
       enabled: node.enabled,
       priority: node.priority,
       supportsTools: node.supportsTools,
@@ -1975,12 +2723,16 @@ export class CloudMeshManager {
       ready: Boolean(node.enabled && node.baseUrl && !missingKey && !missingAccount),
       missingKey,
       missingAccount,
+      isActiveWorking: this.activeWorkingNodeId === node.id && verified,
       signupUrl: preset?.signupUrl || '',
       speedHint: preset?.speedHint || '',
       freeLimits: preset?.freeLimits || '',
       suggestedModels: Array.from(new Set([...(h.liveModels || []), ...(preset?.suggestedModels || []), node.model].filter(Boolean))),
       health: {
         status: missingKey || missingAccount ? 'needs_key' : h.status,
+        verified,
+        verifiedAgeSec,
+        verifiedLatencyMs: h.verifiedLatencyMs,
         cooldownRemainingSec,
         consecutiveFailures: h.consecutiveFailures,
         lastError: h.lastError,
@@ -2002,6 +2754,7 @@ export class CloudMeshManager {
     const serializedNodes = this.config.nodes.map((n) => this._serializeNode(n));
     const readyNodes = serializedNodes.filter((n) => n.ready);
     const healthyNodes = readyNodes.filter((n) => n.health.status === 'healthy');
+    const verifiedNodes = readyNodes.filter((n) => n.health.verified);
     const peakTokPerSec = serializedNodes.reduce((mx, n) => Math.max(mx, n.health.avgTokPerSec || 0), 0);
 
     return {
@@ -2012,21 +2765,26 @@ export class CloudMeshManager {
       maxFailoverAttempts: this.config.maxFailoverAttempts,
       autoFallbackLocal: this.config.autoFallbackLocal,
       seamlessMidStreamResume: this.config.seamlessMidStreamResume,
+      preferVerifiedWorking: this.config.preferVerifiedWorking,
+      rescueProbeOnFailure: this.config.rescueProbeOnFailure,
+      autoHealthMonitor: this.config.autoHealthMonitor,
+      healthCheckIntervalSec: this.config.healthCheckIntervalSec,
+      activeWorkingNodeId: this.activeWorkingNodeId,
       active: this.isCloudActive(),
       readyCount: readyNodes.length,
       healthyCount: healthyNodes.length,
+      verifiedCount: verifiedNodes.length,
       totalNodes: serializedNodes.length,
       peakTokPerSec,
       nodes: serializedNodes,
       presets: FREE_PROVIDER_PRESETS,
-      events: this.events.slice(0, 20),
+      events: this.events.slice(0, 25),
     };
   }
 }
 
 /**
  * Drop-in resilient router wrapping local OllamaClient + CloudMeshManager.
- * Exposes the exact OllamaClient method surface so AgentEngine works seamlessly!
  */
 export class ResilientClientRouter {
   constructor({ cloudMesh, getLocalClient, getLocalConnected, getLocalModelName, onFailover = null }) {
@@ -2139,6 +2897,9 @@ export class ResilientClientRouter {
   }
 
   destroy() {
+    if (this.cloudMesh && typeof this.cloudMesh.stopHealthMonitor === 'function') {
+      this.cloudMesh.stopHealthMonitor();
+    }
     const lc = this.getLocalClient();
     if (lc && typeof lc.destroy === 'function') lc.destroy();
   }

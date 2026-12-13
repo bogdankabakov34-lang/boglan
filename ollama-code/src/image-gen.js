@@ -8,12 +8,13 @@ import { execFileSync, spawn } from 'node:child_process';
 import { IMAGE_GEN_MODELS } from './models-catalog.js';
 import { SystemTelemetry } from './telemetry.js';
 
-const USER_AGENT = 'OllamaCode/1.6 (+https://github.com/leejet/stable-diffusion.cpp)';
+const USER_AGENT = 'OllamaCode/1.7 (+https://github.com/leejet/stable-diffusion.cpp)';
 
 export const SD_VARIANTS = ['vulkan', 'cuda12', 'rocm', 'cpu'];
 export const IMAGE_BACKENDS = [
   'auto',
   'cloud_auto',
+  'cloudflare_img',
   'pollinations',
   'aihorde',
   'vulkan',
@@ -645,7 +646,9 @@ export class ImageGenManager {
       pollinationsKeylessBase: options.cloudImageEndpoints?.pollinationsKeylessBase || 'https://image.pollinations.ai/prompt',
       pollinationsUnifiedBase: options.cloudImageEndpoints?.pollinationsUnifiedBase || 'https://gen.pollinations.ai/image',
       aihordeBase: options.cloudImageEndpoints?.aihordeBase || 'https://aihorde.net/api/v2',
+      cloudflareBase: options.cloudImageEndpoints?.cloudflareBase || 'https://api.cloudflare.com/client/v4/accounts',
     };
+    this.cloudImageHealth = new Map(); // serverId -> { verifiedAt, cooldownUntil, lastLatencyMs, lastError, successCount, failCount }
     this.activeDownloads = new Map();
     this.generatedRegistry = new Map(); // id -> absPath
     this.settings = this._loadSettings();
@@ -654,7 +657,7 @@ export class ImageGenManager {
   _defaultSettings() {
     const cores = Math.max(1, os.cpus()?.length || 4);
     return {
-      backend: 'auto', // auto | cloud_auto | pollinations | aihorde | vulkan | cuda12 | rocm | cpu | a1111 | comfyui | openai_api
+      backend: 'auto', // auto | cloud_auto | cloudflare_img | pollinations | aihorde | vulkan | cuda12 | rocm | cpu | a1111 | comfyui | openai_api
       a1111Url: this.a1111Url,
       comfyUrl: this.comfyUrl,
       openaiImageUrl: 'http://127.0.0.1:8080/v1/images/generations',
@@ -663,6 +666,9 @@ export class ImageGenManager {
       pollinationsApiKey: process.env.POLLINATIONS_API_KEY || '',
       pollinationsModel: 'flux',
       aihordeApiKey: process.env.AIHORDE_API_KEY || '0000000000',
+      cloudflareAccountId: process.env.CLOUDFLARE_ACCOUNT_ID || '',
+      cloudflareApiToken: process.env.CLOUDFLARE_API_TOKEN || '',
+      cloudflareImageModel: '@cf/black-forest-labs/flux-1-schnell',
       vramLimitPct: 70,
       ramLimitPct: 70,
       cpuThreads: Math.max(1, Math.round(cores * 0.75)),
@@ -707,6 +713,9 @@ export class ImageGenManager {
       pollinationsApiKey: String(raw.pollinationsApiKey ?? def.pollinationsApiKey).trim(),
       pollinationsModel: String(raw.pollinationsModel || def.pollinationsModel).trim() || 'flux',
       aihordeApiKey: String(raw.aihordeApiKey || def.aihordeApiKey).trim() || '0000000000',
+      cloudflareAccountId: String(raw.cloudflareAccountId ?? def.cloudflareAccountId).trim(),
+      cloudflareApiToken: String(raw.cloudflareApiToken ?? def.cloudflareApiToken).trim(),
+      cloudflareImageModel: String(raw.cloudflareImageModel || def.cloudflareImageModel).trim() || '@cf/black-forest-labs/flux-1-schnell',
       vramLimitPct: Math.max(0, Math.min(100, Math.round(Number(raw.vramLimitPct ?? def.vramLimitPct)))),
       ramLimitPct: Math.max(20, Math.min(95, Math.round(Number(raw.ramLimitPct ?? def.ramLimitPct)))),
       cpuThreads: Math.max(1, Math.min(maxCores, Math.round(Number(raw.cpuThreads ?? def.cpuThreads)))),
@@ -1041,7 +1050,7 @@ export class ImageGenManager {
       hw: hardware,
     });
 
-    const isCloudImgBackend = ['cloud_auto', 'pollinations', 'aihorde'].includes(this.settings.backend);
+    const isCloudImgBackend = ['cloud_auto', 'cloudflare_img', 'pollinations', 'aihorde'].includes(this.settings.backend);
     return {
       engine: isCloudImgBackend ? 'cloud' : sdBinary ? 'sd-cpp' : a1111 ? 'a1111' : comfyui ? 'comfyui' : 'none',
       sdBinary,
@@ -1055,6 +1064,7 @@ export class ImageGenManager {
       outDir: this.outDir,
       hardware,
       settings: this.getSettings(),
+      cloudImageHealth: this.getCloudImageHealthSummary(),
       estimate,
       installedModels,
       catalog,
@@ -1344,6 +1354,121 @@ export class ImageGenManager {
     return { ok: false, exitCode, rawStderr };
   }
 
+  _getCloudImgHealth(serverId) {
+    if (!this.cloudImageHealth.has(serverId)) {
+      this.cloudImageHealth.set(serverId, {
+        verifiedAt: 0,
+        cooldownUntil: 0,
+        lastLatencyMs: null,
+        lastError: '',
+        successCount: 0,
+        failCount: 0,
+      });
+    }
+    const h = this.cloudImageHealth.get(serverId);
+    if (h.cooldownUntil > 0 && Date.now() >= h.cooldownUntil) {
+      h.cooldownUntil = 0;
+    }
+    return h;
+  }
+
+  _markCloudImgSuccess(serverId, latencyMs = 0) {
+    const h = this._getCloudImgHealth(serverId);
+    h.verifiedAt = Date.now();
+    h.cooldownUntil = 0;
+    h.lastError = '';
+    h.lastLatencyMs = Math.max(1, Math.round(latencyMs));
+    h.successCount++;
+  }
+
+  _markCloudImgFailure(serverId, err, cooldownMs = 60000) {
+    const h = this._getCloudImgHealth(serverId);
+    h.verifiedAt = 0;
+    h.failCount++;
+    h.lastError = String(err?.message || 'Ошибка').slice(0, 180);
+    h.cooldownUntil = Date.now() + cooldownMs;
+  }
+
+  getCloudImageHealthSummary() {
+    const now = Date.now();
+    const out = {};
+    for (const [id, h] of this.cloudImageHealth.entries()) {
+      const cooling = h.cooldownUntil > now;
+      out[id] = {
+        verified: !cooling && h.verifiedAt > 0 && (now - h.verifiedAt) <= 300000,
+        cooldownRemainingSec: cooling ? Math.max(1, Math.ceil((h.cooldownUntil - now) / 1000)) : 0,
+        lastLatencyMs: h.lastLatencyMs,
+        lastError: h.lastError,
+        successCount: h.successCount,
+        failCount: h.failCount,
+      };
+    }
+    return out;
+  }
+
+  /**
+   * Free high-speed edge image generation via Cloudflare Workers AI (10,000 free Neurons/day, FLUX.1-schnell).
+   */
+  async _generateViaCloudflare({ prompt, width, height, steps, seed, accountId, apiToken, model, outPath, onProgress, signal }) {
+    const acc = String(accountId || '').trim();
+    const token = String(apiToken || '').trim();
+    if (!acc || !token) {
+      throw new Error('Для Cloudflare Workers AI укажите Account ID и API Token.');
+    }
+    const cfModel = String(model || '@cf/black-forest-labs/flux-1-schnell').trim() || '@cf/black-forest-labs/flux-1-schnell';
+    const base = this.cloudImageEndpoints.cloudflareBase.replace(/\/+$/, '');
+    const url = `${base}/${encodeURIComponent(acc)}/ai/run/${cfModel}`;
+    const isFlux = /flux/i.test(cfModel);
+    const cfSteps = isFlux ? Math.max(1, Math.min(8, Math.round(steps / 4) || 4)) : Math.max(4, Math.min(20, steps));
+
+    onProgress({ status: `⚡ Cloudflare Workers AI (${cfModel.split('/').pop()})...`, step: 0, totalSteps: cfSteps, pct: 32 });
+
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 45000);
+    const onExtAbort = () => ctrl.abort();
+    if (signal) {
+      if (signal.aborted) ctrl.abort();
+      else signal.addEventListener('abort', onExtAbort, { once: true });
+    }
+
+    try {
+      const payload = isFlux
+        ? { prompt, steps: cfSteps, width, height, seed }
+        : { prompt, num_steps: cfSteps, width, height };
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          'User-Agent': USER_AGENT,
+        },
+        body: JSON.stringify(payload),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) {
+        const errTxt = await res.text().catch(() => '');
+        const err = new Error(`Cloudflare AI HTTP ${res.status}${errTxt ? `: ${errTxt.slice(0, 140)}` : ''}`);
+        err.statusCode = res.status;
+        throw err;
+      }
+      const ct = String(res.headers.get('content-type') || '').toLowerCase();
+      if (ct.includes('application/json')) {
+        const j = await res.json();
+        const b64 = j?.result?.image || j?.image;
+        if (!b64) throw new Error(j?.errors?.[0]?.message || 'Cloudflare AI не вернул изображение.');
+        await fsp.writeFile(outPath, Buffer.from(b64, 'base64'));
+      } else {
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length < 256) throw new Error(`Cloudflare AI вернул пустой буфер (${buf.length} Б).`);
+        await fsp.writeFile(outPath, buf);
+      }
+      return { ok: true, model: `cloudflare/${cfModel.split('/').pop()}` };
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onExtAbort);
+    }
+  }
+
   /**
    * Free fast cloud image generation via Pollinations.AI (keyless Classic OR unified gen.pollinations.ai with free key).
    */
@@ -1556,10 +1681,34 @@ export class ImageGenManager {
       }
     }
 
-    const isCloudSelected = chosenBackend === 'cloud_auto' || chosenBackend === 'pollinations' || chosenBackend === 'aihorde';
+    const isCloudSelected = ['cloud_auto', 'cloudflare_img', 'pollinations', 'aihorde'].includes(chosenBackend);
 
-    // ---------- 0. Free High-Speed Cloud Image Generation + Uninterrupted Failover ----------
+    // ---------- 0. Free High-Speed Cloud Image Generation + Verified-Working Failover ----------
+    if (chosenBackend === 'cloudflare_img') {
+      const tStep = Date.now();
+      const r = await this._generateViaCloudflare({
+        prompt: cleanPrompt,
+        width: w,
+        height: h,
+        steps: stCount,
+        seed: actualSeed,
+        accountId: effectiveSettings.cloudflareAccountId,
+        apiToken: effectiveSettings.cloudflareApiToken,
+        model: effectiveSettings.cloudflareImageModel,
+        outPath,
+        onProgress,
+        signal,
+      });
+      this._markCloudImgSuccess('cloudflare_img', Date.now() - tStep);
+      return await this._finalizeMeta({
+        id, outPath, cleanPrompt, negativePrompt,
+        model: r.model, backendUsed: 'cloudflare_img',
+        w, h, stCount, cfgVal, actualSeed, t0, onProgress,
+      });
+    }
+
     if (chosenBackend === 'pollinations') {
+      const tStep = Date.now();
       const r = await this._generateViaPollinations({
         prompt: cleanPrompt,
         width: w,
@@ -1571,6 +1720,7 @@ export class ImageGenManager {
         onProgress,
         signal,
       });
+      this._markCloudImgSuccess('pollinations', Date.now() - tStep);
       return await this._finalizeMeta({
         id, outPath, cleanPrompt, negativePrompt,
         model: r.model, backendUsed: 'pollinations',
@@ -1579,6 +1729,7 @@ export class ImageGenManager {
     }
 
     if (chosenBackend === 'aihorde') {
+      const tStep = Date.now();
       const r = await this._generateViaAiHorde({
         prompt: cleanPrompt,
         negativePrompt,
@@ -1592,6 +1743,7 @@ export class ImageGenManager {
         onProgress,
         signal,
       });
+      this._markCloudImgSuccess('aihorde', Date.now() - tStep);
       return await this._finalizeMeta({
         id, outPath, cleanPrompt, negativePrompt,
         model: r.model, backendUsed: 'aihorde',
@@ -1601,33 +1753,122 @@ export class ImageGenManager {
 
     if (chosenBackend === 'cloud_auto') {
       const cloudErrors = [];
-      // Node 1: Pollinations.AI (instant ~2-5s Flux)
-      try {
-        const r = await this._generateViaPollinations({
+      const candidates = [];
+
+      // Candidate 1: Cloudflare Workers AI (FLUX.1-schnell, 10k free Neurons/day) when configured
+      if (effectiveSettings.cloudflareAccountId && effectiveSettings.cloudflareApiToken) {
+        candidates.push({
+          id: 'cloudflare_img',
+          label: 'Cloudflare Workers AI',
+          backendTag: 'cloud:cloudflare',
+          basePrio: 10,
+          run: () => this._generateViaCloudflare({
+            prompt: cleanPrompt,
+            width: w,
+            height: h,
+            steps: stCount,
+            seed: actualSeed,
+            accountId: effectiveSettings.cloudflareAccountId,
+            apiToken: effectiveSettings.cloudflareApiToken,
+            model: effectiveSettings.cloudflareImageModel,
+            outPath,
+            onProgress,
+            signal,
+          }),
+        });
+      }
+
+      // Candidate 2: Pollinations.AI Unified (with free Quest Pollen key)
+      if (effectiveSettings.pollinationsApiKey) {
+        candidates.push({
+          id: 'pollinations_unified',
+          label: 'Pollinations.AI Unified',
+          backendTag: 'cloud:pollinations',
+          basePrio: 20,
+          run: () => this._generateViaPollinations({
+            prompt: cleanPrompt,
+            width: w,
+            height: h,
+            seed: actualSeed,
+            model: effectiveSettings.pollinationsModel,
+            apiKey: effectiveSettings.pollinationsApiKey,
+            outPath,
+            onProgress,
+            signal,
+          }),
+        });
+      }
+
+      // Candidate 3: Custom OpenAI-compatible Image API if configured to a real remote URL or has API key
+      const hasCustomImgApi =
+        effectiveSettings.openaiImageUrl &&
+        (Boolean(effectiveSettings.openaiImageApiKey) || !/^http:\/\/(127\.0\.0\.1|localhost):8080/i.test(effectiveSettings.openaiImageUrl));
+      if (hasCustomImgApi) {
+        candidates.push({
+          id: 'openai_api',
+          label: 'OpenAI Image API',
+          backendTag: 'cloud:openai_api',
+          basePrio: 25,
+          run: async () => {
+            const headers = { 'Content-Type': 'application/json' };
+            if (effectiveSettings.openaiImageApiKey) {
+              headers.Authorization = `Bearer ${effectiveSettings.openaiImageApiKey}`;
+            }
+            const res = await fetch(effectiveSettings.openaiImageUrl, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({
+                prompt: cleanPrompt,
+                model: effectiveSettings.openaiImageModel || undefined,
+                size: `${w}x${h}`,
+                response_format: 'b64_json',
+                n: 1,
+              }),
+              signal,
+            });
+            if (!res.ok) throw new Error(`OpenAI Image API HTTP ${res.status}`);
+            const j = await res.json();
+            const item = j?.data?.[0];
+            if (item?.b64_json) {
+              await fsp.writeFile(outPath, Buffer.from(item.b64_json, 'base64'));
+            } else if (item?.url) {
+              const rImg = await fetch(item.url, { signal });
+              if (!rImg.ok) throw new Error(`Image URL HTTP ${rImg.status}`);
+              await fsp.writeFile(outPath, Buffer.from(await rImg.arrayBuffer()));
+            } else {
+              throw new Error('OpenAI Image API не вернул изображение.');
+            }
+            return { ok: true, model: effectiveSettings.openaiImageModel || 'openai-image' };
+          },
+        });
+      }
+
+      // Candidate 4: Pollinations.AI Classic (keyless)
+      candidates.push({
+        id: 'pollinations',
+        label: 'Pollinations.AI Classic',
+        backendTag: 'cloud:pollinations',
+        basePrio: 30,
+        run: () => this._generateViaPollinations({
           prompt: cleanPrompt,
           width: w,
           height: h,
           seed: actualSeed,
           model: effectiveSettings.pollinationsModel,
-          apiKey: effectiveSettings.pollinationsApiKey,
+          apiKey: '',
           outPath,
           onProgress,
           signal,
-        });
-        return await this._finalizeMeta({
-          id, outPath, cleanPrompt, negativePrompt,
-          model: r.model, backendUsed: 'cloud:pollinations',
-          w, h, stCount, cfgVal, actualSeed, t0, onProgress,
-        });
-      } catch (err) {
-        if (signal?.aborted) throw err;
-        cloudErrors.push(`Pollinations.AI: ${err.message}`);
-        onProgress({ status: `⚡ Pollinations недоступен (${err.message.slice(0, 60)}) → переход на AI Horde GPU...`, step: 0, totalSteps: stCount, pct: 18 });
-      }
+        }),
+      });
 
-      // Node 2: AI Horde Community GPU pool
-      try {
-        const r = await this._generateViaAiHorde({
+      // Candidate 5: AI Horde Community GPU (keyless anonymous 0000000000)
+      candidates.push({
+        id: 'aihorde',
+        label: 'AI Horde GPU',
+        backendTag: 'cloud:aihorde',
+        basePrio: 40,
+        run: () => this._generateViaAiHorde({
           prompt: cleanPrompt,
           negativePrompt,
           width: w,
@@ -1639,18 +1880,51 @@ export class ImageGenManager {
           outPath,
           onProgress,
           signal,
-        });
-        return await this._finalizeMeta({
-          id, outPath, cleanPrompt, negativePrompt,
-          model: r.model, backendUsed: 'cloud:aihorde',
-          w, h, stCount, cfgVal, actualSeed, t0, onProgress,
-        });
-      } catch (err) {
-        if (signal?.aborted) throw err;
-        cloudErrors.push(`AI Horde: ${err.message}`);
+        }),
+      });
+
+      // Verified-First Ordering: known-working (non-cooling) servers FIRST, unverified NEXT, cooling LAST!
+      const now = Date.now();
+      candidates.sort((a, b) => {
+        const ha = this._getCloudImgHealth(a.id);
+        const hb = this._getCloudImgHealth(b.id);
+        const aCool = ha.cooldownUntil > now ? 1 : 0;
+        const bCool = hb.cooldownUntil > now ? 1 : 0;
+        if (aCool !== bCool) return aCool - bCool;
+        const aVer = !aCool && ha.verifiedAt > 0 && (now - ha.verifiedAt) <= 300000 ? 0 : 1;
+        const bVer = !bCool && hb.verifiedAt > 0 && (now - hb.verifiedAt) <= 300000 ? 0 : 1;
+        if (aVer !== bVer) return aVer - bVer;
+        return a.basePrio - b.basePrio;
+      });
+
+      for (let i = 0; i < candidates.length; i++) {
+        const cand = candidates[i];
+        const tStep = Date.now();
+        try {
+          const r = await cand.run();
+          this._markCloudImgSuccess(cand.id, Date.now() - tStep);
+          return await this._finalizeMeta({
+            id, outPath, cleanPrompt, negativePrompt,
+            model: r.model, backendUsed: cand.backendTag,
+            w, h, stCount, cfgVal, actualSeed, t0, onProgress,
+          });
+        } catch (err) {
+          if (signal?.aborted) throw err;
+          this._markCloudImgFailure(cand.id, err, 60000);
+          cloudErrors.push(`${cand.label}: ${err.message}`);
+          const next = candidates[i + 1];
+          if (next) {
+            onProgress({
+              status: `⚡ ${cand.label} недоступен (${err.message.slice(0, 55)}) → автопереключение на ${next.label}...`,
+              step: 0,
+              totalSteps: stCount,
+              pct: Math.min(30, 14 + i * 5),
+            });
+          }
+        }
       }
 
-      // Node 3: Local fallback if any local engine is installed!
+      // Final Fallback: Local engine if installed!
       const localFallback =
         (sdMap[hw.recommendedVariant] && hw.recommendedVariant) ||
         (sdMap.cuda12 && 'cuda12') ||
@@ -1662,7 +1936,7 @@ export class ImageGenManager {
         chosenBackend = localFallback;
       } else {
         throw new Error(
-          `Бесплатные облачные фото-серверы временно недоступны:\n• ${cloudErrors.join('\n• ')}\nПовторите через 15–30 сек, добавьте бесплатный ключ Pollinations или установите локальный движок.`
+          `Бесплатные облачные фото-серверы временно недоступны:\n• ${cloudErrors.join('\n• ')}\nПовторите через 15–30 сек, добавьте бесплатный ключ Cloudflare/Pollinations или установите локальный движок.`
         );
       }
     }

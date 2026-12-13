@@ -193,20 +193,39 @@
 
       <div class="card">
         <div class="card-title">
-          <span>⚡ Бесперебойный Турбо-Кластер (Бесплатные серверы)</span>
+          <span>⚡ Бесперебойный Турбо-Кластер (22 сервера)</span>
           <button class="btn primary" id="btnMobTurboToggle" style="padding:6px 11px;font-size:12px">Включить</button>
         </div>
-        <div class="muted">Автоматическое переключение между быстрыми бесплатными серверами (Groq, Gemini, NVIDIA NIM, OpenRouter, Pollinations, AI Horde) при 429/сбое + резерв на Ollama.</div>
+        <div class="muted">При падении любого сервера автоматически проверяет резерв и переключается на заведомо рабочий узел (Groq, Gemini, NVIDIA, Z.ai, Cohere, OVHcloud EU, OpenRouter и др.).</div>
+        <div style="display:flex;gap:6px">
+          <button class="btn" id="btnMobProbeCloud" style="flex:1;padding:6px 10px;font-size:12px">🎯 Найти заведомо рабочий</button>
+          <button class="btn" id="btnMobResetCloud" style="padding:6px 10px;font-size:12px">↻ Сброс</button>
+        </div>
         <div id="mobCloudList" style="display:flex;flex-direction:column;gap:6px"></div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
           <select class="select" id="mobPresetSel">
-            <option value="groq">Groq LPU (500–1000 т/с)</option>
+            <option value="groq">Groq LPU (500–1000 т/с · Free)</option>
             <option value="gemini">Google Gemini Free</option>
-            <option value="nvidia_nim">NVIDIA NIM Free</option>
+            <option value="nvidia_nim">NVIDIA NIM Free (~40 RPM)</option>
             <option value="openrouter">OpenRouter :free</option>
-            <option value="sambanova">SambaNova Free</option>
+            <option value="zai_glm">Z.ai / GLM-4.7-Flash ($0)</option>
+            <option value="cohere">Cohere Trial Free</option>
+            <option value="ollama_cloud">Ollama Cloud (Free)</option>
+            <option value="anyapi">AnyAPI Free Gateway</option>
+            <option value="meganova">MegaNova AI Free</option>
+            <option value="fireworks">Fireworks AI ($1 старт)</option>
+            <option value="alibaba_qwen">Alibaba Qwen Intl (Free)</option>
+            <option value="pollinations_key">Pollinations Unified (Ключ)</option>
+            <option value="ovhcloud_free">OVHcloud EU (Без ключа)</option>
             <option value="pollinations_free">Pollinations (Без ключа)</option>
             <option value="aihorde_free">AI Horde (Без ключа)</option>
+            <option value="cerebras">Cerebras (1000+ т/с)</option>
+            <option value="sambanova">SambaNova RDU</option>
+            <option value="siliconflow">SiliconFlow (Free Open)</option>
+            <option value="huggingface">Hugging Face Router</option>
+            <option value="mistral">Mistral EU</option>
+            <option value="deepseek">DeepSeek Direct</option>
+            <option value="together">Together AI</option>
           </select>
           <input class="input" id="mobPresetKey" type="password" placeholder="API-ключ (или пусто)" />
         </div>
@@ -241,9 +260,24 @@
     gemini: { name: 'Google Gemini Free', url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', model: 'gemini-2.5-flash', reqKey: true },
     nvidia_nim: { name: 'NVIDIA NIM Free', url: 'https://integrate.api.nvidia.com/v1/chat/completions', model: 'deepseek-ai/deepseek-v4.1-flash', reqKey: true },
     openrouter: { name: 'OpenRouter :free', url: 'https://openrouter.ai/api/v1/chat/completions', model: 'openrouter/free', reqKey: true },
-    sambanova: { name: 'SambaNova Free', url: 'https://api.sambanova.ai/v1/chat/completions', model: 'Meta-Llama-3.3-70B-Instruct', reqKey: true },
+    zai_glm: { name: 'Z.ai GLM-4.7-Flash', url: 'https://api.z.ai/api/paas/v4/chat/completions', model: 'glm-4.7-flash', reqKey: true },
+    cohere: { name: 'Cohere Trial Free', url: 'https://api.cohere.ai/compatibility/v1/chat/completions', model: 'command-a-03-2025', reqKey: true },
+    ollama_cloud: { name: 'Ollama Cloud Free', url: 'https://ollama.com/v1/chat/completions', model: 'qwen3-coder:480b-cloud', reqKey: true },
+    anyapi: { name: 'AnyAPI Free', url: 'https://api.anyapi.ai/v1/chat/completions', model: 'gpt-oss-120b', reqKey: true },
+    meganova: { name: 'MegaNova AI Free', url: 'https://api.meganova.ai/v1/chat/completions', model: 'zai-org/GLM-4.7-Flash', reqKey: true },
+    fireworks: { name: 'Fireworks AI', url: 'https://api.fireworks.ai/inference/v1/chat/completions', model: 'accounts/fireworks/models/gpt-oss-120b', reqKey: true },
+    alibaba_qwen: { name: 'Alibaba Qwen Intl', url: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions', model: 'qwen-plus', reqKey: true },
+    pollinations_key: { name: 'Pollinations Unified', url: 'https://gen.pollinations.ai/v1/chat/completions', model: 'openai-fast', reqKey: true },
+    ovhcloud_free: { name: 'OVHcloud EU (Без ключа)', url: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model: 'gpt-oss-120b', reqKey: false },
     pollinations_free: { name: 'Pollinations (Без ключа)', url: 'https://text.pollinations.ai/openai/chat/completions', model: 'openai', reqKey: false },
     aihorde_free: { name: 'AI Horde (Без ключа)', url: 'https://oai.aihorde.net/v1/chat/completions', model: 'auto', reqKey: false, defaultKey: '0000000000' },
+    cerebras: { name: 'Cerebras WSE', url: 'https://api.cerebras.ai/v1/chat/completions', model: 'gpt-oss-120b', reqKey: true },
+    sambanova: { name: 'SambaNova RDU', url: 'https://api.sambanova.ai/v1/chat/completions', model: 'gpt-oss-120b', reqKey: true },
+    siliconflow: { name: 'SiliconFlow Free', url: 'https://api.siliconflow.cn/v1/chat/completions', model: 'Qwen/Qwen3-8B', reqKey: true },
+    huggingface: { name: 'Hugging Face Router', url: 'https://router.huggingface.co/v1/chat/completions', model: 'openai/gpt-oss-120b', reqKey: true },
+    mistral: { name: 'Mistral EU', url: 'https://api.mistral.ai/v1/chat/completions', model: 'mistral-small-latest', reqKey: true },
+    deepseek: { name: 'DeepSeek Direct', url: 'https://api.deepseek.com/v1/chat/completions', model: 'deepseek-chat', reqKey: true },
+    together: { name: 'Together AI', url: 'https://api.together.xyz/v1/chat/completions', model: 'Prism-ML/Ternary-Bonsai-27B', reqKey: true },
   };
 
   const state = {
@@ -253,8 +287,9 @@
     theme: 'dark',
     turboEnabled: false,
     cloudNodes: [
-      { id: 'c_pol', preset: 'pollinations_free', name: 'Pollinations (Без ключа)', url: 'https://text.pollinations.ai/openai/chat/completions', model: 'openai', key: '', cooldownUntil: 0 },
-      { id: 'c_horde', preset: 'aihorde_free', name: 'AI Horde (Без ключа)', url: 'https://oai.aihorde.net/v1/chat/completions', model: 'auto', key: '0000000000', cooldownUntil: 0 },
+      { id: 'c_ovh', preset: 'ovhcloud_free', name: 'OVHcloud EU (Без ключа)', url: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model: 'gpt-oss-120b', key: '', cooldownUntil: 0, verifiedAt: 0, latencyMs: null },
+      { id: 'c_pol', preset: 'pollinations_free', name: 'Pollinations (Без ключа)', url: 'https://text.pollinations.ai/openai/chat/completions', model: 'openai', key: '', cooldownUntil: 0, verifiedAt: 0, latencyMs: null },
+      { id: 'c_horde', preset: 'aihorde_free', name: 'AI Horde (Без ключа)', url: 'https://oai.aihorde.net/v1/chat/completions', model: 'auto', key: '0000000000', cooldownUntil: 0, verifiedAt: 0, latencyMs: null },
     ],
     messages: [],
     pendingImages: [],
@@ -330,29 +365,86 @@
     renderMobileCloudUi();
   }
 
+  function isMobVerified(n, now = Date.now()) {
+    return Boolean(n && n.verifiedAt && (now - n.verifiedAt) <= 180000 && (!n.cooldownUntil || n.cooldownUntil <= now));
+  }
+
+  async function probeMobNode(n) {
+    const modelsUrl = String(n.url || '').replace(/\/chat\/completions$/i, '/models');
+    const t0 = Date.now();
+    try {
+      const r = await nativeFetch(modelsUrl, 'GET', null);
+      const lat = Math.max(1, Date.now() - t0);
+      if (r && (r.ok || (r.status === 404 && !MOB_PRESETS[n.preset]?.reqKey))) {
+        n.verifiedAt = Date.now();
+        n.cooldownUntil = 0;
+        n.latencyMs = lat;
+        return { id: n.id, ok: true, latencyMs: lat };
+      }
+      // Key-protected /models returns 401/403 when probed without Authorization header — host IS reachable!
+      if (r && (r.status === 401 || r.status === 403) && n.key) {
+        n.verifiedAt = Date.now();
+        n.cooldownUntil = 0;
+        n.latencyMs = lat;
+        return { id: n.id, ok: true, latencyMs: lat };
+      }
+      if (r && (r.status === 401 || r.status === 403 || r.status === 429 || r.status === 502 || r.status === 503 || r.status === 504)) {
+        n.verifiedAt = 0;
+        n.cooldownUntil = Date.now() + (r.status === 401 || r.status === 403 ? 300000 : 45000);
+        return { id: n.id, ok: false, dead: true };
+      }
+      return { id: n.id, ok: false, dead: !r || !r.status };
+    } catch {
+      n.verifiedAt = 0;
+      n.cooldownUntil = Date.now() + 45000;
+      return { id: n.id, ok: false, dead: true };
+    }
+  }
+
+  async function probeAllMobNodes() {
+    const results = await Promise.all(state.cloudNodes.map((n) => probeMobNode(n)));
+    const okList = results.filter((r) => r.ok).sort((a, b) => (a.latencyMs || 9999) - (b.latencyMs || 9999));
+    if (okList.length > 0) {
+      const bestIdx = state.cloudNodes.findIndex((x) => x.id === okList[0].id);
+      if (bestIdx > 0) {
+        const [best] = state.cloudNodes.splice(bestIdx, 1);
+        state.cloudNodes.unshift(best);
+      }
+    }
+    saveState();
+    renderMobileCloudUi();
+    return { results, okCount: okList.length };
+  }
+
   function renderMobileCloudUi() {
     const btn = document.getElementById('btnMobTurboToggle');
     const list = document.getElementById('mobCloudList');
     const dot = document.getElementById('statusDot');
     const sel = document.getElementById('modelSelect');
+    const now = Date.now();
+    const verCnt = state.cloudNodes.filter((n) => isMobVerified(n, now)).length;
     btn.textContent = state.turboEnabled ? 'Отключить' : 'Включить';
     btn.classList.toggle('primary', !state.turboEnabled);
     if (state.turboEnabled) {
       dot.classList.add('ok');
-      if (!sel.querySelector('option[value="__turbo_cloud__"]')) {
-        const o = document.createElement('option');
-        o.value = '__turbo_cloud__';
-        o.textContent = '⚡ Турбо-Кластер (' + state.cloudNodes.length + ' серв. · Failover)';
-        sel.prepend(o);
+      let opt = sel.querySelector('option[value="__turbo_cloud__"]');
+      if (!opt) {
+        opt = document.createElement('option');
+        opt.value = '__turbo_cloud__';
+        sel.prepend(opt);
       }
+      opt.textContent = '⚡ Турбо-Кластер (' + (verCnt > 0 ? ('✓' + verCnt + ' раб. / ') : '') + state.cloudNodes.length + ' серв.)';
       sel.value = '__turbo_cloud__';
     }
     list.innerHTML = '';
     state.cloudNodes.forEach((n, idx) => {
+      const ver = isMobVerified(n, now);
+      const cool = n.cooldownUntil && n.cooldownUntil > now;
+      const badge = ver ? (' · ✓ рабочий' + (n.latencyMs ? ' ' + n.latencyMs + 'мс' : '')) : (cool ? ' · ⏳ cooldown' : '');
       const row = document.createElement('div');
       row.className = 'srv-item';
       row.innerHTML =
-        '<div class="srv-meta"><strong>' + esc(n.name) + '</strong><span>' + esc(n.model) + (n.key ? ' · 🔑' : '') + '</span></div>' +
+        '<div class="srv-meta"><strong>' + (idx === 0 && ver ? '★ ' : '') + esc(n.name) + '</strong><span>' + esc(n.model) + (n.key ? ' · 🔑' : '') + esc(badge) + '</span></div>' +
         '<button class="btn" style="padding:5px 9px;font-size:11px">🗑</button>';
       row.querySelector('button').onclick = () => {
         state.cloudNodes.splice(idx, 1);
@@ -589,12 +681,24 @@
     const useCloudMesh = state.turboEnabled || model === '__turbo_cloud__';
     if (useCloudMesh) {
       const now = Date.now();
-      const sorted = state.cloudNodes.slice().sort((a, b) => (a.cooldownUntil || 0) - (b.cooldownUntil || 0));
+      // Verified-First ordering: freshly known-working nodes first, then unverified, then cooling!
+      const queue = state.cloudNodes.slice().sort((a, b) => {
+        const aCool = a.cooldownUntil && a.cooldownUntil > now ? 1 : 0;
+        const bCool = b.cooldownUntil && b.cooldownUntil > now ? 1 : 0;
+        if (aCool !== bCool) return aCool - bCool;
+        const aVer = isMobVerified(a, now) ? 0 : 1;
+        const bVer = isMobVerified(b, now) ? 0 : 1;
+        if (aVer !== bVer) return aVer - bVer;
+        return (a.latencyMs || 9999) - (b.latencyMs || 9999);
+      });
       let ok = false;
+      let rescued = false;
       const errs = [];
-      for (const node of sorted) {
+      for (let i = 0; i < queue.length; i++) {
         if (!state.streaming) break;
-        if (node.cooldownUntil && node.cooldownUntil > now && sorted.some((x) => !x.cooldownUntil || x.cooldownUntil <= now)) continue;
+        const node = queue[i];
+        const tNow = Date.now();
+        if (node.cooldownUntil && node.cooldownUntil > tNow && queue.some((x) => !x.cooldownUntil || x.cooldownUntil <= tNow)) continue;
         let gotTokens = 0;
         const headers = {};
         if (node.key) headers.Authorization = 'Bearer ' + node.key;
@@ -617,24 +721,67 @@
                 tokens++;
                 assistantMsg.content += chunk;
                 const sec = Math.max(0.1, (Date.now() - t0) / 1000);
-                document.getElementById('speedBadge').textContent = (tokens / sec).toFixed(1) + ' т/с · ' + node.name.split(' ')[0];
+                document.getElementById('speedBadge').textContent = (tokens / sec).toFixed(1) + ' т/с · ✓' + node.name.split(' ')[0];
                 renderMessages();
               }
             } catch {}
           });
           if (gotTokens > 0) {
             node.cooldownUntil = 0;
+            node.verifiedAt = Date.now();
+            // Promote known-working server to position #1!
+            const liveIdx = state.cloudNodes.findIndex((x) => x.id === node.id);
+            if (liveIdx > 0) {
+              const [promoted] = state.cloudNodes.splice(liveIdx, 1);
+              state.cloudNodes.unshift(promoted);
+            }
+            saveState();
+            renderMobileCloudUi();
             ok = true;
             break;
           }
           throw new Error('Пустой ответ');
         } catch (e) {
-          node.cooldownUntil = Date.now() + 30000;
+          node.verifiedAt = 0;
+          node.cooldownUntil = Date.now() + 45000;
           errs.push(node.name + ': ' + e.message);
+          // Parallel rescue probe of remaining standbys to jump straight to a known-working server!
+          const rem = queue.slice(i + 1);
+          if (!rescued && rem.length > 1 && !rem.some((x) => isMobVerified(x))) {
+            rescued = true;
+            document.getElementById('speedBadge').textContent = '⚡ Поиск рабочего...';
+            const pr = await Promise.all(rem.map((x) => probeMobNode(x)));
+            const alive = new Map(pr.filter((r) => r.ok).map((r) => [r.id, r.latencyMs || 9999]));
+            const dead = new Set(pr.filter((r) => r.dead).map((r) => r.id));
+            const nextList = rem
+              .filter((x) => !dead.has(x.id))
+              .sort((a, b) => (alive.has(a.id) ? 0 : 1) - (alive.has(b.id) ? 0 : 1) || (alive.get(a.id) || 9999) - (alive.get(b.id) || 9999));
+            queue.splice(i + 1, rem.length, ...nextList);
+          }
+        }
+      }
+      // Last-resort fallback to connected local/Wi-Fi Ollama if all clouds failed!
+      if (!ok && state.model && state.model !== '__turbo_cloud__') {
+        try {
+          await streamUrlOnce(state.ollamaUrl + '/api/chat', { model: state.model, stream: true, messages: history }, {}, (line) => {
+            try {
+              const j = JSON.parse(line);
+              const chunk = j.message?.content || '';
+              if (chunk) {
+                assistantMsg.content += chunk;
+                tokens++;
+                document.getElementById('speedBadge').textContent = 'Ollama (резерв)';
+                renderMessages();
+              }
+            } catch {}
+          });
+          if (assistantMsg.content) ok = true;
+        } catch (e2) {
+          errs.push('Ollama: ' + e2.message);
         }
       }
       if (!ok) {
-        assistantMsg.content = '[Все облачные серверы временно заняты:\n' + errs.join('\n') + '\nДобавьте бесплатный ключ Groq/Gemini во вкладке «📡 ПК / Сеть»]';
+        assistantMsg.content = '[Все облачные серверы временно заняты:\n' + errs.join('\n') + '\nНажмите «🎯 Найти заведомо рабочий» или добавьте ключ Groq/Gemini/Z.ai во вкладке «📡 ПК / Сеть»]';
       }
       finish();
       return;
@@ -677,7 +824,27 @@
     state.turboEnabled = !state.turboEnabled;
     saveState();
     renderMobileCloudUi();
-    if (state.turboEnabled) switchPane('paneChat');
+    if (state.turboEnabled) {
+      probeAllMobNodes().catch(() => {});
+      switchPane('paneChat');
+    }
+  });
+  document.getElementById('btnMobProbeCloud').addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    btn.textContent = '⏳ Проверка...';
+    try {
+      const r = await probeAllMobNodes();
+      btn.textContent = r.okCount > 0 ? ('✓ Найдено рабочих: ' + r.okCount) : '⚠ Нет ответа';
+      setTimeout(() => { btn.textContent = '🎯 Найти заведомо рабочий'; }, 2400);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  document.getElementById('btnMobResetCloud').addEventListener('click', () => {
+    state.cloudNodes.forEach((n) => { n.cooldownUntil = 0; });
+    saveState();
+    renderMobileCloudUi();
   });
   document.getElementById('mobPresetSel').addEventListener('change', (e) => {
     const p = MOB_PRESETS[e.target.value];

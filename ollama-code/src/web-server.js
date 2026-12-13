@@ -231,9 +231,10 @@ export async function startWebServer({
   port = 3456,
   lan = false,
   bindHost = null,
-  version = '1.6.0',
+  version = '1.7.0',
   turbo = false,
   cloudMesh = null,
+  enableHealthMonitor = null,
   browser = null,
   imageGen = null,
   github = null,
@@ -268,6 +269,10 @@ export async function startWebServer({
     });
   if (turbo) {
     cloudMgr.quickEnableTurbo();
+  }
+  const bgMonitorActive = enableHealthMonitor !== null ? Boolean(enableHealthMonitor) : !storageDir;
+  if (bgMonitorActive) {
+    cloudMgr.startHealthMonitor({ immediate: cloudMgr.isCloudActive() });
   }
   const ghMgr = github || new GitHubManager();
   const tools = new ToolExecutor({ permissions, undoManager: undo, browser, github: ghMgr, storage: store, mcp: mcpMgr });
@@ -561,8 +566,12 @@ export async function startWebServer({
 
       if (req.method === 'POST' && pathname === '/api/cloud/config') {
         const body = await readJsonBody(req);
+        const wasActive = cloudMgr.isCloudActive();
         const cloud = cloudMgr.updateConfig(body || {});
         syncEffectiveModel();
+        if (bgMonitorActive && !wasActive && cloudMgr.isCloudActive()) {
+          cloudMgr.probeAllNodes({ silent: true, timeoutMs: 4500 }).catch(() => {});
+        }
         sendJson(res, 200, {
           ok: true,
           cloud,
@@ -575,9 +584,28 @@ export async function startWebServer({
       if (req.method === 'POST' && pathname === '/api/cloud/quick-enable') {
         const cloud = cloudMgr.quickEnableTurbo();
         syncEffectiveModel();
+        if (bgMonitorActive) {
+          cloudMgr.probeAllNodes({ silent: true, timeoutMs: 4500 }).catch(() => {});
+        }
         sendJson(res, 200, {
           ok: true,
           cloud,
+          activeModel: agent.model,
+          canServe: cloudMgr.canServe(discovery.connected, activeModel),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/find-working') {
+        const body = await readJsonBody(req);
+        const out = await cloudMgr.findBestVerifiedNode({ timeoutMs: Number(body.timeoutMs) || 5000 });
+        syncEffectiveModel();
+        sendJson(res, 200, {
+          ok: out.ok,
+          best: out.best,
+          verifiedCount: out.verifiedCount,
+          results: out.results,
+          cloud: out.status,
           activeModel: agent.model,
           canServe: cloudMgr.canServe(discovery.connected, activeModel),
         });
@@ -2442,6 +2470,7 @@ export async function startWebServer({
     close() {
       return new Promise((resolve) => {
         persistSessions(true);
+        cloudMgr.stopHealthMonitor();
         mcpMgr.closeAll();
         if (activeAbortController) activeAbortController.abort();
         if (client) client.destroy();

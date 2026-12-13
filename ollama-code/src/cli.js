@@ -20,7 +20,7 @@ import { VoiceManager } from './voice.js';
 import { AppStorage } from './storage.js';
 import { SystemTelemetry } from './telemetry.js';
 import { McpManager } from './mcp.js';
-import { CLOUD_MODES, CloudMeshManager, ResilientClientRouter } from './cloud-mesh.js';
+import { CLOUD_MODES, FREE_PROVIDER_PRESETS, CloudMeshManager, ResilientClientRouter } from './cloud-mesh.js';
 import { openInBrowser, startWebServer } from './web-server.js';
 import {
   LinePrompt,
@@ -45,7 +45,7 @@ import {
   setTheme,
 } from './ui.js';
 
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 
 const SLASH_COMMANDS = [
   '/help',
@@ -958,10 +958,26 @@ export async function runCli(argv = process.argv.slice(2)) {
             for (const r of pr.results) {
               console.log(
                 r.ok
-                  ? `  ${paint.green('✓')} ${r.name} — ${r.latencyMs} мс (${r.modelsCount || 0} моделей)`
-                  : `  ${paint.red('✗')} ${r.name} — ${r.error}`
+                  ? `  ${paint.green('✓ Заведомо рабочий')} ${r.name} — ${r.latencyMs} мс (${r.modelsCount || 0} моделей)`
+                  : `  ${paint.red('✗ Недоступен')} ${r.name} — ${r.error}`
               );
             }
+          } else if (sub === 'find' || sub === 'working') {
+            console.log(paint.cyan('  Поиск самого быстрого заведомо рабочего сервера...'));
+            const out = await cloudMesh.findBestVerifiedNode();
+            if (out.ok && out.best) {
+              console.log(paint.green(`  🎯 Закреплён заведомо рабочий сервер: ${out.best.name} (${out.best.latencyMs} мс, живых всего: ${out.verifiedCount})`));
+            } else {
+              console.log(paint.yellow('  ⚠ Ни один облачный узел не ответил — при генерации сработает резерв на локальную Ollama.'));
+            }
+          } else if (sub === 'list' || sub === 'presets') {
+            console.log(
+              renderPanel(
+                `КАТАЛОГ БЕСПЛАТНЫХ И БЫСТРЫХ СЕРВЕРОВ (${FREE_PROVIDER_PRESETS.length})`,
+                FREE_PROVIDER_PRESETS.map((p) => `${paint.bold(p.id.padEnd(18))} ${p.name} — ${p.badge}`),
+                c.primary
+              )
+            );
           } else if (sub === 'add' && parts[1]) {
             try {
               const presetId = parts[1];
@@ -979,14 +995,16 @@ export async function runCli(argv = process.argv.slice(2)) {
               renderPanel(
                 '⚡ БЕСПЕРЕБОЙНЫЙ ТУРБО-КЛАСТЕР (FREE FAST FAILOVER)',
                 [
-                  `Режим: ${paint.bold(st.mode)}  |  Стратегия: ${st.strategy}  |  Узлов готово: ${st.healthyCount}/${st.readyCount}`,
+                  `Режим: ${paint.bold(st.mode)}  |  Стратегия: ${st.strategy}  |  Заведомо рабочих: ${st.verifiedCount}/${st.readyCount}`,
                   '',
-                  ...st.nodes.map((n, i) =>
-                    `${i + 1}. [${n.health.status}] ${n.name} (${n.model}) ${n.health.avgTokPerSec ? `⚡ ${n.health.avgTokPerSec} т/с` : n.speedHint}`
-                  ),
+                  ...st.nodes.map((n, i) => {
+                    const tag = n.health.verified ? '✓ ЗАВЕДОМО РАБОЧИЙ' : n.health.status;
+                    const star = n.isActiveWorking ? '★ ' : '';
+                    return `${i + 1}. ${star}[${tag}] ${n.name} (${n.model}) ${n.health.avgTokPerSec ? `⚡ ${n.health.avgTokPerSec} т/с` : n.speedHint}`;
+                  }),
                   '',
-                  paint.gray('Команды: /cloud turbo | /cloud local | /cloud probe | /cloud add groq <API_KEY> [model]'),
-                  paint.gray('Пресеты: groq, gemini, nvidia_nim, openrouter, sambanova, cerebras, ollama_cloud, pollinations_free, aihorde_free'),
+                  paint.gray('Команды: /cloud turbo | /cloud find | /cloud probe | /cloud list | /cloud add <id> <API_KEY> [model]'),
+                  paint.gray('Примеры ID: groq, gemini, nvidia_nim, openrouter, zai_glm, cohere, ovhcloud_free, fireworks, alibaba_qwen, anyapi, meganova'),
                 ],
                 c.primary
               )

@@ -2130,7 +2130,8 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">🔧 Чем генерировать изображения (движок)</div>
         <select class="select" id="igBackendSelect">
           <option value="auto">⚡ Автовыбор (под ваш ПК)</option>
-          <option value="cloud_auto">☁️ Бесплатное Облако (Авто-Failover: Pollinations → AI Horde → ПК)</option>
+          <option value="cloud_auto">☁️ Бесплатное Облако (Авто-Failover: Cloudflare → Pollinations → AI Horde → ПК)</option>
+          <option value="cloudflare_img">⚡ Cloudflare Workers AI (FLUX.1-schnell · 10K Free Neurons/день)</option>
           <option value="pollinations">🌸 Pollinations.AI (Бесплатное облако · Flux)</option>
           <option value="aihorde">🌐 AI Horde GPU (Бесплатное облако · Без ключа)</option>
           <option value="vulkan">🎮 Vulkan GPU (AMD / Intel / NVIDIA)</option>
@@ -2166,7 +2167,10 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
           <input class="input" id="igOpenaiKey" type="password" placeholder="API-ключ Bearer (необязательно)" />
         </div>
         <div id="igCloudImgWrap" style="display:none;flex-direction:column;gap:6px">
-          <div style="font-size:11px;color:var(--text-soft)">☁️ Настройки бесплатного облака фото (ключи необязательны — работает сразу!)</div>
+          <div style="font-size:11px;color:var(--text-soft)">☁️ Бесплатные облачные фото-серверы (автопереключение на заведомо рабочий!)</div>
+          <input class="input" id="igCfAccountId" placeholder="Cloudflare Account ID (для FLUX.1-schnell — 10K Free Neurons/день)" />
+          <input class="input" id="igCfToken" type="password" placeholder="Cloudflare API Token (необязательно)" />
+          <input class="input" id="igCfModel" value="@cf/black-forest-labs/flux-1-schnell" placeholder="@cf/black-forest-labs/flux-1-schnell" />
           <input class="input" id="igPollinationsModel" value="flux" placeholder="Модель Pollinations (напр. flux, turbo)" />
           <input class="input" id="igPollinationsKey" type="password" placeholder="Pollinations sk_ ключ (необязательно — enter.pollinations.ai)" />
           <input class="input" id="igAihordeKey" value="0000000000" placeholder="AI Horde ключ (0000000000 — бесплатный анонимный)" />
@@ -2992,6 +2996,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       </div>
       <div class="cloud-metrics-row" id="cloudSummaryMetrics">
         <span class="cloud-badge" id="cloudStatReady">Готово: 0</span>
+        <span class="cloud-badge" id="cloudStatVerified">Проверено: 0</span>
         <span class="cloud-badge" id="cloudStatSpeed">Пик: —</span>
       </div>
     </div>
@@ -3035,27 +3040,34 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       </div>
     </div>
 
-    <div style="display:flex;flex-wrap:wrap;gap:10px;font-size:11.5px;color:var(--text-muted)">
-      <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">
-        <input type="checkbox" id="cloudFallbackLocalChk" checked /> Резерв на локальную Ollama
+    <div style="display:flex;flex-wrap:wrap;gap:9px;font-size:11.5px;color:var(--text-muted)">
+      <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer" title="При падении сервера автоматически переключаться на проверенный заведомо рабочий узел">
+        <input type="checkbox" id="cloudPreferVerifiedChk" checked /> Заведомо рабочие первыми
+      </label>
+      <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer" title="Фоновая автопроверка живых серверов каждые 90 сек">
+        <input type="checkbox" id="cloudAutoMonitorChk" checked /> Авто-мониторинг
       </label>
       <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">
-        <input type="checkbox" id="cloudMidResumeChk" checked /> Продолжать ответ при обрыве
+        <input type="checkbox" id="cloudFallbackLocalChk" checked /> Резерв Ollama
+      </label>
+      <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">
+        <input type="checkbox" id="cloudMidResumeChk" checked /> Дописывать при обрыве
       </label>
     </div>
 
     <!-- CLOUD TABS -->
     <div class="studio-tabs">
       <button class="studio-tab active" data-cloud-tab="nodes">⚡ Пул (<span id="cloudNodesCnt">0</span>)</button>
-      <button class="studio-tab" data-cloud-tab="presets">➕ Добавить сервер</button>
+      <button class="studio-tab" data-cloud-tab="presets">➕ Серверы (<span id="cloudPresetsCnt">24</span>)</button>
       <button class="studio-tab" data-cloud-tab="log">📜 Лог Failover</button>
     </div>
 
     <!-- PANE 1: ACTIVE FAILOVER POOL -->
     <div class="studio-pane active" id="cloudPaneNodes">
-      <div style="display:flex;gap:6px">
-        <button class="btn btn-sm" id="btnCloudProbeAll" style="flex:1">⚡ Проверить скорость всех</button>
-        <button class="btn btn-sm" id="btnCloudResetAll" title="Сбросить cooldown и ошибки у всех узлов">↻ Сбросить cooldown</button>
+      <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:5px">
+        <button class="btn btn-sm btn-primary" id="btnCloudFindWorking" title="Проверить все узлы и закрепить самый быстрый заведомо рабочий сервер">🎯 Найти рабочий</button>
+        <button class="btn btn-sm" id="btnCloudProbeAll">⚡ Проверить все</button>
+        <button class="btn btn-sm" id="btnCloudResetAll" title="Сбросить cooldown и ошибки у всех узлов">↻</button>
       </div>
       <div id="cloudNodesList" style="display:flex;flex-direction:column;gap:8px"></div>
     </div>
@@ -3063,8 +3075,16 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     <!-- PANE 2: FREE HIGH-SPEED SERVERS CATALOG & CUSTOM ADD -->
     <div class="studio-pane" id="cloudPanePresets">
       <div style="font-size:11.5px;color:var(--text-muted);line-height:1.45">
-        Добавьте 2–4 бесплатных сервера (без банковской карты) — при лимите 429 на одном OllamaCode мгновенно переключит генерацию на следующий со скоростью до <b>500–1000+ ток/с</b>!
+        В каталоге <b>24 сервера</b>. Добавьте 3–5 бесплатных провайдеров — если любой упадёт, OllamaCode мгновенно найдёт и переключится на <b>заведомо рабочий</b> узел!
       </div>
+      <div style="display:flex;flex-wrap:wrap;gap:4px" id="cloudCatFilter">
+        <button class="btn btn-sm btn-primary" data-cloud-cat="all">Все</button>
+        <button class="btn btn-sm" data-cloud-cat="fast_free">⚡ Без карты</button>
+        <button class="btn btn-sm" data-cloud-cat="keyless">🆓 Без ключа</button>
+        <button class="btn btn-sm" data-cloud-cat="turbo_key">🚀 Свой ключ</button>
+        <button class="btn btn-sm" data-cloud-cat="custom">⚙️ Свой URL</button>
+      </div>
+      <input class="input" id="cloudPresetSearch" placeholder="🔍 Поиск сервера (Groq, Gemini, OVH, Z.ai, Cohere, Fireworks...)" style="font-size:11.5px;padding:6px 9px" />
       <div id="cloudPresetsList" style="display:flex;flex-direction:column;gap:8px"></div>
     </div>
 
@@ -3680,6 +3700,9 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       openaiImageUrl: document.getElementById('igOpenaiUrl').value.trim(),
       openaiImageModel: document.getElementById('igOpenaiModel').value.trim(),
       openaiImageApiKey: document.getElementById('igOpenaiKey').value.trim(),
+      cloudflareAccountId: document.getElementById('igCfAccountId').value.trim(),
+      cloudflareApiToken: document.getElementById('igCfToken').value.trim(),
+      cloudflareImageModel: document.getElementById('igCfModel').value.trim() || '@cf/black-forest-labs/flux-1-schnell',
       pollinationsModel: document.getElementById('igPollinationsModel').value.trim() || 'flux',
       pollinationsApiKey: document.getElementById('igPollinationsKey').value.trim(),
       aihordeApiKey: document.getElementById('igAihordeKey').value.trim() || '0000000000',
@@ -3700,7 +3723,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 
   function updateImagineBackendFieldVisibility() {
     const b = document.getElementById('igBackendSelect').value;
-    const isCloudImg = b === 'cloud_auto' || b === 'pollinations' || b === 'aihorde';
+    const isCloudImg = b === 'cloud_auto' || b === 'cloudflare_img' || b === 'pollinations' || b === 'aihorde';
     const isExt = b === 'a1111' || b === 'comfyui' || b === 'openai_api' || isCloudImg;
     document.getElementById('igExternalUrlBox').style.display = isExt ? 'flex' : 'none';
     document.getElementById('igA1111UrlWrap').style.display = b === 'a1111' ? 'block' : 'none';
@@ -3841,6 +3864,9 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     document.getElementById('igOpenaiUrl').value = cfg.openaiImageUrl || 'http://127.0.0.1:8080/v1/images/generations';
     document.getElementById('igOpenaiModel').value = cfg.openaiImageModel || '';
     document.getElementById('igOpenaiKey').value = cfg.openaiImageApiKey || '';
+    document.getElementById('igCfAccountId').value = cfg.cloudflareAccountId || '';
+    document.getElementById('igCfToken').value = cfg.cloudflareApiToken || '';
+    document.getElementById('igCfModel').value = cfg.cloudflareImageModel || '@cf/black-forest-labs/flux-1-schnell';
     document.getElementById('igPollinationsModel').value = cfg.pollinationsModel || 'flux';
     document.getElementById('igPollinationsKey').value = cfg.pollinationsApiKey || '';
     document.getElementById('igAihordeKey').value = cfg.aihordeApiKey || '0000000000';
@@ -3882,7 +3908,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     const hasWebui = ig?.engine === 'a1111';
     const hasComfy = ig?.engine === 'comfyui';
     const chosenB = ig?.settings?.backend || 'auto';
-    const hasCloudImg = ig?.engine === 'cloud' || chosenB === 'cloud_auto' || chosenB === 'pollinations' || chosenB === 'aihorde';
+    const hasCloudImg = ig?.engine === 'cloud' || chosenB === 'cloud_auto' || chosenB === 'cloudflare_img' || chosenB === 'pollinations' || chosenB === 'aihorde';
     const hasEngine = hasCloudImg || hasSd || hasWebui || hasComfy || chosenB === 'openai_api';
     const models = ig?.installedModels || [];
     const instVars = ig?.installedVariants || {};
@@ -3891,7 +3917,13 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 
     if (hasCloudImg) {
       pill.className = 'pill green';
-      pill.textContent = chosenB === 'aihorde' ? '● AI Horde GPU (облако)' : chosenB === 'pollinations' ? '● Pollinations.AI (облако)' : '● Бесплатное облако (Failover)';
+      pill.textContent = chosenB === 'cloudflare_img'
+        ? '● Cloudflare FLUX (облако)'
+        : chosenB === 'aihorde'
+          ? '● AI Horde GPU (облако)'
+          : chosenB === 'pollinations'
+            ? '● Pollinations.AI (облако)'
+            : '● Облачный Failover-пул';
       installBox.style.display = 'none';
     } else if (hasSd) {
       pill.className = 'pill green';
@@ -8517,8 +8549,95 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   }
   window.__renderCloudChrome = renderCloudChrome;
 
+  let activeCloudCat = 'all';
+
+  function renderCloudPresets() {
+    const c = S.cloud || { nodes: [], presets: [] };
+    const presetsList = document.getElementById('cloudPresetsList');
+    const q = (document.getElementById('cloudPresetSearch')?.value || '').trim().toLowerCase();
+    presetsList.innerHTML = '';
+    const list = (c.presets || []).filter((p) => {
+      if (activeCloudCat !== 'all' && p.category !== activeCloudCat) return false;
+      if (!q) return true;
+      return (
+        String(p.name || '').toLowerCase().includes(q) ||
+        String(p.id || '').toLowerCase().includes(q) ||
+        String(p.badge || '').toLowerCase().includes(q) ||
+        String(p.freeLimits || '').toLowerCase().includes(q) ||
+        String(p.defaultModel || '').toLowerCase().includes(q)
+      );
+    });
+    if (list.length === 0) {
+      presetsList.innerHTML = '<div style="font-size:12px;color:var(--text-soft);padding:10px;text-align:center">По запросу ничего не найдено.</div>';
+      return;
+    }
+    for (const p of list) {
+      const card = document.createElement('div');
+      card.className = 'cloud-node-card';
+      const alreadyCount = (c.nodes || []).filter((n) => n.presetId === p.id).length;
+      card.innerHTML =
+        '<div class="cloud-node-head">' +
+          '<div>' +
+            '<div style="font-size:12.5px;font-weight:700">' + esc(p.name) + (alreadyCount > 0 ? ' <span class="cloud-badge ok">добавлен ×' + alreadyCount + '</span>' : '') + '</div>' +
+            '<div style="font-size:11px;color:var(--accent)">' + esc(p.badge) + ' · ' + esc(p.speedHint) + '</div>' +
+          '</div>' +
+          (p.signupUrl ? '<a class="btn btn-sm" href="' + esc(p.signupUrl) + '" target="_blank" rel="noopener noreferrer">🔑 Получить ключ</a>' : '') +
+        '</div>' +
+        '<div style="font-size:11px;color:var(--text-muted);line-height:1.4">' + esc(p.freeLimits) + '</div>' +
+        (p.id === 'custom_openai'
+          ? '<input class="input" data-p="baseUrl" value="' + esc(p.baseUrl) + '" placeholder="https://.../v1" style="font-size:11.5px;padding:5px 8px" />'
+          : '') +
+        (p.needsAccountId
+          ? '<input class="input" data-p="accountId" placeholder="Cloudflare Account ID" style="font-size:11.5px;padding:5px 8px" />'
+          : '') +
+        '<div style="display:grid;grid-template-columns:1fr 1fr auto;gap:5px;align-items:center">' +
+          '<input class="input" data-p="apiKey" type="password" placeholder="' + (p.requiresKey ? 'API-ключ (можно несколько через ,)' : 'Ключ не нужен (опционально)') + '" style="font-size:11.5px;padding:5px 8px" />' +
+          '<input class="input" data-p="model" value="' + esc(p.defaultModel) + '" placeholder="Модель" style="font-size:11.5px;padding:5px 8px" />' +
+          '<button class="btn btn-sm btn-primary" data-p="add">➕ Добавить</button>' +
+        '</div>';
+
+      card.querySelector('[data-p="add"]').addEventListener('click', async (ev) => {
+        const btn = ev.currentTarget;
+        const apiKey = card.querySelector('[data-p="apiKey"]').value.trim();
+        const model = card.querySelector('[data-p="model"]').value.trim() || p.defaultModel;
+        const baseEl = card.querySelector('[data-p="baseUrl"]');
+        const accEl = card.querySelector('[data-p="accountId"]');
+        btn.disabled = true;
+        try {
+          const r = await api('/api/cloud/node/save', {
+            method: 'POST',
+            body: {
+              presetId: p.id,
+              name: p.name,
+              baseUrl: baseEl ? baseEl.value.trim() : p.baseUrl,
+              accountId: accEl ? accEl.value.trim() : '',
+              apiKey: apiKey || p.defaultApiKey || '',
+              model,
+              enabled: true,
+            },
+          });
+          S.cloud = r.cloud;
+          S.activeModel = r.activeModel;
+          if (S.cloud.mode === 'local_only' && (!p.requiresKey || apiKey)) {
+            const r2 = await api('/api/cloud/config', { method: 'POST', body: { mode: 'turbo_failover' } });
+            S.cloud = r2.cloud;
+            S.activeModel = r2.activeModel;
+          }
+          renderCloudUi();
+          renderChrome();
+          setCloudTab('nodes');
+        } catch (err) {
+          alert('Ошибка добавления: ' + err.message);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+      presetsList.appendChild(card);
+    }
+  }
+
   function renderCloudUi() {
-    const c = S.cloud || { mode: 'local_only', strategy: 'fastest', active: false, readyCount: 0, healthyCount: 0, nodes: [], presets: [], events: [] };
+    const c = S.cloud || { mode: 'local_only', strategy: 'fastest', active: false, readyCount: 0, healthyCount: 0, verifiedCount: 0, nodes: [], presets: [], events: [] };
     const topBtn = document.getElementById('btnDrawerCloud');
     const topLbl = document.getElementById('cloudTopLbl');
     if (topBtn && topLbl) {
@@ -8526,10 +8645,10 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       topLbl.textContent = !c.active
         ? '⚡ Турбо'
         : c.mode === 'local_first'
-          ? '🛡️ Резерв (' + (c.healthyCount || c.readyCount) + ')'
+          ? '🛡️ Резерв (' + (c.verifiedCount || c.healthyCount || c.readyCount) + ')'
           : c.mode === 'cloud_only'
-            ? '☁️ Облако (' + (c.healthyCount || c.readyCount) + ')'
-            : '⚡ Турбо (' + (c.healthyCount || c.readyCount) + ')';
+            ? '☁️ Облако (' + (c.verifiedCount || c.healthyCount || c.readyCount) + ')'
+            : '⚡ Турбо (' + (c.verifiedCount || c.healthyCount || c.readyCount) + ')';
     }
 
     const qBtn = document.getElementById('btnCloudQuickToggle');
@@ -8539,24 +8658,29 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       qBtn.textContent = 'Отключить';
       qBtn.classList.remove('btn-primary');
       heroTitle.textContent = '🚀 Бесперебойный кластер АКТИВЕН';
-      heroSub.textContent = 'Здоровых узлов: ' + (c.healthyCount || 0) + ' из ' + (c.readyCount || 0) + ' готовых · авто-переключение при 429/сбое';
+      heroSub.textContent = 'Заведомо рабочих: ' + (c.verifiedCount || 0) + ' · готовых: ' + (c.healthyCount || 0) + '/' + (c.readyCount || 0) + ' · авто-переключение на живой сервер';
     } else {
       qBtn.textContent = '⚡ Включить';
       qBtn.classList.add('btn-primary');
       heroTitle.textContent = '🚀 Высокоскоростные бесплатные серверы';
-      heroSub.textContent = 'Авто-Failover при 429/сбое/зависании + резерв на локальную Ollama';
+      heroSub.textContent = 'Авто-Failover на заведомо рабочий сервер при падении/429 + резерв Ollama';
     }
 
-    document.getElementById('cloudStatReady').textContent = 'Узлов готово: ' + (c.healthyCount || 0) + '/' + (c.readyCount || 0);
+    document.getElementById('cloudStatReady').textContent = 'Готово: ' + (c.healthyCount || 0) + '/' + (c.readyCount || 0);
     document.getElementById('cloudStatReady').className = 'cloud-badge ' + ((c.healthyCount || 0) > 0 ? 'ok' : 'warn');
+    document.getElementById('cloudStatVerified').textContent = '✓ Заведомо рабочие: ' + (c.verifiedCount || 0);
+    document.getElementById('cloudStatVerified').className = 'cloud-badge ' + ((c.verifiedCount || 0) > 0 ? 'ok' : '');
     document.getElementById('cloudStatSpeed').textContent = c.peakTokPerSec > 0 ? ('Пик: ' + c.peakTokPerSec + ' ток/с') : 'Пик: замер при чате';
     document.getElementById('cloudNodesCnt').textContent = String((c.nodes || []).length);
+    document.getElementById('cloudPresetsCnt').textContent = String((c.presets || []).length || 24);
 
     document.querySelectorAll('[data-cloud-mode]').forEach((b) => {
       b.classList.toggle('active', b.dataset.cloudMode === c.mode);
     });
     document.getElementById('cloudStrategySel').value = c.strategy || 'fastest';
     document.getElementById('cloudTtftInput').value = String(Math.round((c.firstTokenTimeoutMs || 14000) / 1000));
+    document.getElementById('cloudPreferVerifiedChk').checked = c.preferVerifiedWorking !== false;
+    document.getElementById('cloudAutoMonitorChk').checked = c.autoHealthMonitor !== false;
     document.getElementById('cloudFallbackLocalChk').checked = c.autoFallbackLocal !== false;
     document.getElementById('cloudMidResumeChk').checked = c.seamlessMidStreamResume !== false;
 
@@ -8564,7 +8688,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     const nodesList = document.getElementById('cloudNodesList');
     nodesList.innerHTML = '';
     if (!c.nodes || c.nodes.length === 0) {
-      nodesList.innerHTML = '<div style="font-size:12px;color:var(--text-soft);padding:10px;text-align:center">Узлов пока нет. Откройте вкладку «➕ Добавить сервер».</div>';
+      nodesList.innerHTML = '<div style="font-size:12px;color:var(--text-soft);padding:10px;text-align:center">Узлов пока нет. Откройте вкладку «➕ Серверы».</div>';
     } else {
       c.nodes.forEach((node, idx) => {
         const h = node.health || {};
@@ -8572,7 +8696,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         card.className = 'cloud-node-card' + (node.enabled ? '' : ' is-disabled');
 
         const statusMap = {
-          healthy: 'Готов',
+          healthy: h.verified ? '✓ Заведомо рабочий' : 'Готов (не проверен)',
           cooldown: 'Cooldown ' + (h.cooldownRemainingSec || 0) + 'с',
           degraded: 'Деградация',
           auth_error: 'Ошибка ключа',
@@ -8585,12 +8709,16 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
           '<option value="' + esc(m) + '"' + (m === node.model ? ' selected' : '') + '>' + esc(m) + '</option>'
         ).join('');
 
+        const fbStr = Array.isArray(node.fallbackModels) ? node.fallbackModels.join(', ') : '';
+
         card.innerHTML =
           '<div class="cloud-node-head">' +
             '<div style="display:flex;align-items:center;gap:7px;min-width:0">' +
               '<span class="cloud-dot ' + esc(h.status || 'healthy') + '"></span>' +
               '<div style="min-width:0">' +
-                '<div style="font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(node.name) + '</div>' +
+                '<div style="font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' +
+                  (node.isActiveWorking ? '★ ' : '') + esc(node.name) +
+                '</div>' +
                 '<div style="font-size:10.5px;color:var(--text-soft);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(node.baseUrl) + '</div>' +
               '</div>' +
             '</div>' +
@@ -8603,16 +8731,18 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
           '</div>' +
           '<div class="cloud-metrics-row">' +
             '<span class="cloud-badge ' + statusCls + '">' + esc(statusMap[h.status] || h.status || 'Готов') + '</span>' +
+            (node.isActiveWorking ? '<span class="cloud-badge ok">★ Активный</span>' : '') +
             (h.avgTokPerSec > 0 ? '<span class="cloud-badge ok">⚡ ' + h.avgTokPerSec + ' т/с</span>' : (node.speedHint ? '<span class="cloud-badge">' + esc(node.speedHint) + '</span>' : '')) +
-            (h.lastLatencyMs ? '<span class="cloud-badge">ping ' + h.lastLatencyMs + 'мс</span>' : '') +
+            (h.verifiedLatencyMs ? '<span class="cloud-badge">ping ' + h.verifiedLatencyMs + 'мс</span>' : (h.lastLatencyMs ? '<span class="cloud-badge">ping ' + h.lastLatencyMs + 'мс</span>' : '')) +
             ((h.successCount || h.failCount) ? '<span class="cloud-badge">✓' + (h.successCount || 0) + ' / ✗' + (h.failCount || 0) + '</span>' : '') +
           '</div>' +
           (h.lastError ? '<div style="font-size:11px;color:var(--danger);line-height:1.35">⚠ ' + esc(h.lastError) + '</div>' : '') +
           '<div style="display:grid;grid-template-columns:1fr auto;gap:5px;align-items:center">' +
-            '<input class="input" data-field="model" list="dl_' + esc(node.id) + '" value="' + esc(node.model) + '" placeholder="ID модели (напр. openai/gpt-oss-120b)" style="font-size:11.5px;padding:5px 8px" />' +
+            '<input class="input" data-field="model" list="dl_' + esc(node.id) + '" value="' + esc(node.model) + '" placeholder="Основная модель" style="font-size:11.5px;padding:5px 8px" />' +
             '<button class="btn btn-sm" data-act="models" title="Загрузить список живых моделей с сервера">↻ Модели</button>' +
             '<datalist id="dl_' + esc(node.id) + '">' + modelOptions + '</datalist>' +
           '</div>' +
+          '<input class="input" data-field="fallbackModels" value="' + esc(fbStr) + '" placeholder="Запасные модели при 429/404 (через запятую)" style="font-size:11px;padding:4px 8px" />' +
           (node.needsAccountId
             ? '<input class="input" data-field="accountId" value="' + esc(node.accountId || '') + '" placeholder="Cloudflare Account ID" style="font-size:11.5px;padding:5px 8px" />'
             : '') +
@@ -8649,6 +8779,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
             const patch = {
               id: node.id,
               model: card.querySelector('[data-field="model"]').value.trim() || node.model,
+              fallbackModels: card.querySelector('[data-field="fallbackModels"]').value.trim(),
             };
             const keyVal = card.querySelector('[data-field="apiKey"]').value.trim();
             if (keyVal) patch.apiKey = keyVal;
@@ -8701,73 +8832,8 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       });
     }
 
-    // 2. Render Presets Catalog
-    const presetsList = document.getElementById('cloudPresetsList');
-    presetsList.innerHTML = '';
-    for (const p of (c.presets || [])) {
-      const card = document.createElement('div');
-      card.className = 'cloud-node-card';
-      const alreadyCount = (c.nodes || []).filter((n) => n.presetId === p.id).length;
-      card.innerHTML =
-        '<div class="cloud-node-head">' +
-          '<div>' +
-            '<div style="font-size:12.5px;font-weight:700">' + esc(p.name) + (alreadyCount > 0 ? ' <span class="cloud-badge ok">добавлен ×' + alreadyCount + '</span>' : '') + '</div>' +
-            '<div style="font-size:11px;color:var(--accent)">' + esc(p.badge) + ' · ' + esc(p.speedHint) + '</div>' +
-          '</div>' +
-          (p.signupUrl ? '<a class="btn btn-sm" href="' + esc(p.signupUrl) + '" target="_blank" rel="noopener noreferrer">🔑 Получить ключ</a>' : '') +
-        '</div>' +
-        '<div style="font-size:11px;color:var(--text-muted);line-height:1.4">' + esc(p.freeLimits) + '</div>' +
-        (p.id === 'custom_openai'
-          ? '<input class="input" data-p="baseUrl" value="' + esc(p.baseUrl) + '" placeholder="https://.../v1" style="font-size:11.5px;padding:5px 8px" />'
-          : '') +
-        (p.needsAccountId
-          ? '<input class="input" data-p="accountId" placeholder="Cloudflare Account ID" style="font-size:11.5px;padding:5px 8px" />'
-          : '') +
-        '<div style="display:grid;grid-template-columns:1fr 1fr auto;gap:5px;align-items:center">' +
-          '<input class="input" data-p="apiKey" type="password" placeholder="' + (p.requiresKey ? 'API-ключ (можно несколько через ,)' : 'Ключ не нужен') + '" style="font-size:11.5px;padding:5px 8px" />' +
-          '<input class="input" data-p="model" value="' + esc(p.defaultModel) + '" placeholder="Модель" style="font-size:11.5px;padding:5px 8px" />' +
-          '<button class="btn btn-sm btn-primary" data-p="add">➕ Добавить</button>' +
-        '</div>';
-
-      card.querySelector('[data-p="add"]').addEventListener('click', async (ev) => {
-        const btn = ev.currentTarget;
-        const apiKey = card.querySelector('[data-p="apiKey"]').value.trim();
-        const model = card.querySelector('[data-p="model"]').value.trim() || p.defaultModel;
-        const baseEl = card.querySelector('[data-p="baseUrl"]');
-        const accEl = card.querySelector('[data-p="accountId"]');
-        btn.disabled = true;
-        try {
-          const r = await api('/api/cloud/node/save', {
-            method: 'POST',
-            body: {
-              presetId: p.id,
-              name: p.name,
-              baseUrl: baseEl ? baseEl.value.trim() : p.baseUrl,
-              accountId: accEl ? accEl.value.trim() : '',
-              apiKey: apiKey || p.defaultApiKey || '',
-              model,
-              enabled: true,
-            },
-          });
-          S.cloud = r.cloud;
-          S.activeModel = r.activeModel;
-          // Auto-activate turbo_failover if user just added a fast free key while still in local_only!
-          if (S.cloud.mode === 'local_only' && (!p.requiresKey || apiKey)) {
-            const r2 = await api('/api/cloud/config', { method: 'POST', body: { mode: 'turbo_failover' } });
-            S.cloud = r2.cloud;
-            S.activeModel = r2.activeModel;
-          }
-          renderCloudUi();
-          renderChrome();
-          setCloudTab('nodes');
-        } catch (err) {
-          alert('Ошибка добавления: ' + err.message);
-        } finally {
-          btn.disabled = false;
-        }
-      });
-      presetsList.appendChild(card);
-    }
+    // 2. Render Presets Catalog (with category filter + search)
+    renderCloudPresets();
 
     // 3. Render Failover Log
     const logList = document.getElementById('cloudLogList');
@@ -8824,6 +8890,8 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         body: {
           strategy: document.getElementById('cloudStrategySel').value,
           firstTokenTimeoutMs: Math.max(4, Math.min(60, Number(document.getElementById('cloudTtftInput').value) || 14)) * 1000,
+          preferVerifiedWorking: document.getElementById('cloudPreferVerifiedChk').checked,
+          autoHealthMonitor: document.getElementById('cloudAutoMonitorChk').checked,
           autoFallbackLocal: document.getElementById('cloudFallbackLocalChk').checked,
           seamlessMidStreamResume: document.getElementById('cloudMidResumeChk').checked,
         },
@@ -8833,8 +8901,34 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   }
   document.getElementById('cloudStrategySel').addEventListener('change', saveCloudRoutingOpts);
   document.getElementById('cloudTtftInput').addEventListener('change', saveCloudRoutingOpts);
+  document.getElementById('cloudPreferVerifiedChk').addEventListener('change', saveCloudRoutingOpts);
+  document.getElementById('cloudAutoMonitorChk').addEventListener('change', saveCloudRoutingOpts);
   document.getElementById('cloudFallbackLocalChk').addEventListener('change', saveCloudRoutingOpts);
   document.getElementById('cloudMidResumeChk').addEventListener('change', saveCloudRoutingOpts);
+
+  document.querySelectorAll('[data-cloud-cat]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeCloudCat = btn.dataset.cloudCat || 'all';
+      document.querySelectorAll('[data-cloud-cat]').forEach((b) => b.classList.toggle('btn-primary', b === btn));
+      renderCloudPresets();
+    });
+  });
+  document.getElementById('cloudPresetSearch').addEventListener('input', renderCloudPresets);
+
+  document.getElementById('btnCloudFindWorking').addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true; btn.textContent = 'Поиск...';
+    try {
+      const r = await api('/api/cloud/find-working', { method: 'POST', body: {} });
+      if (r.cloud) S.cloud = r.cloud;
+      if (r.activeModel !== undefined) S.activeModel = r.activeModel;
+      renderCloudUi(); renderChrome();
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      btn.disabled = false; btn.textContent = '🎯 Найти рабочий';
+    }
+  });
 
   document.getElementById('btnCloudProbeAll').addEventListener('click', async (ev) => {
     const btn = ev.currentTarget;
@@ -8845,7 +8939,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     } catch (err) {
       alert(err.message);
     } finally {
-      btn.disabled = false; btn.textContent = '⚡ Проверить скорость всех';
+      btn.disabled = false; btn.textContent = '⚡ Проверить все';
     }
   });
 

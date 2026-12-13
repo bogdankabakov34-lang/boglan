@@ -4144,7 +4144,7 @@ describe('23. Uninterrupted Free High-Speed Cloud Failover Mesh (v1.6.0)', () =>
       assert.equal(plan2[0].id, 'b');
 
       // 5. Verify Web UI HTML has Cloud Mesh drawer, valid JS syntax & zero missing IDs
-      const html = buildWebUiHtml({ sessionToken: 't', version: '1.6.0' });
+      const html = buildWebUiHtml({ sessionToken: 't', version: '1.7.0' });
       assert.ok(html.includes('id="btnDrawerCloud"'));
       assert.ok(html.includes('id="drawerCloud"'));
       assert.ok(html.includes('value="cloud_auto"'));
@@ -4159,6 +4159,310 @@ describe('23. Uninterrupted Free High-Speed Cloud Failover Mesh (v1.6.0)', () =>
       await web.close();
       if (typeof mockExt.closeAllConnections === 'function') mockExt.closeAllConnections();
       await new Promise((r) => mockExt.close(r));
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+// ============================================================================
+// 24. Expanded 24-Server Cluster & Verified-Working Active Failover (v1.7.0)
+// ============================================================================
+describe('24. Expanded 24-Server Cluster & Verified-Working Active Failover (v1.7.0)', () => {
+  it('ships 24 curated OpenAI-compatible servers & pre-loads all 3 zero-key servers out of the box', async () => {
+    assert.ok(FREE_PROVIDER_PRESETS.length >= 24, `Expected >=24 presets, got ${FREE_PROVIDER_PRESETS.length}`);
+    const ids = new Set(FREE_PROVIDER_PRESETS.map((p) => p.id));
+    for (const reqId of [
+      'groq', 'gemini', 'nvidia_nim', 'openrouter', 'zai_glm', 'cohere', 'cloudflare',
+      'ollama_cloud', 'anyapi', 'meganova', 'fireworks', 'alibaba_qwen', 'pollinations_key',
+      'ovhcloud_free', 'pollinations_free', 'aihorde_free',
+      'cerebras', 'sambanova', 'siliconflow', 'huggingface', 'mistral', 'deepseek', 'together', 'custom_openai',
+    ]) {
+      assert.ok(ids.has(reqId), `Missing expected server preset: ${reqId}`);
+    }
+    const tmp = await makeTempDir();
+    try {
+      const mesh = new CloudMeshManager({ configPath: path.join(tmp, 'fresh.json') });
+      const defaultPresetIds = mesh.config.nodes.map((n) => n.presetId);
+      assert.ok(defaultPresetIds.includes('ovhcloud_free'), 'OVHcloud EU keyless should be pre-loaded');
+      assert.ok(defaultPresetIds.includes('pollinations_free'), 'Pollinations keyless should be pre-loaded');
+      assert.ok(defaultPresetIds.includes('aihorde_free'), 'AI Horde keyless should be pre-loaded');
+      const ovhNode = mesh.config.nodes.find((n) => n.presetId === 'ovhcloud_free');
+      assert.ok(ovhNode.fallbackModels.length >= 2, 'OVHcloud keyless should include fallbackModels for quota multiplication');
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('on failure runs parallel rescue probe, skips dead standbys & switches straight to a verified known-working server', async () => {
+    const tmp = await makeTempDir();
+    const chatHits = [];
+    const modelHits = [];
+
+    const mockCluster = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        if (req.url.endsWith('/models')) {
+          modelHits.push(req.url);
+          if (req.url === '/dead-502/models') {
+            res.writeHead(502, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: 'Bad Gateway' } }));
+            return;
+          }
+          if (req.url === '/dead-401/models') {
+            res.writeHead(401, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: 'Invalid API key' } }));
+            return;
+          }
+          if (req.url === '/alive-verified/models') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ data: [{ id: 'verified-fast-model' }] }));
+            return;
+          }
+          res.writeHead(503);
+          res.end('down');
+          return;
+        }
+
+        const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+        chatHits.push({ url: req.url, model: body.model });
+
+        if (req.url === '/primary-down/chat/completions') {
+          res.writeHead(503, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'Service Unavailable' } }));
+          return;
+        }
+        if (req.url === '/dead-502/chat/completions' || req.url === '/dead-401/chat/completions') {
+          res.writeHead(502);
+          res.end('should have been skipped by rescue probe!');
+          return;
+        }
+        if (req.url === '/alive-verified/chat/completions') {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Ответ с заведомо рабочего сервера!' } }] })}\n\n`);
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { completion_tokens: 14 } })}\n\n`);
+          res.write('data: [DONE]\n\n');
+          res.end();
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+
+    await new Promise((r) => mockCluster.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${mockCluster.address().port}`;
+
+    try {
+      const mesh = new CloudMeshManager({ configPath: path.join(tmp, 'rescue.json') });
+      mesh.updateConfig({
+        mode: CLOUD_MODES.CLOUD_ONLY,
+        strategy: CLOUD_STRATEGIES.PRIORITY,
+        preferVerifiedWorking: true,
+        rescueProbeOnFailure: true,
+        rescueProbeTimeoutMs: 2000,
+        nodes: [
+          { id: 'n_primary', presetId: 'custom_openai', name: 'Primary-503', baseUrl: `${base}/primary-down`, model: 'm0', enabled: true, priority: 10 },
+          { id: 'n_dead502', presetId: 'custom_openai', name: 'Dead-502', baseUrl: `${base}/dead-502`, model: 'm1', enabled: true, priority: 20 },
+          { id: 'n_dead401', presetId: 'custom_openai', name: 'Dead-401', baseUrl: `${base}/dead-401`, model: 'm2', enabled: true, priority: 30 },
+          { id: 'n_alive', presetId: 'custom_openai', name: 'Alive-Verified', baseUrl: `${base}/alive-verified`, model: 'verified-fast-model', enabled: true, priority: 40 },
+        ],
+      });
+
+      const failoverEvents = [];
+      const r1 = await mesh.chatStream({
+        model: 'm0',
+        messages: [{ role: 'user', content: 'Проверь автопереключение' }],
+        onFailover: (ev) => failoverEvents.push(ev),
+      });
+
+      assert.equal(r1.content, 'Ответ с заведомо рабочего сервера!');
+      assert.equal(r1.metrics.nodeId, 'n_alive');
+      assert.equal(r1.metrics.verified, true);
+      assert.equal(r1.metrics.failoverCount, 1, 'Must jump straight to alive server in 1 hop after parallel rescue probe');
+      assert.equal(failoverEvents.length, 1);
+      assert.equal(failoverEvents[0].verified, true);
+      assert.equal(failoverEvents[0].skippedDead.length, 2, 'Both dead standby servers must be skipped before chat');
+      // Crucially: dead standby nodes must NEVER have been hit on /chat/completions!
+      assert.equal(chatHits.some((h) => h.url.includes('/dead-')), false, 'Dead standbys must not receive chat requests');
+      assert.ok(modelHits.includes('/alive-verified/models'));
+
+      // Sticky known-working node promotion: even if primary cooldown is reset, verified n_alive stays #1!
+      mesh.resetHealth('n_primary');
+      assert.equal(mesh.activeWorkingNodeId, 'n_alive');
+      assert.equal(mesh.isNodeVerified('n_alive'), true);
+      assert.equal(mesh.isNodeVerified('n_primary'), false);
+
+      const r2 = await mesh.chatStream({
+        model: 'm0',
+        messages: [{ role: 'user', content: 'Следующий вопрос сразу на проверенный' }],
+      });
+      assert.equal(r2.metrics.nodeId, 'n_alive', 'Verified known-working server must stay preferred ahead of unverified primary');
+      assert.equal(r2.metrics.failoverCount, 0);
+    } finally {
+      if (typeof mockCluster.closeAllConnections === 'function') mockCluster.closeAllConnections();
+      await new Promise((r) => mockCluster.close(r));
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('handles multi-model 429 fallback, /api/cloud/find-working & verified-first Cloudflare FLUX cloud_auto image failover', async () => {
+    const tmp = await makeTempDir();
+    const fakePng = Buffer.concat([
+      Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de', 'hex'),
+      Buffer.alloc(320, 0x77),
+    ]);
+    const imgHits = [];
+
+    const mockSrv = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        if (req.url === '/dead/models') {
+          res.writeHead(503);
+          res.end('down');
+          return;
+        }
+        if (req.url === '/mm/models') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ data: [{ id: 'model-primary' }, { id: 'model-backup' }] }));
+          return;
+        }
+        if (req.url === '/mm/chat/completions') {
+          const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          if (body.model === 'model-primary') {
+            res.writeHead(429, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: 'Model quota reached' } }));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Успех на запасной модели!' } }] })}\n\n`);
+          res.write('data: [DONE]\n\n');
+          res.end();
+          return;
+        }
+        // Image endpoints: Pollinations fails with 429, Cloudflare Workers AI succeeds!
+        if (req.url.startsWith('/pol/')) {
+          imgHits.push('pollinations');
+          res.writeHead(429);
+          res.end('429');
+          return;
+        }
+        if (req.url.startsWith('/cf/acc123/ai/run/')) {
+          imgHits.push('cloudflare');
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true, result: { image: fakePng.toString('base64') } }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+
+    await new Promise((r) => mockSrv.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${mockSrv.address().port}`;
+
+    const web = await startWebServer({
+      workspaceDir: tmp,
+      explicitHost: 'http://127.0.0.1:1',
+      port: 0,
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      storageDir: path.join(tmp, 'ws'),
+    });
+
+    try {
+      // 1. Multi-model fallback within same provider on HTTP 429
+      const mmMesh = new CloudMeshManager({ configPath: path.join(tmp, 'mm.json') });
+      mmMesh.updateConfig({
+        mode: CLOUD_MODES.CLOUD_ONLY,
+        nodes: [
+          {
+            id: 'n_mm',
+            presetId: 'custom_openai',
+            name: 'MultiModel-Node',
+            baseUrl: `${base}/mm`,
+            model: 'model-primary',
+            fallbackModels: ['model-backup'],
+            enabled: true,
+            priority: 10,
+          },
+        ],
+      });
+      const rMm = await mmMesh.chatStream({
+        model: 'model-primary',
+        messages: [{ role: 'user', content: 'Тест запасной модели' }],
+      });
+      assert.equal(rMm.content, 'Успех на запасной модели!');
+      assert.equal(rMm.metrics.nodeModel, 'model-backup');
+      assert.equal(rMm.metrics.failoverCount, 1);
+
+      // 2. /api/cloud/find-working finds and pins the live verified server across dead nodes
+      const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+      await fetch(`${web.url}/api/cloud/config`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          mode: 'cloud_only',
+          nodes: [
+            { id: 'd1', presetId: 'custom_openai', name: 'Dead-One', baseUrl: `${base}/dead`, model: 'x', enabled: true, priority: 10 },
+            { id: 'w1', presetId: 'custom_openai', name: 'Live-Verified', baseUrl: `${base}/mm`, model: 'model-backup', enabled: true, priority: 20 },
+          ],
+        }),
+      });
+      const fw = await (await fetch(`${web.url}/api/cloud/find-working`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ timeoutMs: 2500 }),
+      })).json();
+      assert.equal(fw.ok, true);
+      assert.equal(fw.best.id, 'w1');
+      assert.equal(fw.verifiedCount, 1);
+      assert.equal(fw.cloud.activeWorkingNodeId, 'w1');
+      assert.equal(fw.cloud.nodes.find((n) => n.id === 'w1').isActiveWorking, true);
+
+      // 3. Cloudflare FLUX image generation + verified-first cloud_auto health memory
+      const imgMgr = new ImageGenManager({
+        baseDir: path.join(tmp, 'img2'),
+        cloudImageEndpoints: {
+          pollinationsKeylessBase: `${base}/pol`,
+          pollinationsUnifiedBase: `${base}/pol`,
+          cloudflareBase: `${base}/cf`,
+          aihordeBase: `${base}/horde`,
+        },
+      });
+      // First generation with Pollinations failing and Cloudflare succeeding
+      imgMgr._markCloudImgFailure('pollinations', new Error('429'), 60000);
+      const out1 = await imgMgr.generateImage({
+        prompt: 'sunset mountains minimal art',
+        width: 512,
+        height: 512,
+        steps: 12,
+        settingsOverride: {
+          backend: 'cloud_auto',
+          cloudflareAccountId: 'acc123',
+          cloudflareApiToken: 'cf_tok_test',
+        },
+      });
+      assert.equal(out1.backendUsed, 'cloud:cloudflare');
+      assert.equal(imgHits.includes('pollinations'), false, 'Cooling Pollinations must be skipped in favor of working Cloudflare');
+      assert.equal(imgMgr.getCloudImageHealthSummary().cloudflare_img.verified, true);
+
+      // 4. Verify Desktop Web UI & Android APK HTML both include new v1.7.0 controls & compile cleanly
+      const webHtml = buildWebUiHtml({ sessionToken: 't', version: '1.7.0' });
+      assert.ok(webHtml.includes('id="btnCloudFindWorking"'));
+      assert.ok(webHtml.includes('id="cloudPresetSearch"'));
+      assert.ok(webHtml.includes('value="cloudflare_img"'));
+      const andHtml = fs.readFileSync(path.join(process.cwd(), 'android', 'assets', 'index.html'), 'utf8');
+      assert.ok(andHtml.includes('id="btnMobProbeCloud"'));
+      assert.ok(andHtml.includes('ovhcloud_free'));
+      assert.ok(andHtml.includes('zai_glm'));
+      const am = andHtml.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(am);
+      assert.doesNotThrow(() => new Function(am[1]));
+    } finally {
+      await web.close();
+      if (typeof mockSrv.closeAllConnections === 'function') mockSrv.closeAllConnections();
+      await new Promise((r) => mockSrv.close(r));
       await fsp.rm(tmp, { recursive: true, force: true });
     }
   });
