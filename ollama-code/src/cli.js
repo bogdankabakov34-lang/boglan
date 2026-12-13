@@ -21,6 +21,7 @@ import { AppStorage } from './storage.js';
 import { SystemTelemetry } from './telemetry.js';
 import { McpManager } from './mcp.js';
 import { CLOUD_MODES, FREE_PROVIDER_PRESETS, CloudMeshManager, ResilientClientRouter } from './cloud-mesh.js';
+import { LocalTurboEngine, RECOMMENDED_8GB_10B_MODELS } from './local-turbo.js';
 import { openInBrowser, startWebServer } from './web-server.js';
 import {
   LinePrompt,
@@ -45,7 +46,7 @@ import {
   setTheme,
 } from './ui.js';
 
-const VERSION = '1.7.0';
+const VERSION = '1.8.0';
 
 const SLASH_COMMANDS = [
   '/help',
@@ -841,12 +842,15 @@ export async function runCli(argv = process.argv.slice(2)) {
   let allModels = discovery.models || [];
   let activeModel = initialModel;
   const cloudMesh = new CloudMeshManager();
+  const localTurbo = new LocalTurboEngine();
   if (opts.turbo) cloudMesh.quickEnableTurbo();
   const routerClient = new ResilientClientRouter({
     cloudMesh,
+    localTurbo,
     getLocalClient: () => client,
     getLocalConnected: () => Boolean(discovery.connected),
     getLocalModelName: () => activeModel?.name || null,
+    getLocalModelSize: () => activeModel?.size || 0,
     onFailover: (ev) => {
       if (ev?.message) console.log(`\n  ${paint.yellow(ev.message)}`);
     },
@@ -933,6 +937,60 @@ export async function runCli(argv = process.argv.slice(2)) {
         if (cmd === '/exit' || cmd === '/quit' || cmd === '/q') {
           console.log(paint.gray('До встречи!'));
           break;
+        }
+
+        if (cmd === '/boost' || (cmd === '/turbo' && ['8gb', '10b', 'env', 'unload', 'bench', 'models', 'boost', 'status'].includes((argStr || '').split(/\s+/)[0]))) {
+          const parts = argStr ? argStr.split(/\s+/) : [];
+          const sub = parts[0] || 'status';
+          if (sub === '8gb' || sub === '10b' || sub === 'boost') {
+            const st = localTurbo.applyPreset('8gb_10b_extreme');
+            console.log(paint.green(`  🔥 Экстрим-разгон 8GB RAM + 10B ВКЛЮЧЁН! (${st.config.numThread} физ. ядер, ctx=${st.config.maxLocalCtx}, batch=${st.config.numBatch}, KV=${st.config.kvCacheType}, облачное сжатие контекста ON)`));
+          } else if (sub === 'env') {
+            const res = localTurbo.applyOllamaEnvVars({ persistToOs: true });
+            console.log(paint.green('  ⚙️ Применены Turbo env-переменные Ollama:'));
+            for (const [k, v] of Object.entries(res.env)) console.log(`    ${paint.bold(k)}=${v}`);
+            console.log(paint.gray(`  Скрипты запуска: ${res.batPath} | ${res.shPath}`));
+            console.log(paint.yellow(`  ${res.restartHint}`));
+          } else if (sub === 'unload') {
+            const out = await localTurbo.unloadAllLocalModels(client);
+            console.log(paint.green(`  🧹 Выгружено моделей: ${out.count}. Свободно RAM: ${out.freeRamGb} GB.`));
+          } else if (sub === 'bench') {
+            if (!activeModel) {
+              console.log(paint.yellow('  ⚠ Локальная модель Ollama не выбрана.'));
+            } else {
+              console.log(paint.cyan(`  📊 Замер скорости локальной модели ${activeModel.name}...`));
+              const b = await localTurbo.benchmarkLocalModel(client, activeModel.name, activeModel.size || 0);
+              console.log(paint.green(`  ⚡ Скорость: ${b.genTokPerSec} ток/с | Prompt Eval: ${b.promptEvalTokPerSec} ток/с | TTFT: ${b.ttftMs} мс | Потоки: ${b.appliedOptions.num_thread} | RAM до/после: ${b.freeBeforeGb}→${b.freeAfterGb} GB`));
+            }
+          } else if (sub === 'models') {
+            console.log(
+              renderPanel(
+                '🚀 10B-КЛАСС МОДЕЛИ ДЛЯ 8 GB RAM (БЕЗ SWAP)',
+                RECOMMENDED_8GB_10B_MODELS.map((m) => `${paint.bold(m.id)} — ${m.sizeGb} GB · ${m.expectedTokSec7430u} · ${m.badge}`),
+                c.primary
+              )
+            );
+          } else {
+            const st = localTurbo.getStatus({
+              currentModelName: activeModel?.name || '',
+              currentModelSizeBytes: activeModel?.size || 0,
+            });
+            console.log(
+              renderPanel(
+                '🚀 РАЗГОН ЛОКАЛЬНОГО ИИ (LOW-RAM / 10B BOOSTER)',
+                [
+                  `CPU: ${st.hardware.cpuModel} (${st.hardware.physicalCores} физ. ядер / ${st.hardware.logicalCores} пот.)`,
+                  `RAM: свободно ${st.hardware.freeRamGb} / ${st.hardware.totalRamGb} GB  |  Профиль: ${st.hardware.ramTierLabel}`,
+                  `Статус: ${st.config.enabled ? paint.green('ВКЛЮЧЁН') : paint.gray('ВЫКЛ')}  |  Режим: ${st.config.acceleratorMode}  |  Потоки: ${st.config.numThread}  |  ctx: ${st.config.maxLocalCtx}  |  KV: ${st.config.kvCacheType}`,
+                  `Оценка RAM для модели: ${st.ramFit.statusLabel} (~${st.ramFit.modelFootprintGb} GB, прогноз ~${st.ramFit.estimatedTokSec} ток/с)`,
+                  '',
+                  paint.gray('Команды: /boost 8gb | /boost env | /boost unload | /boost bench | /boost models'),
+                ],
+                c.primary
+              )
+            );
+          }
+          continue;
         }
 
         if (cmd === '/cloud' || cmd === '/turbo') {

@@ -193,10 +193,10 @@
 
       <div class="card">
         <div class="card-title">
-          <span>⚡ Бесперебойный Турбо-Кластер (22 сервера)</span>
+          <span>⚡ Бесперебойный Турбо-Кластер (28 серверов)</span>
           <button class="btn primary" id="btnMobTurboToggle" style="padding:6px 11px;font-size:12px">Включить</button>
         </div>
-        <div class="muted">При падении любого сервера автоматически проверяет резерв и переключается на заведомо рабочий узел (Groq, Gemini, NVIDIA, Z.ai, Cohere, OVHcloud EU, OpenRouter и др.).</div>
+        <div class="muted">При падении любого сервера автоматически проверяет резерв и переключается на заведомо рабочий узел (BlockRun 300/ч и Kilo Gateway 200/ч без ключа, OpenTyphoon без дневн. лимита, DreamPrompting, Groq, Gemini, NVIDIA и др.).</div>
         <div style="display:flex;gap:6px">
           <button class="btn" id="btnMobProbeCloud" style="flex:1;padding:6px 10px;font-size:12px">🎯 Найти заведомо рабочий</button>
           <button class="btn" id="btnMobResetCloud" style="padding:6px 10px;font-size:12px">↻ Сброс</button>
@@ -204,9 +204,15 @@
         <div id="mobCloudList" style="display:flex;flex-direction:column;gap:6px"></div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
           <select class="select" id="mobPresetSel">
+            <option value="blockrun_free">BlockRun Free (Без ключа · 300/ч)</option>
+            <option value="kilo_gateway">Kilo Gateway (Без ключа · 200/ч)</option>
             <option value="groq">Groq LPU (500–1000 т/с · Free)</option>
             <option value="gemini">Google Gemini Free</option>
             <option value="nvidia_nim">NVIDIA NIM Free (~40 RPM)</option>
+            <option value="opentyphoon">OpenTyphoon (200 RPM · Без дневн. лим.)</option>
+            <option value="dreamprompting">DreamPrompting (5000/д · Auto)</option>
+            <option value="vaaya">Vaaya AI Free (30 RPM / 200K/д)</option>
+            <option value="requesty">Requesty Free (20 RPM / 200/д)</option>
             <option value="openrouter">OpenRouter :free</option>
             <option value="zai_glm">Z.ai / GLM-4.7-Flash ($0)</option>
             <option value="cohere">Cohere Trial Free</option>
@@ -230,7 +236,7 @@
           <input class="input" id="mobPresetKey" type="password" placeholder="API-ключ (или пусто)" />
         </div>
         <div style="display:flex;gap:6px">
-          <input class="input" id="mobPresetModel" value="openai/gpt-oss-120b" placeholder="ID модели" />
+          <input class="input" id="mobPresetModel" value="nvidia/nemotron-3.5-lightning" placeholder="ID модели" />
           <button class="btn" id="btnMobAddCloud" style="white-space:nowrap">➕ Добавить</button>
         </div>
       </div>
@@ -256,9 +262,15 @@
 (function () {
   const hasNative = Boolean(window.OllamaCodeAndroid);
   const MOB_PRESETS = {
+    blockrun_free: { name: 'BlockRun Free (Без ключа · 300/ч)', url: 'https://blockrun.ai/api/v1/chat/completions', model: 'nvidia/nemotron-3.5-lightning', reqKey: false },
+    kilo_gateway: { name: 'Kilo Gateway (Без ключа · 200/ч)', url: 'https://api.kilo.ai/api/gateway/chat/completions', model: 'kilo-auto/free', reqKey: false },
     groq: { name: 'Groq LPU', url: 'https://api.groq.com/openai/v1/chat/completions', model: 'openai/gpt-oss-120b', reqKey: true },
-    gemini: { name: 'Google Gemini Free', url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', model: 'gemini-2.5-flash', reqKey: true },
+    gemini: { name: 'Google Gemini Free', url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', model: 'gemini-3.6-flash', reqKey: true },
     nvidia_nim: { name: 'NVIDIA NIM Free', url: 'https://integrate.api.nvidia.com/v1/chat/completions', model: 'deepseek-ai/deepseek-v4.1-flash', reqKey: true },
+    opentyphoon: { name: 'OpenTyphoon (200 RPM)', url: 'https://api.opentyphoon.ai/v1/chat/completions', model: 'typhoon-v2.5-30b-a3b-instruct', reqKey: true },
+    dreamprompting: { name: 'DreamPrompting Auto', url: 'https://dreamprompting.com/api/v1/chat/completions', model: 'auto', reqKey: true },
+    vaaya: { name: 'Vaaya AI Free', url: 'https://vaaya.ai/api/llm/v1/chat/completions', model: 'openai/gpt-oss-120b', reqKey: true },
+    requesty: { name: 'Requesty Free Gateway', url: 'https://router.requesty.ai/v1/chat/completions', model: 'google/gemma-4-31b-it', reqKey: true },
     openrouter: { name: 'OpenRouter :free', url: 'https://openrouter.ai/api/v1/chat/completions', model: 'openrouter/free', reqKey: true },
     zai_glm: { name: 'Z.ai GLM-4.7-Flash', url: 'https://api.z.ai/api/paas/v4/chat/completions', model: 'glm-4.7-flash', reqKey: true },
     cohere: { name: 'Cohere Trial Free', url: 'https://api.cohere.ai/compatibility/v1/chat/completions', model: 'command-a-03-2025', reqKey: true },
@@ -287,6 +299,8 @@
     theme: 'dark',
     turboEnabled: false,
     cloudNodes: [
+      { id: 'c_block', preset: 'blockrun_free', name: 'BlockRun Free (Без ключа · 300/ч)', url: 'https://blockrun.ai/api/v1/chat/completions', model: 'nvidia/nemotron-3.5-lightning', key: '', cooldownUntil: 0, verifiedAt: 0, latencyMs: null },
+      { id: 'c_kilo', preset: 'kilo_gateway', name: 'Kilo Gateway (Без ключа · 200/ч)', url: 'https://api.kilo.ai/api/gateway/chat/completions', model: 'kilo-auto/free', key: '', cooldownUntil: 0, verifiedAt: 0, latencyMs: null },
       { id: 'c_ovh', preset: 'ovhcloud_free', name: 'OVHcloud EU (Без ключа)', url: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model: 'gpt-oss-120b', key: '', cooldownUntil: 0, verifiedAt: 0, latencyMs: null },
       { id: 'c_pol', preset: 'pollinations_free', name: 'Pollinations (Без ключа)', url: 'https://text.pollinations.ai/openai/chat/completions', model: 'openai', key: '', cooldownUntil: 0, verifiedAt: 0, latencyMs: null },
       { id: 'c_horde', preset: 'aihorde_free', name: 'AI Horde (Без ключа)', url: 'https://oai.aihorde.net/v1/chat/completions', model: 'auto', key: '0000000000', cooldownUntil: 0, verifiedAt: 0, latencyMs: null },

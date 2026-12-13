@@ -3058,8 +3058,9 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     <!-- CLOUD TABS -->
     <div class="studio-tabs">
       <button class="studio-tab active" data-cloud-tab="nodes">⚡ Пул (<span id="cloudNodesCnt">0</span>)</button>
-      <button class="studio-tab" data-cloud-tab="presets">➕ Серверы (<span id="cloudPresetsCnt">24</span>)</button>
-      <button class="studio-tab" data-cloud-tab="log">📜 Лог Failover</button>
+      <button class="studio-tab" data-cloud-tab="boost">🚀 Разгон ПК</button>
+      <button class="studio-tab" data-cloud-tab="presets">➕ Серверы (<span id="cloudPresetsCnt">30</span>)</button>
+      <button class="studio-tab" data-cloud-tab="log">📜 Лог</button>
     </div>
 
     <!-- PANE 1: ACTIVE FAILOVER POOL -->
@@ -3072,10 +3073,95 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       <div id="cloudNodesList" style="display:flex;flex-direction:column;gap:8px"></div>
     </div>
 
+    <!-- PANE 1B: LOCAL AI TURBO ACCELERATOR (8GB RAM / 10B BOOSTER) -->
+    <div class="studio-pane" id="cloudPaneBoost">
+      <div class="cloud-node-card" id="turboHwCard" style="gap:6px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+          <div style="font-size:12.5px;font-weight:700">🚀 Разгон локального ИИ (8GB RAM / 10B)</div>
+          <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;cursor:pointer;font-weight:600">
+            <input type="checkbox" id="turboEnabledChk" /> Вкл
+          </label>
+        </div>
+        <div id="turboHwSummary" style="font-size:11px;color:var(--text-muted);line-height:1.4">Определение железа...</div>
+        <div id="turboRamFitBox" style="font-size:11px;line-height:1.4;padding:6px 8px;border-radius:7px;background:var(--surface-2)"></div>
+        <div id="turboStatsRow" class="cloud-metrics-row"></div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px">
+        <button class="btn btn-sm btn-primary" id="btnTurboPreset8gb" title="Идеально для Ryzen 5 7430U / 8GB RAM + 10B: 6 физ. ядер, q4_0 KV, ctx=2048, облачное сжатие контекста">🔥 8GB + 10B</button>
+        <button class="btn btn-sm" id="btnTurboPresetDraft" title="Быстрый сервер накидывает черновик за <1с, локальная модель проверяет и полирует">🚀 Черновик</button>
+        <button class="btn btn-sm" id="btnTurboPresetLocal" title="100% оффлайн: только локальная оптимизация без внешних серверов">🔒 Оффлайн</button>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:5px">
+        <div style="font-size:11px;color:var(--text-soft)">Режим ускорения локальной модели:</div>
+        <select class="select" id="turboModeSel" style="font-size:11.5px;padding:6px 8px">
+          <option value="hybrid_offload">⚡ Гибрид: облачное сжатие + подзадачи + локальный ответ (реком.)</option>
+          <option value="cloud_compress">🧠 Облачное сжатие длинного контекста → локальный 10B (×5–×15 старт)</option>
+          <option value="draft_refine">🚀 Спекулятивный черновик облака (<1с) → проверка локальной 10B</option>
+          <option value="auto_burst">🌊 Авто-бурст (тяжёлые промпты → облако, обычные → локально)</option>
+          <option value="local_only_tuned">🔒 Только локальный тюнинг (без интернета)</option>
+        </select>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:5px;font-size:11px">
+        <label style="display:flex;flex-direction:column;gap:2px;color:var(--text-soft)">Физ. ядра
+          <input class="input" id="turboThreadsInp" type="number" min="1" max="64" value="6" style="font-size:11.5px;padding:4px 6px" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:2px;color:var(--text-soft)">Макс ctx
+          <input class="input" id="turboCtxInp" type="number" min="1024" max="32768" step="512" value="2048" style="font-size:11.5px;padding:4px 6px" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:2px;color:var(--text-soft)">KV-кэш
+          <select class="select" id="turboKvSel" style="font-size:11px;padding:4px 5px">
+            <option value="q4_0">q4_0 (×4 RAM)</option>
+            <option value="q8_0">q8_0 (×2 RAM)</option>
+            <option value="f16">f16 (станд.)</option>
+          </select>
+        </label>
+        <label style="display:flex;flex-direction:column;gap:2px;color:var(--text-soft)">Batch
+          <select class="select" id="turboBatchSel" style="font-size:11px;padding:4px 5px">
+            <option value="128">128</option>
+            <option value="256" selected>256 (8GB)</option>
+            <option value="512">512</option>
+          </select>
+        </label>
+      </div>
+
+      <div style="display:flex;flex-wrap:wrap;gap:6px 10px;font-size:11px;color:var(--text-muted)">
+        <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer" title="Ускоряет prompt eval на встроенной графике AMD Radeon Vega 7 / RDNA">
+          <input type="checkbox" id="turboVulkanChk" /> AMD Vulkan iGPU
+        </label>
+        <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer">
+          <input type="checkbox" id="turboUnloadChk" checked /> Анти-SWAP (выгружать старую)
+        </label>
+        <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer">
+          <input type="checkbox" id="turboPrivacyChk" checked /> Маскировать пароли/ключи
+        </label>
+        <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer">
+          <input type="checkbox" id="turboOffloadHelpersChk" checked /> Подзадачи в облако
+        </label>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px">
+        <button class="btn btn-sm btn-primary" id="btnTurboApplyEnv" title="Применить Flash Attention + q4_0 KV + NUM_PARALLEL=1 и создать скрипт запуска">⚙️ Оптимизировать Ollama</button>
+        <button class="btn btn-sm" id="btnTurboCreateModelfile" title="Создать быстрый вариант :turbo-8gb текущей модели в Ollama">🧬 Создать :turbo-8gb</button>
+        <button class="btn btn-sm" id="btnTurboUnload" title="Выгрузить все загруженные локальные модели из RAM">🧹 Освободить RAM</button>
+        <button class="btn btn-sm" id="btnTurboBench" title="Замерить реальную скорость локальной модели в токенах/сек">📊 Замер скорости</button>
+      </div>
+
+      <div id="turboActionMsg" style="display:none;font-size:11px;padding:7px 9px;border-radius:7px;background:var(--surface-2);line-height:1.45;white-space:pre-wrap"></div>
+
+      <div style="font-size:11.5px;font-weight:700;margin-top:4px">💎 10B-модели, которые реально летают на 8 GB RAM:</div>
+      <div id="turboRecModelsList" style="display:flex;flex-direction:column;gap:6px"></div>
+
+      <div style="font-size:11.5px;font-weight:700;margin-top:4px">🌐 Удалённые GPU и распределение (×10–×30):</div>
+      <div id="turboGuidesList" style="display:flex;flex-direction:column;gap:6px"></div>
+    </div>
+
     <!-- PANE 2: FREE HIGH-SPEED SERVERS CATALOG & CUSTOM ADD -->
     <div class="studio-pane" id="cloudPanePresets">
       <div style="font-size:11.5px;color:var(--text-muted);line-height:1.45">
-        В каталоге <b>24 сервера</b>. Добавьте 3–5 бесплатных провайдеров — если любой упадёт, OllamaCode мгновенно найдёт и переключится на <b>заведомо рабочий</b> узел!
+        В каталоге <b>30 серверов</b> (включая BlockRun 300/ч и Kilo Gateway 200/ч без ключа, OpenTyphoon без дневного лимита, DreamPrompting 5000/д, Groq, Gemini). Добавьте 3–5 серверов — они ускорят ваш локальный ИИ и подстрахуют при любом сбое!
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:4px" id="cloudCatFilter">
         <button class="btn btn-sm btn-primary" data-cloud-cat="all">Все</button>
@@ -3084,7 +3170,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         <button class="btn btn-sm" data-cloud-cat="turbo_key">🚀 Свой ключ</button>
         <button class="btn btn-sm" data-cloud-cat="custom">⚙️ Свой URL</button>
       </div>
-      <input class="input" id="cloudPresetSearch" placeholder="🔍 Поиск сервера (Groq, Gemini, OVH, Z.ai, Cohere, Fireworks...)" style="font-size:11.5px;padding:6px 9px" />
+      <input class="input" id="cloudPresetSearch" placeholder="🔍 Поиск (BlockRun, Kilo, OpenTyphoon, DreamPrompting, Groq, Gemini...)" style="font-size:11.5px;padding:6px 9px" />
       <div id="cloudPresetsList" style="display:flex;flex-direction:column;gap:8px"></div>
     </div>
 
@@ -5053,11 +5139,13 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     S.github = s.github || null;
     S.mcp = s.mcp || { servers: [], presets: [], connectedCount: 0, totalTools: 0 };
     S.cloud = s.cloud || { mode: 'local_only', strategy: 'fastest', active: false, readyCount: 0, healthyCount: 0, nodes: [], presets: [], events: [] };
+    if (s.localTurbo) S.localTurbo = s.localTurbo;
     if (s.voice) S.voice = { ...S.voice, ...s.voice };
 
     renderChrome();
     if (window.__renderMcpChrome) window.__renderMcpChrome();
     if (window.__renderCloudChrome) window.__renderCloudChrome();
+    if (window.__renderLocalTurboUi) window.__renderLocalTurboUi();
     renderTabs();
     renderAllMessages();
     updateVisionBar();
@@ -8496,8 +8584,10 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     activeCloudTab = tab;
     document.querySelectorAll('[data-cloud-tab]').forEach((b) => b.classList.toggle('active', b.dataset.cloudTab === tab));
     document.getElementById('cloudPaneNodes').classList.toggle('active', tab === 'nodes');
+    document.getElementById('cloudPaneBoost').classList.toggle('active', tab === 'boost');
     document.getElementById('cloudPanePresets').classList.toggle('active', tab === 'presets');
     document.getElementById('cloudPaneLog').classList.toggle('active', tab === 'log');
+    if (tab === 'boost') refreshLocalTurboStatus();
   }
   document.querySelectorAll('[data-cloud-tab]').forEach((b) => b.addEventListener('click', () => setCloudTab(b.dataset.cloudTab)));
 
@@ -8672,7 +8762,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     document.getElementById('cloudStatVerified').className = 'cloud-badge ' + ((c.verifiedCount || 0) > 0 ? 'ok' : '');
     document.getElementById('cloudStatSpeed').textContent = c.peakTokPerSec > 0 ? ('Пик: ' + c.peakTokPerSec + ' ток/с') : 'Пик: замер при чате';
     document.getElementById('cloudNodesCnt').textContent = String((c.nodes || []).length);
-    document.getElementById('cloudPresetsCnt').textContent = String((c.presets || []).length || 24);
+    document.getElementById('cloudPresetsCnt').textContent = String((c.presets || []).length || 30);
 
     document.querySelectorAll('[data-cloud-mode]').forEach((b) => {
       b.classList.toggle('active', b.dataset.cloudMode === c.mode);
@@ -8948,6 +9038,202 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       const r = await api('/api/cloud/node/reset', { method: 'POST', body: {} });
       S.cloud = r.cloud; renderCloudUi();
     } catch (err) { alert(err.message); }
+  });
+
+  // ===================== LOCAL AI TURBO ACCELERATOR CONTROLLER =====================
+  function showTurboMsg(text, isErr = false) {
+    const box = document.getElementById('turboActionMsg');
+    if (!box) return;
+    box.style.display = text ? 'block' : 'none';
+    box.style.color = isErr ? 'var(--danger)' : 'var(--text)';
+    box.textContent = text || '';
+  }
+
+  async function refreshLocalTurboStatus() {
+    try {
+      const r = await api('/api/turbo/status');
+      if (r.turbo) {
+        S.localTurbo = r.turbo;
+        renderLocalTurboUi();
+      }
+    } catch {}
+  }
+
+  function renderLocalTurboUi() {
+    const t = S.localTurbo;
+    if (!t) return;
+    const hw = t.hardware || {};
+    const cfg = t.config || {};
+    const fit = t.ramFit || {};
+    const st = t.stats || {};
+
+    document.getElementById('turboEnabledChk').checked = Boolean(cfg.enabled);
+    document.getElementById('turboModeSel').value = cfg.acceleratorMode || 'hybrid_offload';
+    document.getElementById('turboThreadsInp').value = String(cfg.numThread || hw.recommendedThreads || 4);
+    document.getElementById('turboCtxInp').value = String(cfg.maxLocalCtx || 2048);
+    document.getElementById('turboKvSel').value = cfg.kvCacheType || 'q4_0';
+    document.getElementById('turboBatchSel').value = String(cfg.numBatch || 256);
+    document.getElementById('turboVulkanChk').checked = Boolean(cfg.enableVulkan);
+    document.getElementById('turboUnloadChk').checked = cfg.unloadBeforeLoad !== false;
+    document.getElementById('turboPrivacyChk').checked = cfg.privacyMasking !== false;
+    document.getElementById('turboOffloadHelpersChk').checked = cfg.offloadHelpers !== false;
+
+    const hwBox = document.getElementById('turboHwSummary');
+    hwBox.innerHTML =
+      '<b>CPU:</b> ' + esc(hw.cpuModel || '?') + ' (' + (hw.physicalCores || '?') + ' физ. ядер / ' + (hw.logicalCores || '?') + ' пот.)<br>' +
+      '<b>GPU:</b> ' + esc(hw.gpuName || 'CPU') + ' · <b>RAM:</b> свободно ' + (hw.freeRamGb || 0) + ' / ' + (hw.totalRamGb || 0) + ' GB<br>' +
+      '<b>Профиль:</b> ' + esc(hw.ramTierLabel || '');
+
+    const fitBox = document.getElementById('turboRamFitBox');
+    const fitColor = fit.status === 'flies' ? 'var(--success)' : fit.status === 'tight' ? 'var(--warning)' : 'var(--danger)';
+    fitBox.innerHTML =
+      '<div style="font-weight:700;color:' + fitColor + '">' + esc(fit.statusLabel || '') + '</div>' +
+      '<div style="color:var(--text-muted);margin-top:2px">' +
+        'Вес: ~' + (fit.weightsGb || 0) + ' GB + KV/буф: ' + ((fit.kvCacheGb || 0) + (fit.computeBufferGb || 0)).toFixed(2) + ' GB' +
+        ' · Прогноз: <b>~' + (fit.estimatedTokSec || 0) + ' ток/с</b>' +
+        (fit.savedRamGb > 0 ? (' · Экономия RAM: <b>-' + fit.savedRamGb + ' GB</b>') : '') +
+      '</div>' +
+      '<div style="color:var(--text-soft);margin-top:3px">' + esc(fit.advice || '') + '</div>';
+
+    const statsRow = document.getElementById('turboStatsRow');
+    statsRow.innerHTML =
+      '<span class="cloud-badge ' + (cfg.enabled ? 'ok' : '') + '">' + (cfg.enabled ? '⚡ Разгон АКТИВЕН' : 'Разгон выкл') + '</span>' +
+      '<span class="cloud-badge">Ходов: ' + (st.acceleratedTurns || 0) + '</span>' +
+      (st.compressionsCount > 0 ? '<span class="cloud-badge ok">Сжато: ' + st.compressionsCount + '× (-' + (st.tokensSavedTotal || 0) + ' ток.)</span>' : '') +
+      (st.lastBenchmark ? '<span class="cloud-badge ok">Бенч: ' + st.lastBenchmark.genTokPerSec + ' т/с</span>' : '');
+
+    // Render 8GB / 10B recommended models
+    const recEl = document.getElementById('turboRecModelsList');
+    recEl.innerHTML = '';
+    for (const m of (t.recommendedModels || [])) {
+      const row = document.createElement('div');
+      row.className = 'cloud-node-card';
+      row.style.gap = '4px';
+      row.innerHTML =
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px">' +
+          '<div style="min-width:0">' +
+            '<div style="font-size:12px;font-weight:700">' + esc(m.name) + '</div>' +
+            '<div style="font-size:10.5px;color:var(--text-soft)">' + esc(m.badge) + ' · ' + esc(m.expectedTokSec7430u) + '</div>' +
+          '</div>' +
+          '<button class="btn btn-sm btn-primary" data-pull-id="' + esc(m.id) + '" style="white-space:nowrap">⬇️ Скачать</button>' +
+        '</div>' +
+        '<div style="font-size:10.5px;color:var(--text-muted)">' + esc(m.note) + '</div>';
+      row.querySelector('[data-pull-id]').addEventListener('click', () => {
+        closeDrawers();
+        openPullModal();
+        startPull(m.id);
+      });
+      recEl.appendChild(row);
+    }
+
+    // Render distributed GPU guides (Kaggle/Colab T4, llama.cpp RPC, MTP)
+    const gEl = document.getElementById('turboGuidesList');
+    gEl.innerHTML = '';
+    for (const g of (t.distributedGuides || [])) {
+      const card = document.createElement('details');
+      card.className = 'cloud-node-card';
+      card.innerHTML =
+        '<summary style="cursor:pointer;font-size:11.5px;font-weight:700;list-style:none">' +
+          esc(g.title) + ' <span class="cloud-badge ok" style="margin-left:4px">' + esc(g.speedup) + '</span>' +
+        '</summary>' +
+        '<div style="font-size:11px;color:var(--text-muted);margin-top:5px;line-height:1.45">' + esc(g.summary) + '</div>' +
+        '<div style="font-size:10.5px;font-family:var(--mono);background:var(--surface-2);padding:6px 8px;border-radius:6px;margin-top:5px;white-space:pre-wrap;line-height:1.4">' +
+          esc((g.steps || []).join('\\n')) +
+        '</div>';
+      gEl.appendChild(card);
+    }
+  }
+  window.__renderLocalTurboUi = renderLocalTurboUi;
+
+  async function saveLocalTurboConfig() {
+    try {
+      const r = await api('/api/turbo/config', {
+        method: 'POST',
+        body: {
+          enabled: document.getElementById('turboEnabledChk').checked,
+          acceleratorMode: document.getElementById('turboModeSel').value,
+          usePhysicalCoresOnly: false,
+          numThread: Number(document.getElementById('turboThreadsInp').value) || 4,
+          maxLocalCtx: Number(document.getElementById('turboCtxInp').value) || 2048,
+          kvCacheType: document.getElementById('turboKvSel').value,
+          numBatch: Number(document.getElementById('turboBatchSel').value) || 256,
+          enableVulkan: document.getElementById('turboVulkanChk').checked,
+          unloadBeforeLoad: document.getElementById('turboUnloadChk').checked,
+          privacyMasking: document.getElementById('turboPrivacyChk').checked,
+          offloadHelpers: document.getElementById('turboOffloadHelpersChk').checked,
+        },
+      });
+      if (r.turbo) { S.localTurbo = r.turbo; renderLocalTurboUi(); }
+    } catch (err) { showTurboMsg('✗ ' + err.message, true); }
+  }
+  ['turboEnabledChk', 'turboModeSel', 'turboThreadsInp', 'turboCtxInp', 'turboKvSel', 'turboBatchSel', 'turboVulkanChk', 'turboUnloadChk', 'turboPrivacyChk', 'turboOffloadHelpersChk']
+    .forEach((id) => document.getElementById(id).addEventListener('change', saveLocalTurboConfig));
+
+  async function applyTurboPreset(preset, label) {
+    try {
+      const r = await api('/api/turbo/apply-preset', { method: 'POST', body: { preset } });
+      if (r.turbo) { S.localTurbo = r.turbo; renderLocalTurboUi(); }
+      showTurboMsg('✓ Применён профиль: ' + label + '!');
+    } catch (err) { showTurboMsg('✗ ' + err.message, true); }
+  }
+  document.getElementById('btnTurboPreset8gb').addEventListener('click', () => applyTurboPreset('8gb_10b_extreme', '🔥 Экстрим 8GB RAM + 10B (физ. ядра + q4_0 KV + облачное сжатие)'));
+  document.getElementById('btnTurboPresetDraft').addEventListener('click', () => applyTurboPreset('draft_refine_10b', '🚀 Спекулятивный черновик облака → проверка локальной моделью'));
+  document.getElementById('btnTurboPresetLocal').addEventListener('click', () => applyTurboPreset('privacy_local', '🔒 Только локальный тюнинг (100% оффлайн)'));
+
+  document.getElementById('btnTurboApplyEnv').addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    try {
+      const r = await api('/api/turbo/apply-env', { method: 'POST', body: { persistToOs: true } });
+      if (r.turbo) { S.localTurbo = r.turbo; renderLocalTurboUi(); }
+      const ap = r.applied || {};
+      const lines = Object.entries(ap.env || {}).map(([k, v]) => k + '=' + v).join('\\n');
+      showTurboMsg('✓ Переменные Ollama применены!\\n' + lines + '\\n\\nСкрипты:\\n• ' + (ap.batPath || '') + '\\n• ' + (ap.shPath || '') + '\\n\\n' + (ap.restartHint || ''));
+    } catch (err) { showTurboMsg('✗ ' + err.message, true); }
+    finally { btn.disabled = false; }
+  });
+
+  document.getElementById('btnTurboCreateModelfile').addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true; btn.textContent = 'Создание...';
+    try {
+      const r = await api('/api/turbo/create-modelfile', { method: 'POST', body: {} });
+      if (r.models) { S.models = r.models; renderChrome(); }
+      if (r.turbo) { S.localTurbo = r.turbo; renderLocalTurboUi(); }
+      showTurboMsg('✓ Создана ускоренная модель: ' + (r.created?.model || ':turbo-8gb') + '!\\nВыберите её в списке моделей сверху.');
+    } catch (err) { showTurboMsg('✗ ' + err.message, true); }
+    finally { btn.disabled = false; btn.textContent = '🧬 Создать :turbo-8gb'; }
+  });
+
+  document.getElementById('btnTurboUnload').addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    try {
+      const r = await api('/api/turbo/unload-models', { method: 'POST', body: {} });
+      if (r.turbo) { S.localTurbo = r.turbo; renderLocalTurboUi(); }
+      showTurboMsg('🧹 Выгружено моделей: ' + (r.count || 0) + '. Свободно RAM: ' + (r.freeRamGb || '?') + ' GB.');
+    } catch (err) { showTurboMsg('✗ ' + err.message, true); }
+    finally { btn.disabled = false; }
+  });
+
+  document.getElementById('btnTurboBench').addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true; btn.textContent = 'Замер...';
+    showTurboMsg('📊 Идёт замер скорости локальной модели...');
+    try {
+      const r = await api('/api/turbo/benchmark', { method: 'POST', body: {} });
+      if (r.turbo) { S.localTurbo = r.turbo; renderLocalTurboUi(); }
+      const b = r.benchmark || {};
+      showTurboMsg(
+        '📊 Результат замера (' + (b.model || '') + '):\\n' +
+        '• Генерация: ' + (b.genTokPerSec || 0) + ' ток/с\\n' +
+        '• Prompt Eval: ' + (b.promptEvalTokPerSec || 0) + ' ток/с\\n' +
+        '• Первый токен (TTFT): ' + (b.ttftMs || 0) + ' мс\\n' +
+        '• Потоки / ctx / batch: ' + (b.appliedOptions?.num_thread || '?') + ' / ' + (b.appliedOptions?.num_ctx || '?') + ' / ' + (b.appliedOptions?.num_batch || '?') + '\\n' +
+        '• RAM до → после: ' + (b.freeBeforeGb || '?') + ' → ' + (b.freeAfterGb || '?') + ' GB'
+      );
+    } catch (err) { showTurboMsg('✗ ' + err.message, true); }
+    finally { btn.disabled = false; btn.textContent = '📊 Замер скорости'; }
   });
 
   // Global keyboard shortcuts (Ctrl+K palette, Alt+V Jarvis HUD, Space inside Jarvis HUD)

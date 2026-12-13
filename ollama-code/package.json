@@ -1,6 +1,6 @@
 {
   "name": "ollama-code",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Быстрый локальный AI-кодер по типу OpenCode для моделей Ollama (3B–10B) — Windows x64, Windows 10/11 x32, Linux (x64/ARM64/.deb) и Android APK",
   "type": "module",
   "main": "src/cli.js",

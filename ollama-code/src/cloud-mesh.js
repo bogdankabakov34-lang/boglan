@@ -20,19 +20,19 @@ export const CLOUD_STRATEGIES = {
 };
 
 /**
- * Curated catalog of 24 verified OpenAI-compatible inference servers (late 2026).
+ * Curated catalog of 30 verified OpenAI-compatible inference servers (Dec 2026).
  * Categories:
- *  - fast_free: Permanent or renewable free-tier APIs (no credit card required)
+ *  - fast_free: Permanent or renewable free-tier APIs (no credit card required, zero volunteer queue)
  *  - keyless:   Zero-registration anonymous servers that work out of the box
  *  - turbo_key: Additional ultra-fast / optional-key providers
- *  - custom:    Any self-hosted vLLM / LM Studio / llama.cpp / VPS / LAN OpenAI gateway
+ *  - custom:    Any self-hosted vLLM / LM Studio / llama.cpp / VPS / LAN / Colab Ollama gateway
  */
 export const FREE_PROVIDER_PRESETS = [
-  // ===================== 1. FAST FREE TIERS (NO CARD) =====================
+  // ===================== 1. FAST FREE TIERS (NO CARD, NO QUEUE) =====================
   {
     id: 'groq',
     name: 'Groq LPU (Сверхбыстрый)',
-    badge: '500–1000 т/с · Без карты',
+    badge: '500–1000 т/с · Без карты · 0 очередей',
     category: 'fast_free',
     requiresKey: true,
     defaultApiKey: '',
@@ -59,24 +59,24 @@ export const FREE_PROVIDER_PRESETS = [
   {
     id: 'gemini',
     name: 'Google AI Studio (Gemini Free)',
-    badge: 'Постоянный Free · Без карты',
+    badge: 'Постоянный Free · Без карты · 0 очередей',
     category: 'fast_free',
     requiresKey: true,
     defaultApiKey: '',
     envKeys: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    defaultModel: 'gemini-2.5-flash',
-    defaultFallbackModels: ['gemini-2.5-flash-lite', 'gemma-4-31b-it'],
+    defaultModel: 'gemini-3.6-flash',
+    defaultFallbackModels: ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemma-4-31b-it'],
     suggestedModels: [
-      'gemini-2.5-flash',
-      'gemini-2.5-flash-lite',
+      'gemini-3.8-flash',
       'gemini-3.6-flash',
-      'gemini-2.5-pro',
+      'gemini-3.5-flash-lite',
+      'gemini-2.5-flash-lite',
       'gemma-4-31b-it',
     ],
     speedHint: '150–350 ток/с',
-    speedScore: 360,
-    freeLimits: 'Постоянный Free-тариф без карты (Flash + Flash-Lite + Gemma 4, большой контекст)',
+    speedScore: 370,
+    freeLimits: 'Постоянный Free-тариф Google без карты (Gemini 3.8/3.6 Flash, Flash-Lite, Gemma 4, 1M контекст)',
     signupUrl: 'https://aistudio.google.com/apikey',
     supportsTools: true,
     supportsVision: true,
@@ -86,27 +86,127 @@ export const FREE_PROVIDER_PRESETS = [
   {
     id: 'nvidia_nim',
     name: 'NVIDIA NIM Free Endpoints',
-    badge: '~40 RPM · 70B–480B модели',
+    badge: '~40 RPM · 70B–550B · Без дневн. лимита',
     category: 'fast_free',
     requiresKey: true,
     defaultApiKey: '',
     envKeys: ['NVIDIA_API_KEY', 'NVAPI_KEY'],
     baseUrl: 'https://integrate.api.nvidia.com/v1',
     defaultModel: 'deepseek-ai/deepseek-v4.1-flash',
-    defaultFallbackModels: ['nvidia/nemotron-3-super-120b-a12b', 'meta/llama-3.3-70b-instruct'],
+    defaultFallbackModels: ['nvidia/nemotron-3-ultra-550b-a55b', 'meta/llama-3.3-70b-instruct'],
     suggestedModels: [
       'deepseek-ai/deepseek-v4.1-flash',
-      'nvidia/nemotron-3-super-120b-a12b',
+      'nvidia/nemotron-3-ultra-550b-a55b',
       'meta/llama-3.3-70b-instruct',
       'openai/gpt-oss-120b',
       'qwen/qwen3-coder-480b-a35b-instruct',
     ],
     speedHint: '120–300 ток/с',
     speedScore: 300,
-    freeLimits: 'До 40 запр/мин бесплатно (NVIDIA Developer Program, без карты)',
+    freeLimits: 'До 40 запр/мин бесплатно на серверах NVIDIA без дневного лимита токенов (без карты)',
     signupUrl: 'https://build.nvidia.com',
     supportsTools: true,
     supportsVision: false,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'opentyphoon',
+    name: 'OpenTyphoon API (SCB 10X)',
+    badge: '200 RPM · Без дневного лимита · Без карты',
+    category: 'fast_free',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['OPENTYPHOON_API_KEY', 'TYPHOON_API_KEY'],
+    baseUrl: 'https://api.opentyphoon.ai/v1',
+    defaultModel: 'typhoon-v2.5-30b-a3b-instruct',
+    defaultFallbackModels: ['typhoon-v2.1-12b-instruct'],
+    suggestedModels: [
+      'typhoon-v2.5-30b-a3b-instruct',
+      'typhoon-v2.1-12b-instruct',
+    ],
+    speedHint: '140–320 ток/с',
+    speedScore: 310,
+    freeLimits: '200 запр/мин (5 запр/сек) и НЕТ опубликованного дневного лимита (MoE Qwen3-30B-A3B, без карты)',
+    signupUrl: 'https://playground.opentyphoon.ai/api-key',
+    supportsTools: true,
+    supportsVision: false,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'dreamprompting',
+    name: 'DreamPrompting Gateway (Auto)',
+    badge: '100 RPM · 5 000 запр/день · Без карты',
+    category: 'fast_free',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['DREAMPROMPTING_API_KEY'],
+    baseUrl: 'https://dreamprompting.com/api/v1',
+    defaultModel: 'auto',
+    defaultFallbackModels: ['groq/openai/gpt-oss-120b', 'google/gemini-3.5-flash-lite'],
+    suggestedModels: [
+      'auto',
+      'groq/openai/gpt-oss-120b',
+      'google/gemini-3.5-flash-lite',
+    ],
+    speedHint: '130–350 ток/с',
+    speedScore: 305,
+    freeLimits: '100 запр/мин · 5 000 запр/день · 500K токенов/день, встроенный авто-фейловер по 24 провайдерам (без карты)',
+    signupUrl: 'https://dreamprompting.com/account',
+    supportsTools: true,
+    supportsVision: false,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'vaaya',
+    name: 'Vaaya AI (Free 30 RPM)',
+    badge: '30 RPM · 200K ток/день · Без карты',
+    category: 'fast_free',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['VAAYA_API_KEY'],
+    baseUrl: 'https://vaaya.ai/api/llm/v1',
+    defaultModel: 'openai/gpt-oss-120b',
+    defaultFallbackModels: ['google/gemma-4-26b', 'deepseek-ai/deepseek-v4-flash', 'openai/gpt-oss-20b'],
+    suggestedModels: [
+      'openai/gpt-oss-120b',
+      'google/gemma-4-26b',
+      'deepseek-ai/deepseek-v4-flash',
+      'openai/gpt-oss-20b',
+    ],
+    speedHint: '110–260 ток/с',
+    speedScore: 260,
+    freeLimits: '30 запр/мин · 200 000 токенов/день постоянно бесплатно (без карты, без очередей)',
+    signupUrl: 'https://vaaya.ai',
+    supportsTools: true,
+    supportsVision: false,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'requesty',
+    name: 'Requesty Free Gateway',
+    badge: '20 RPM · 200 запр/день · Без карты',
+    category: 'fast_free',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['REQUESTY_API_KEY'],
+    baseUrl: 'https://router.requesty.ai/v1',
+    defaultModel: 'google/gemma-4-31b-it',
+    defaultFallbackModels: ['nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nemotron-3.5-lightning-30b-a3b'],
+    suggestedModels: [
+      'google/gemma-4-31b-it',
+      'nvidia/nemotron-3-ultra-550b-a55b',
+      'nvidia/nemotron-3.5-lightning-30b-a3b',
+    ],
+    speedHint: '100–250 ток/с',
+    speedScore: 255,
+    freeLimits: 'Постоянный Free-план без карты и очередей: 20 запр/мин · 200 запр/день ($0/токен)',
+    signupUrl: 'https://app.requesty.ai',
+    supportsTools: true,
+    supportsVision: true,
     supportsThinking: true,
     extraHeaders: {},
   },
@@ -378,6 +478,70 @@ export const FREE_PROVIDER_PRESETS = [
   },
 
   // ===================== 2. KEYLESS / ZERO-SIGNUP SERVERS =====================
+  {
+    id: 'blockrun_free',
+    name: 'BlockRun Free (Без ключа · 300/ч)',
+    badge: 'Без аккаунта · 30 RPM / 300/ч · 200 OK автозамена',
+    category: 'keyless',
+    requiresKey: false,
+    defaultApiKey: '',
+    envKeys: ['BLOCKRUN_API_KEY'],
+    baseUrl: 'https://blockrun.ai/api/v1',
+    defaultModel: 'nvidia/nemotron-3.5-lightning',
+    defaultFallbackModels: [
+      'nvidia/nemotron-3-super-120b',
+      'nvidia/nemotron-3-ultra-550b',
+      'nvidia/nemotron-3.5-bolt',
+      'poolside/laguna-xs-2.1',
+    ],
+    suggestedModels: [
+      'nvidia/nemotron-3.5-lightning',
+      'nvidia/nemotron-3-super-120b',
+      'nvidia/nemotron-3-ultra-550b',
+      'nvidia/nemotron-3.5-bolt',
+      'nvidia/minimax-m3.1-flash',
+      'poolside/laguna-xs-2.1',
+    ],
+    speedHint: '100–250 ток/с',
+    speedScore: 245,
+    freeLimits: 'Без регистрации и без ключа: 30 RPM · 300 запр/час на IP, 9 OSS-моделей (1M ctx), при занятости сам подменяет модель',
+    signupUrl: 'https://blockrun.ai/free',
+    supportsTools: true,
+    supportsVision: true,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'kilo_gateway',
+    name: 'Kilo AI Gateway (Без ключа · 200/ч)',
+    badge: 'Без регистрации · 200 запр/час · Автороутер',
+    category: 'keyless',
+    requiresKey: false,
+    defaultApiKey: '',
+    envKeys: ['KILO_API_KEY'],
+    baseUrl: 'https://api.kilo.ai/api/gateway',
+    defaultModel: 'kilo-auto/free',
+    defaultFallbackModels: [
+      'nvidia/nemotron-3.5-super-vl:free',
+      'cohere/north-mini-code:free',
+      'nvidia/nemotron-3.5-lightning:free',
+    ],
+    suggestedModels: [
+      'kilo-auto/free',
+      'nvidia/nemotron-3.5-super-vl:free',
+      'cohere/north-mini-code:free',
+      'nvidia/nemotron-3.5-lightning:free',
+      'baidu/ernie-5.5-flash-preview:free',
+    ],
+    speedHint: '90–220 ток/с',
+    speedScore: 230,
+    freeLimits: 'Без регистрации и без очередей: 200 запр/час на IP + умный автороутер kilo-auto/free (256K контекст)',
+    signupUrl: 'https://app.kilo.ai',
+    supportsTools: true,
+    supportsVision: true,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
   {
     id: 'ovhcloud_free',
     name: 'OVHcloud AI Endpoints EU (Без ключа)',
@@ -1457,7 +1621,7 @@ function safeWriteJsonAtomic(filePath, data) {
 }
 
 /**
- * Uninterrupted Multi-Provider Free Cloud Failover Mesh Manager (v1.7.0).
+ * Uninterrupted Multi-Provider Free Cloud Failover Mesh Manager (v1.8.0).
  * Features:
  *  - 24 curated OpenAI-compatible servers (including 3 zero-key out-of-the-box nodes)
  *  - Active "Known-Working" (заведомо рабочий) verification & Verified-First routing
@@ -1483,10 +1647,44 @@ export class CloudMeshManager {
   }
 
   _defaultNodes() {
+    const pBlock = getProviderPreset('blockrun_free');
+    const pKilo = getProviderPreset('kilo_gateway');
     const pOvh = getProviderPreset('ovhcloud_free');
     const pPol = getProviderPreset('pollinations_free');
     const pHorde = getProviderPreset('aihorde_free');
     return [
+      {
+        id: 'node_blockrun_free',
+        presetId: pBlock.id,
+        name: pBlock.name,
+        baseUrl: pBlock.baseUrl,
+        apiKey: '',
+        accountId: '',
+        model: pBlock.defaultModel,
+        fallbackModels: [...(pBlock.defaultFallbackModels || [])],
+        enabled: true,
+        priority: 80,
+        supportsTools: true,
+        supportsVision: true,
+        supportsThinking: true,
+        extraHeaders: {},
+      },
+      {
+        id: 'node_kilo_gateway',
+        presetId: pKilo.id,
+        name: pKilo.name,
+        baseUrl: pKilo.baseUrl,
+        apiKey: '',
+        accountId: '',
+        model: pKilo.defaultModel,
+        fallbackModels: [...(pKilo.defaultFallbackModels || [])],
+        enabled: true,
+        priority: 85,
+        supportsTools: true,
+        supportsVision: true,
+        supportsThinking: true,
+        extraHeaders: {},
+      },
       {
         id: 'node_ovhcloud_free',
         presetId: pOvh.id,
@@ -2002,8 +2200,8 @@ export class CloudMeshManager {
    * When `preferVerifiedWorking` is true (default), freshly verified ("заведомо рабочие")
    * healthy servers ALWAYS come ahead of unverified servers!
    */
-  selectExecutionPlan({ localConnected = false, localModelName = null } = {}) {
-    const mode = this.config.mode;
+  selectExecutionPlan({ localConnected = false, localModelName = null, forceMode = null } = {}) {
+    const mode = forceMode || this.config.mode;
     const localStep = localConnected && localModelName
       ? { kind: 'local', id: 'local_ollama', name: 'Локальная Ollama', model: localModelName, verified: true }
       : null;
@@ -2343,6 +2541,7 @@ export class CloudMeshManager {
     localClient = null,
     localConnected = false,
     localModelName = null,
+    forceMode = null,
     model,
     messages,
     tools = undefined,
@@ -2358,6 +2557,7 @@ export class CloudMeshManager {
     const plan = this.selectExecutionPlan({
       localConnected,
       localModelName: localModelName || (localConnected ? model : null),
+      forceMode,
     });
 
     if (plan.length === 0) {
@@ -2784,29 +2984,50 @@ export class CloudMeshManager {
 }
 
 /**
- * Drop-in resilient router wrapping local OllamaClient + CloudMeshManager.
+ * Drop-in resilient router wrapping local OllamaClient + CloudMeshManager + LocalTurboEngine.
  */
 export class ResilientClientRouter {
-  constructor({ cloudMesh, getLocalClient, getLocalConnected, getLocalModelName, onFailover = null }) {
+  constructor({ cloudMesh, localTurbo = null, getLocalClient, getLocalConnected, getLocalModelName, getLocalModelSize = null, onFailover = null }) {
     this.cloudMesh = cloudMesh;
+    this.localTurbo = localTurbo;
     this.getLocalClient = getLocalClient;
     this.getLocalConnected = getLocalConnected;
     this.getLocalModelName = getLocalModelName;
+    this.getLocalModelSize = getLocalModelSize;
     this.onFailover = onFailover;
     this._turnFailoverHandler = null;
+  }
+
+  setLocalTurbo(localTurbo) {
+    this.localTurbo = localTurbo || null;
   }
 
   setTurnFailoverHandler(fn) {
     this._turnFailoverHandler = typeof fn === 'function' ? fn : null;
   }
 
+  _emitFailover(ev) {
+    if (this._turnFailoverHandler) this._turnFailoverHandler(ev);
+    if (this.onFailover) this.onFailover(ev);
+  }
+
   async chatStream(params) {
     const localClient = this.getLocalClient();
     const localConnected = Boolean(this.getLocalConnected());
     const localModelName = this.getLocalModelName ? this.getLocalModelName() : params.model;
+    const localModelSize = this.getLocalModelSize ? this.getLocalModelSize() : 0;
 
     if (!this.cloudMesh || !this.cloudMesh.isCloudActive()) {
       if (!localClient) throw new Error('Локальная Ollama не подключена.');
+      if (this.localTurbo && typeof this.localTurbo.isEnabled === 'function' && this.localTurbo.isEnabled()) {
+        return await this.localTurbo.acceleratedLocalChatStream({
+          params,
+          localClient,
+          modelSizeBytes: localModelSize,
+          cloudMesh: this.cloudMesh,
+          onFailover: (ev) => this._emitFailover(ev),
+        });
+      }
       const res = await localClient.chatStream(params);
       if (res?.metrics) {
         res.metrics.provider = 'ollama';
@@ -2821,10 +3042,7 @@ export class ResilientClientRouter {
       localClient,
       localConnected,
       localModelName,
-      onFailover: (ev) => {
-        if (this._turnFailoverHandler) this._turnFailoverHandler(ev);
-        if (this.onFailover) this.onFailover(ev);
-      },
+      onFailover: (ev) => this._emitFailover(ev),
     });
   }
 

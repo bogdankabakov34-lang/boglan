@@ -37,6 +37,7 @@ import { AppStorage, exportSessionContent } from './storage.js';
 import { SystemTelemetry } from './telemetry.js';
 import { McpManager, discoverExternalMcpConfigs } from './mcp.js';
 import { CloudMeshManager, ResilientClientRouter } from './cloud-mesh.js';
+import { LocalTurboEngine } from './local-turbo.js';
 import { buildWebUiHtml } from './web-ui.js';
 
 const MAX_JSON_BODY = 75 * 1024 * 1024; // 75 MB (~50 MB file in base64)
@@ -231,9 +232,10 @@ export async function startWebServer({
   port = 3456,
   lan = false,
   bindHost = null,
-  version = '1.7.0',
+  version = '1.8.0',
   turbo = false,
   cloudMesh = null,
+  localTurbo = null,
   enableHealthMonitor = null,
   browser = null,
   imageGen = null,
@@ -266,6 +268,11 @@ export async function startWebServer({
     cloudMesh ||
     new CloudMeshManager({
       configPath: storageDir ? path.join(storageDir, 'cloud-mesh.json') : null,
+    });
+  const turboMgr =
+    localTurbo ||
+    new LocalTurboEngine({
+      configPath: storageDir ? path.join(storageDir, 'local-turbo.json') : null,
     });
   if (turbo) {
     cloudMgr.quickEnableTurbo();
@@ -373,9 +380,11 @@ export async function startWebServer({
 
   const routerClient = new ResilientClientRouter({
     cloudMesh: cloudMgr,
+    localTurbo: turboMgr,
     getLocalClient: () => client,
     getLocalConnected: () => Boolean(discovery.connected),
     getLocalModelName: () => activeModel?.name || null,
+    getLocalModelSize: () => activeModel?.size || 0,
   });
 
   const agent = new AgentEngine({
@@ -681,6 +690,146 @@ export async function startWebServer({
         const body = await readJsonBody(req);
         const out = await cloudMgr.fetchModelsForNode(body || {});
         sendJson(res, 200, out);
+        return;
+      }
+
+      // ===================== LOCAL AI TURBO ACCELERATOR (8GB RAM / 10B BOOSTER) =====================
+      if (req.method === 'GET' && pathname === '/api/turbo/status') {
+        sendJson(res, 200, {
+          ok: true,
+          turbo: turboMgr.getStatus({
+            currentModelName: activeModel?.name || '',
+            currentModelSizeBytes: activeModel?.size || 0,
+          }),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/turbo/config') {
+        const body = await readJsonBody(req);
+        turboMgr.updateConfig(body || {});
+        if (turboMgr.isEnabled() && activeModel && !agent.model?.isCloudVirtual) {
+          const opt = turboMgr.getOptimalOllamaOptions({ num_ctx: agent.numCtx }, {
+            modelName: activeModel.name,
+            modelSizeBytes: activeModel.size || 0,
+          });
+          if (opt.num_ctx && opt.num_ctx < agent.numCtx) {
+            agent.setNumCtx(opt.num_ctx);
+          }
+        }
+        sendJson(res, 200, {
+          ok: true,
+          turbo: turboMgr.getStatus({
+            currentModelName: activeModel?.name || '',
+            currentModelSizeBytes: activeModel?.size || 0,
+          }),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/turbo/apply-preset') {
+        const body = await readJsonBody(req);
+        turboMgr.applyPreset(String(body.preset || '8gb_10b_extreme'));
+        if (turboMgr.isEnabled() && activeModel && !agent.model?.isCloudVirtual) {
+          const opt = turboMgr.getOptimalOllamaOptions({ num_ctx: agent.numCtx }, {
+            modelName: activeModel.name,
+            modelSizeBytes: activeModel.size || 0,
+          });
+          if (opt.num_ctx) agent.setNumCtx(opt.num_ctx);
+        }
+        sendJson(res, 200, {
+          ok: true,
+          turbo: turboMgr.getStatus({
+            currentModelName: activeModel?.name || '',
+            currentModelSizeBytes: activeModel?.size || 0,
+          }),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/turbo/apply-env') {
+        const body = await readJsonBody(req);
+        try {
+          const applied = turboMgr.applyOllamaEnvVars({
+            persistToOs: body.persistToOs !== false,
+            scriptDir: storageDir || null,
+          });
+          sendJson(res, 200, {
+            ok: true,
+            applied,
+            turbo: turboMgr.getStatus({
+              currentModelName: activeModel?.name || '',
+              currentModelSizeBytes: activeModel?.size || 0,
+            }),
+          });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/turbo/unload-models') {
+        const out = await turboMgr.unloadAllLocalModels(client);
+        sendJson(res, 200, {
+          ok: true,
+          ...out,
+          turbo: turboMgr.getStatus({
+            currentModelName: activeModel?.name || '',
+            currentModelSizeBytes: activeModel?.size || 0,
+          }),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/turbo/benchmark') {
+        if (!client || !discovery.connected || !activeModel) {
+          sendJson(res, 400, { error: 'Локальная Ollama не подключена или модель не выбрана.' });
+          return;
+        }
+        try {
+          const result = await turboMgr.benchmarkLocalModel(client, activeModel.name, activeModel.size || 0);
+          sendJson(res, 200, {
+            ok: true,
+            benchmark: result,
+            turbo: turboMgr.getStatus({
+              currentModelName: activeModel?.name || '',
+              currentModelSizeBytes: activeModel?.size || 0,
+            }),
+          });
+        } catch (err) {
+          sendJson(res, 500, { error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/turbo/create-modelfile') {
+        if (!client || !discovery.connected || !activeModel) {
+          sendJson(res, 400, { error: 'Локальная Ollama не подключена или модель не выбрана.' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        try {
+          const created = await turboMgr.createTurboModelfile(
+            client,
+            body.baseModel || activeModel.name,
+            body.targetTag || null
+          );
+          // Refresh model list so new :turbo-8gb model appears immediately
+          try {
+            models = await client.listModels();
+          } catch {}
+          sendJson(res, 200, {
+            ok: true,
+            created,
+            models,
+            turbo: turboMgr.getStatus({
+              currentModelName: activeModel?.name || '',
+              currentModelSizeBytes: activeModel?.size || 0,
+            }),
+          });
+        } catch (err) {
+          sendJson(res, 500, { error: err.message });
+        }
         return;
       }
 
@@ -1366,6 +1515,10 @@ export async function startWebServer({
           voice: voiceMgr.config,
           mcp: mcpMgr.getStatus(),
           cloud: cloudMgr.getStatus(),
+          localTurbo: turboMgr.getStatus({
+            currentModelName: activeModel?.name || '',
+            currentModelSizeBytes: activeModel?.size || 0,
+          }),
           canServe: cloudMgr.canServe(discovery.connected, activeModel),
         });
         return;

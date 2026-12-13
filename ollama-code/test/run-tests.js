@@ -4468,6 +4468,328 @@ describe('24. Expanded 24-Server Cluster & Verified-Working Active Failover (v1.
   });
 });
 
+// =====================================================================
+// SUITE 25: v1.8.0 Local AI Turbo Accelerator (8GB RAM / 10B Booster) & 30-Server Catalog
+// =====================================================================
+describe('25. Local AI Turbo Accelerator (R5 7430U / 8GB / 10B) & 30-Server Pool', () => {
+  it('ships 30 curated providers including BlockRun/Kilo keyless + OpenTyphoon/DreamPrompting/Vaaya/Requesty', async () => {
+    const {
+      FREE_PROVIDER_PRESETS,
+      CloudMeshManager,
+      resolveOpenAiEndpoint,
+    } = await import('../src/cloud-mesh.js');
+    assert.ok(FREE_PROVIDER_PRESETS.length >= 30, `Expected >=30 presets, got ${FREE_PROVIDER_PRESETS.length}`);
+    const ids = new Set(FREE_PROVIDER_PRESETS.map((p) => p.id));
+    for (const id of ['blockrun_free', 'kilo_gateway', 'opentyphoon', 'dreamprompting', 'vaaya', 'requesty', 'groq', 'gemini', 'nvidia_nim']) {
+      assert.ok(ids.has(id), `Missing preset: ${id}`);
+    }
+    assert.equal(
+      resolveOpenAiEndpoint('https://api.kilo.ai/api/gateway', '/chat/completions'),
+      'https://api.kilo.ai/api/gateway/chat/completions'
+    );
+    assert.equal(
+      resolveOpenAiEndpoint('https://blockrun.ai/api/v1', '/chat/completions'),
+      'https://blockrun.ai/api/v1/chat/completions'
+    );
+    const gemini = FREE_PROVIDER_PRESETS.find((p) => p.id === 'gemini');
+    assert.equal(gemini.defaultModel, 'gemini-3.6-flash');
+
+    const tmp = await makeTempDir('oc-v180-mesh-');
+    try {
+      const mesh = new CloudMeshManager({ configPath: path.join(tmp, 'mesh.json') });
+      const st = mesh.getStatus();
+      assert.equal(st.nodes.length, 5);
+      assert.equal(st.nodes[0].presetId, 'blockrun_free');
+      assert.equal(st.nodes[1].presetId, 'kilo_gateway');
+      assert.equal(st.readyCount, 5);
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('profiles Ryzen 5 7430U + 8GB RAM accurately, computes Anti-SWAP RAM fit, redacts secrets, and creates launcher scripts', async () => {
+    const {
+      detectHardwareProfile,
+      estimateRamFit,
+      maskSensitiveText,
+      LocalTurboEngine,
+    } = await import('../src/local-turbo.js');
+
+    const r5Host = {
+      platform: 'win32',
+      arch: 'x64',
+      cpuModel: 'AMD Ryzen 5 7430U with Radeon Graphics',
+      logicalCores: 12,
+      totalRamBytes: 8 * (1024 ** 3),
+      freeRamBytes: 4.9 * (1024 ** 3),
+    };
+    const hw = detectHardwareProfile(r5Host);
+    assert.equal(hw.physicalCores, 6);
+    assert.equal(hw.recommendedThreads, 6);
+    assert.equal(hw.isAmdApu, true);
+    assert.equal(hw.supportsVulkanIgupHint, true);
+    assert.equal(hw.ramTier, 'ultra_low_ram');
+    assert.equal(hw.recommendedKvCache, 'q4_0');
+    assert.equal(hw.recommendedNumCtx, 2048);
+    assert.equal(hw.recommendedNumBatch, 256);
+
+    // Heavy 6.6 GB Q4 12B model MUST trigger swap_risk on 8 GB Windows
+    const heavyFit = estimateRamFit({
+      hw,
+      modelName: 'mistral-nemo:12b-q4_K_M',
+      modelSizeBytes: Math.round(6.6 * (1024 ** 3)),
+      numCtx: 4096,
+      kvCacheType: 'f16',
+      numParallel: 4,
+    });
+    assert.equal(heavyFit.status, 'swap_risk');
+
+    // Optimized 4.3 GB IQ3_XXS/Q2_K 12B model with q4_0 KV + num_parallel=1 + ctx=2048 fits without swap!
+    const fastFit = estimateRamFit({
+      hw,
+      modelName: 'mistral-nemo:12b-instruct-2407-q2_K',
+      modelSizeBytes: Math.round(4.3 * (1024 ** 3)),
+      numCtx: 2048,
+      kvCacheType: 'q4_0',
+      numParallel: 1,
+      numBatch: 256,
+    });
+    assert.notEqual(fastFit.status, 'swap_risk');
+    assert.ok(fastFit.savedRamGb >= 1.5, `Expected >=1.5 GB KV savings, got ${fastFit.savedRamGb}`);
+
+    // Privacy secret masking before cloud offload
+    const masked = maskSensitiveText('Key sk-secret1234567890abcdef and ghp_AbCdEfGhIjKlMnOpQrStUvWxYz and password=MySecretPass99');
+    assert.equal(masked.includes('sk-secret1234567890abcdef'), false);
+    assert.equal(masked.includes('ghp_AbCdEfGhIjKlMnOpQrStUvWxYz'), false);
+    assert.equal(masked.includes('MySecretPass99'), false);
+    assert.ok(masked.includes('[REDACTED_KEY]'));
+
+    const tmp = await makeTempDir('oc-v180-turbo-');
+    try {
+      const turbo = new LocalTurboEngine({ configPath: path.join(tmp, 'turbo.json'), hwOverride: r5Host });
+      assert.equal(turbo.isEnabled(), true, 'Auto-enables on <=8GB RAM hosts');
+      turbo.applyPreset('8gb_10b_extreme');
+      turbo.updateConfig({ enableVulkan: true });
+
+      const opts = turbo.getOptimalOllamaOptions({ num_ctx: 8192 }, { modelName: 'mistral-nemo:12b-q2_K' });
+      assert.equal(opts.num_thread, 6);
+      assert.equal(opts.num_ctx, 2048);
+      assert.equal(opts.num_batch, 256);
+      assert.equal(opts.use_mmap, true);
+      assert.equal(opts.use_mlock, false);
+      assert.equal(opts.low_vram, true);
+
+      const envRes = turbo.applyOllamaEnvVars({ persistToOs: false, scriptDir: tmp });
+      assert.equal(envRes.ok, true);
+      assert.equal(envRes.env.OLLAMA_FLASH_ATTENTION, '1');
+      assert.equal(envRes.env.OLLAMA_KV_CACHE_TYPE, 'q4_0');
+      assert.equal(envRes.env.OLLAMA_NUM_PARALLEL, '1');
+      assert.equal(envRes.env.OLLAMA_VULKAN, '1');
+      const batText = await fsp.readFile(envRes.batPath, 'utf8');
+      assert.ok(batText.includes('set OLLAMA_KV_CACHE_TYPE=q4_0'));
+      assert.ok(batText.includes('set OLLAMA_VULKAN=1'));
+      assert.ok(fs.existsSync(envRes.shPath));
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('accelerates local 10B via Cloud Context Compression, Draft-Refine, Auto-Burst, Pre-Unload & REST API', async () => {
+    const { CloudMeshManager, CLOUD_MODES, ResilientClientRouter } = await import('../src/cloud-mesh.js');
+    const { LocalTurboEngine, TURBO_ACCELERATOR_MODES } = await import('../src/local-turbo.js');
+
+    const tmp = await makeTempDir('oc-v180-e2e-');
+    let cloudCalls = 0;
+    let lastCloudPrompt = '';
+
+    // Mock ultra-fast cloud server (simulating BlockRun / Kilo / Groq)
+    const mockCloud = http.createServer((req, res) => {
+      if (req.url.endsWith('/models')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ data: [{ id: 'fast-cloud' }] }));
+        return;
+      }
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        cloudCalls++;
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        lastCloudPrompt = JSON.stringify(body.messages || []);
+        const isCompress = /компрессор контекста/i.test(lastCloudPrompt);
+        const text = isCompress
+          ? 'Сводка: проект app.js, рефакторинг завершён, исправлен баг с памятью.'
+          : 'Быстрый черновик решения от облачного сервера.';
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`);
+        res.write('data: [DONE]\n\n');
+        res.end();
+      });
+    });
+    await new Promise((r) => mockCloud.listen(0, '127.0.0.1', r));
+    const cloudBase = `http://127.0.0.1:${mockCloud.address().port}/v1`;
+
+    // Mock local Ollama client recording tuned options, compressed messages & unloads
+    const unloadedModels = [];
+    const localCalls = [];
+    const fakeLocalClient = {
+      async listRunningModels() {
+        return [{ name: 'old-heavy-model:8b' }];
+      },
+      async unloadModel(name) {
+        unloadedModels.push(name);
+        return { ok: true };
+      },
+      async chatStream(p) {
+        localCalls.push(p);
+        if (p.onToken) p.onToken('Финальный ответ локальной 10B модели!');
+        return {
+          content: 'Финальный ответ локальной 10B модели!',
+          thinking: '',
+          toolCalls: [],
+          metrics: { tokPerSec: 12.5, promptTokPerSec: 48.0, evalCount: 24, ttftMs: 420 },
+        };
+      },
+      destroy() {},
+    };
+
+    const r5Host = {
+      platform: 'win32',
+      arch: 'x64',
+      cpuModel: 'AMD Ryzen 5 7430U with Radeon Graphics',
+      logicalCores: 12,
+      totalRamBytes: 8 * (1024 ** 3),
+      freeRamBytes: 4.8 * (1024 ** 3),
+    };
+
+    const mesh = new CloudMeshManager({ configPath: path.join(tmp, 'mesh.json') });
+    mesh.updateConfig({
+      mode: CLOUD_MODES.LOCAL_ONLY, // Local model active, cloud acts as TURBO ACCELERATOR!
+      nodes: [
+        { id: 'c1', presetId: 'custom_openai', name: 'MockFastCloud', baseUrl: cloudBase, model: 'fast-cloud', enabled: true, priority: 10 },
+      ],
+    });
+    const turbo = new LocalTurboEngine({ configPath: path.join(tmp, 'turbo.json'), hwOverride: r5Host });
+    turbo.applyPreset('8gb_10b_extreme');
+    turbo.updateConfig({ compressThresholdTokens: 500 });
+
+    const router = new ResilientClientRouter({
+      cloudMesh: mesh,
+      localTurbo: turbo,
+      getLocalClient: () => fakeLocalClient,
+      getLocalConnected: () => true,
+      getLocalModelName: () => 'mistral-nemo:12b-q2_K',
+      getLocalModelSize: () => Math.round(4.5 * (1024 ** 3)),
+    });
+
+    const notices = [];
+    router.setTurnFailoverHandler((ev) => notices.push(ev));
+
+    // Build a huge 8,000+ char history containing a secret key that must be masked before compression
+    const longHistory = [
+      { role: 'system', content: 'Ты локальный AI кодер.' },
+      { role: 'user', content: 'Вот большой лог проекта app.js с ключом sk-live1234567890abcdef123456: ' + 'строка лога данных '.repeat(220) },
+      { role: 'assistant', content: 'Проанализировал файл app.js: ' + 'подробный разбор модуля '.repeat(180) },
+      { role: 'user', content: 'Теперь кратко исправь баг.' },
+    ];
+
+    try {
+      // 1. HYBRID_OFFLOAD -> Cloud compresses long history (<1s), unloads old model, runs tuned local 10B
+      const r1 = await router.chatStream({
+        model: 'mistral-nemo:12b-q2_K',
+        messages: longHistory,
+        options: { num_ctx: 8192 },
+      });
+      assert.equal(r1.content, 'Финальный ответ локальной 10B модели!');
+      assert.equal(cloudCalls, 1);
+      assert.equal(lastCloudPrompt.includes('sk-live1234567890abcdef123456'), false, 'Secret must be redacted before cloud compression');
+      assert.deepEqual(unloadedModels, ['old-heavy-model:8b']);
+      assert.equal(localCalls[0].options.num_thread, 6);
+      assert.equal(localCalls[0].options.num_ctx, 2048);
+      assert.equal(localCalls[0].options.num_batch, 256);
+      assert.ok(r1.metrics.localTurbo.compressedTokensSaved > 400);
+      assert.ok(notices.some((n) => n.action === 'cloud_compress'));
+
+      // 2. DRAFT_REFINE -> Cloud streams draft, local 10B receives draft and refines
+      turbo.updateConfig({ acceleratorMode: TURBO_ACCELERATOR_MODES.DRAFT_REFINE });
+      const r2 = await router.chatStream({
+        model: 'mistral-nemo:12b-q2_K',
+        messages: [{ role: 'user', content: 'Как ускорить цикл в JS?' }],
+        options: { num_ctx: 4096 },
+      });
+      assert.equal(r2.metrics.localTurbo.draftAssisted, true);
+      assert.ok(JSON.stringify(localCalls[1].messages).includes('Быстрый черновик решения'));
+
+      // 3. AUTO_BURST -> Monster prompt bursts to cloud directly
+      turbo.updateConfig({ acceleratorMode: TURBO_ACCELERATOR_MODES.AUTO_BURST, burstThresholdTokens: 500 });
+      const r3 = await router.chatStream({
+        model: 'mistral-nemo:12b-q2_K',
+        messages: longHistory,
+        options: { num_ctx: 4096 },
+      });
+      assert.equal(r3.metrics.localTurboAction, 'auto_burst');
+      assert.equal(turbo.stats.autoBurstsCount, 1);
+
+      // 4. Web Server /api/turbo/* REST endpoints + Web UI / Android HTML verification
+      const web = await startWebServer({
+        workspaceDir: tmp,
+        explicitHost: 'http://127.0.0.1:1',
+        permMode: PERMISSION_MODES.FULL_COMPUTER,
+        port: 0,
+        localTurbo: turbo,
+        storageDir: path.join(tmp, 'ws'),
+      });
+      try {
+        const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+        const stRes = await (await fetch(`${web.url}/api/turbo/status`, { headers })).json();
+        assert.equal(stRes.ok, true);
+        assert.equal(stRes.turbo.hardware.physicalCores, 6);
+        assert.ok(stRes.turbo.recommendedModels.length >= 6);
+        assert.ok(stRes.turbo.distributedGuides.length >= 3);
+
+        const preRes = await (await fetch(`${web.url}/api/turbo/apply-preset`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ preset: '8gb_10b_extreme' }),
+        })).json();
+        assert.equal(preRes.ok, true);
+        assert.equal(preRes.turbo.config.kvCacheType, 'q4_0');
+
+        const envApi = await (await fetch(`${web.url}/api/turbo/apply-env`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ persistToOs: false }),
+        })).json();
+        assert.equal(envApi.ok, true);
+        assert.equal(envApi.applied.env.OLLAMA_FLASH_ATTENTION, '1');
+      } finally {
+        await web.close();
+      }
+
+      // 5. Verify Web UI & Android HTML syntax + all new v1.8.0 DOM IDs
+      const webHtml = buildWebUiHtml({ sessionToken: 't', version: '1.8.0' });
+      for (const id of ['cloudPaneBoost', 'btnTurboPreset8gb', 'btnTurboApplyEnv', 'btnTurboBench', 'btnTurboCreateModelfile', 'turboVulkanChk', 'turboRecModelsList']) {
+        assert.ok(webHtml.includes(`id="${id}"`), `Missing Web UI DOM ID: ${id}`);
+      }
+      const wm = webHtml.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(wm);
+      assert.doesNotThrow(() => new Function(wm[1]));
+
+      const andHtml = fs.readFileSync(path.join(process.cwd(), 'android', 'assets', 'index.html'), 'utf8');
+      assert.ok(andHtml.includes('blockrun_free'));
+      assert.ok(andHtml.includes('kilo_gateway'));
+      assert.ok(andHtml.includes('opentyphoon'));
+      const am = andHtml.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(am);
+      assert.doesNotThrow(() => new Function(am[1]));
+    } finally {
+      if (typeof mockCloud.closeAllConnections === 'function') mockCloud.closeAllConnections();
+      await new Promise((r) => mockCloud.close(r));
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+
 
 
 
