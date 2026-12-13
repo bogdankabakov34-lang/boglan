@@ -363,12 +363,112 @@ export function buildSystemPrompt({
  *   and execute filesystem actions reliably instead of hallucinating "Готово!".
  * - Non-tool models & `fast` mode use our ultra-light Tag Protocol with concrete examples.
  */
-export function chooseProtocol({ requested = 'auto', mode = 'agent', model = null } = {}) {
+export function chooseProtocol({ requested = 'auto', mode = 'agent', model = null, lowRam = false } = {}) {
   if (mode === 'chat') return 'none';
   if (requested === 'tag' || requested === 'native') return requested;
   if (mode === 'fast') return 'tag';
+  // On <=8GB RAM / low-RAM local models, NATIVE_TOOLS adds ~1,850 tokens of JSON schemas per request
+  // (taking 2-3 minutes of CPU prompt-eval and overflowing num_ctx=2048). Use compact 285-token Tag protocol!
+  if (lowRam && !model?.isCloudVirtual) return 'tag';
   if (model && model.supportsTools) return 'native';
   return 'tag';
+}
+
+/**
+ * Detect pure conversational / greeting / Q&A inputs that need ZERO tool schemas.
+ * Bypassing the 1,850-token NATIVE_TOOLS payload on messages like "привет." cuts
+ * local CPU prompt-eval time from 2-4 minutes down to 1-4 seconds!
+ */
+export function isCasualConversationInput(userInput) {
+  if (!userInput || typeof userInput !== 'string') return false;
+  const raw = userInput.trim();
+  if (!raw || raw.length > 220) return false;
+  if (detectActionIntent(raw)) return false;
+
+  // Anything referencing paths, URLs, file extensions, @mentions, code blocks, or system/MCP keywords is NOT casual
+  if (
+    /[\\/@`]|https?:\/\/|```/.test(raw) ||
+    /\.[a-z0-9]{1,5}\b/i.test(raw) ||
+    /(файл|папк|каталог|директор|диск|скрипт|код|проект|терминал|консол|команд|браузер|сайт|гит|git|github|репозитор|mcp|obsidian|рабоч\w*\s+стол|памят|скриншот|картинк|изображен|нарисуй|сгенерируй\s+фото|file|folder|dir|code|script|command|shell|browser|repo|image|draw)/i.test(
+      raw
+    )
+  ) {
+    return false;
+  }
+
+  const lower = raw.toLowerCase().replace(/[!?.…,;:\s]+$/g, '').trim();
+  // Explicit greetings, acknowledgments, and short small-talk
+  if (
+    /^(привет|приветик|прив|здравствуй|здравствуйте|здарова|здаров|хай|хей|ку|салют|йо|добрый\s+(?:день|вечер|утро)|доброе\s+утро|доброй\s+ночи|hi|hello|hey|yo|sup|good\s+(?:morning|afternoon|evening)|спасибо|спс|благодарю|thanks|thank\s+you|ок|окей|ok|okay|понял|понятно|ясно|да|нет|ага|угу|пока|до\s+свидания|bye|тест|проверка|test|ping|как\s+дела|как\s+ты|что\s+нового|кто\s+ты|что\s+ты\s+умеешь|как\s+тебя\s+зовут)(?:[\s,!?.]+(?:как\s+дела|как\s+ты|бро|дружище|друг|чат|бот|ии|ai))?$/i.test(
+      lower
+    )
+  ) {
+    return true;
+  }
+
+  // Short plain-text conversational questions with no action/file/tool markers
+  if (raw.length <= 120 && !/\b(exec|eval|bash|powershell|cmd|npm|node|python|pip|curl|wget|docker)\b/i.test(raw)) {
+    return true;
+  }
+
+  return false;
+}
+
+const HEAVY_DOMAIN_TOOL_PATTERNS = {
+  browser:
+    /(https?:\/\/|\.(?:com|ru|org|net|io|dev|ai|рф)\b|браузер|сайт|страниц|интернет|гугл|погугл|загугл|youtube|яндекс|поиск\s+в\s+сети|кликни|скриншот|вкладк|куки|browser|website|webpage|google|search\s+online|screenshot|click|navigate|http)/i,
+  github:
+    /(github|гитхаб|\bgit\b|гит|репозитор|коммит|ветк|пулл|ишью|релиз|actions|\bpr\b|\bissue\b|commit|branch|push|pull|clone|merge|repo)/i,
+  memory:
+    /(запомни|памят|забудь|предпочтен|remember|memory|forget|recall)/i,
+  mcp:
+    /(mcp|obsidian|обсидиан|заметк|диски|разделы|процесс|железо|датчик|реестр|служб|pc-full|pc-fs|vault|note|plugin|server)/i,
+};
+
+/**
+ * Dynamic intent-based tool-subset selector (keeps ALL 14 tools available without deleting any,
+ * while trimming up to ~918 tokens of unused heavy schemas like browser/github/mcp/memory on local CPU turns).
+ */
+export function selectRelevantNativeTools(
+  userInput = '',
+  allTools = NATIVE_TOOLS,
+  { history = [], isCloudVirtual = false, includeAll = false } = {}
+) {
+  if (!Array.isArray(allTools) || allTools.length === 0) return allTools;
+  if (includeAll || isCloudVirtual) return allTools;
+
+  const recentContext = [
+    String(userInput || ''),
+    ...(Array.isArray(history)
+      ? history
+          .slice(-4)
+          .map((m) => (typeof m?.content === 'string' ? m.content.slice(0, 400) : ''))
+      : []),
+  ].join('\n');
+
+  const keepHeavy = new Set();
+  for (const [toolName, re] of Object.entries(HEAVY_DOMAIN_TOOL_PATTERNS)) {
+    if (re.test(recentContext)) {
+      keepHeavy.add(toolName);
+    }
+  }
+  // Also keep any heavy tool already called in recent history so multi-step loops stay consistent
+  if (Array.isArray(history)) {
+    for (const m of history.slice(-6)) {
+      if (Array.isArray(m?.tool_calls)) {
+        for (const tc of m.tool_calls) {
+          const n = tc?.function?.name || tc?.name;
+          if (n && n in HEAVY_DOMAIN_TOOL_PATTERNS) keepHeavy.add(n);
+        }
+      }
+    }
+  }
+
+  return allTools.filter((t) => {
+    const name = t?.function?.name;
+    if (!name || !(name in HEAVY_DOMAIN_TOOL_PATTERNS)) return true;
+    return keepHeavy.has(name);
+  });
 }
 
 /**

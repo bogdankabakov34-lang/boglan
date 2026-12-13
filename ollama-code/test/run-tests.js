@@ -37,7 +37,9 @@ import {
   chooseProtocol,
   detectActionIntent,
   extractFallbackToolCalls,
+  isCasualConversationInput,
   normalizeNativeToolCalls,
+  selectRelevantNativeTools,
 } from '../src/protocol.js';
 import { BrowserController, buildSearchUrl, normalizeUrl } from '../src/browser.js';
 import { ContextManager, estimateTokens } from '../src/context.js';
@@ -4784,6 +4786,245 @@ describe('25. Local AI Turbo Accelerator (R5 7430U / 8GB / 10B) & 30-Server Pool
     } finally {
       if (typeof mockCloud.closeAllConnections === 'function') mockCloud.closeAllConnections();
       await new Promise((r) => mockCloud.close(r));
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+// ============================================================================
+// SUITE 26: v1.8.1 Instant First-Token, Dynamic Tool Subset, Zero-Reload & Live Diagnostics
+// ============================================================================
+describe('v1.8.1 Instant First-Token, Dynamic Tool Subset, Zero-Reload & Live Diagnostics', () => {
+  it('detects casual greetings, chooses compact tag protocol on lowRam, skips 1850-tok NATIVE_TOOLS on привет., dynamically subsets heavy tools, compacts low-RAM tool outputs, deduplicates full warmup options & exposes /api/turbo/diagnose + /full-boost', async () => {
+    // 1. Casual greeting detector
+    assert.equal(isCasualConversationInput('привет.'), true);
+    assert.equal(isCasualConversationInput('Привет! Как дела?'), true);
+    assert.equal(isCasualConversationInput('hello!'), true);
+    assert.equal(isCasualConversationInput('спасибо'), true);
+    assert.equal(isCasualConversationInput('создай файл app.js'), false);
+    assert.equal(isCasualConversationInput('открой youtube.com'), false);
+    assert.equal(isCasualConversationInput('почини баг в src/agent.js'), false);
+
+    // 2. Low-RAM auto protocol chooses compact ~294-token 'tag' instead of ~1850-token 'native'
+    const qwen7b = { name: 'huihui_ai/qwen2.5-coder-abliterate:7b', parameterCountB: 7, supportsTools: true, isCloudVirtual: false };
+    assert.equal(chooseProtocol({ requested: 'auto', mode: 'agent', model: qwen7b, lowRam: true }), 'tag');
+    assert.equal(chooseProtocol({ requested: 'auto', mode: 'agent', model: qwen7b, lowRam: false }), 'native');
+    assert.equal(chooseProtocol({ requested: 'native', mode: 'agent', model: qwen7b, lowRam: true }), 'native');
+
+    // 2b. Dynamic intent-based NATIVE_TOOLS subset (zero tools deleted — just trims unused heavy schemas!)
+    const fileTools = selectRelevantNativeTools('создай файл app.js');
+    assert.equal(fileTools.length, 10, 'File turn should keep 10 core tools and skip 4 unused heavy schemas (~918 tokens saved)');
+    const webTools = selectRelevantNativeTools('открой сайт https://example.com и сделай скриншот');
+    assert.ok(webTools.some((t) => t.function.name === 'browser'));
+    assert.ok(!webTools.some((t) => t.function.name === 'github'));
+    const gitTools = selectRelevantNativeTools('покажи git status и сделай коммит в github');
+    assert.ok(gitTools.some((t) => t.function.name === 'github'));
+    const cloudTools = selectRelevantNativeTools('создай файл app.js', undefined, { isCloudVirtual: true });
+    assert.equal(cloudTools.length, 14, 'Cloud models keep all 14 tools');
+
+    // 3. AgentEngine KV-Cache-Aware Casual Fast-Path:
+    //    - Fresh "привет." sends ZERO tools + tiny ~30-token system prompt + num_predict=384
+    //    - Follow-up coding request restores filtered tools + full agent prompt
+    //    - Subsequent casual "спасибо" after tool history PRESERVES cached agent system prompt for 100% KV-cache hit!
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-fastpath-'));
+    try {
+      const captured = [];
+      let callNum = 0;
+      const fakeClient = {
+        async chatStream(params) {
+          callNum++;
+          captured.push({
+            tools: params.tools,
+            sysLen: (params.messages?.[0]?.content || '').length,
+            sys: params.messages?.[0]?.content || '',
+            numPredict: params.options?.num_predict,
+          });
+          if (callNum === 2) {
+            return {
+              content: '',
+              thinking: '',
+              toolCalls: [{ id: 'tc1', name: 'write_file', args: { path: 'demo.js', content: 'console.log(1);\n' } }],
+              metrics: { evalCount: 12, tokPerSec: 12, ttftMs: 120 },
+            };
+          }
+          params.onToken?.('Готово!');
+          return {
+            content: 'Готово!',
+            thinking: '',
+            toolCalls: [],
+            metrics: { evalCount: 5, tokPerSec: 12, ttftMs: 120 },
+          };
+        },
+      };
+      const perms = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.FULL_COMPUTER });
+      const tools = new ToolExecutor({ permissions: perms, undo: new UndoManager() });
+      const ctx = new ContextManager({ numCtx: 2048 });
+
+      const agent = new AgentEngine({
+        client: fakeClient,
+        permissions: perms,
+        tools,
+        context: ctx,
+        model: qwen7b,
+        mode: 'agent',
+        requestedProtocol: 'auto',
+        numCtx: 2048,
+        lowRam: false,
+      });
+      assert.equal(agent.activeProtocol, 'native');
+
+      await agent.runTurn('привет.', { onText: () => {} });
+      assert.equal(captured[0].tools, undefined, 'Casual greeting must NOT attach 14 NATIVE_TOOLS schemas');
+      assert.ok(captured[0].sysLen < 220, `Expected ultra-compact chat prompt (<220 chars), got ${captured[0].sysLen}`);
+      assert.equal(captured[0].numPredict, 384);
+
+      // Follow-up real coding request restores core tools & full agent prompt
+      await agent.runTurn('создай файл demo.js с console.log(1)', { onText: () => {} });
+      assert.ok(Array.isArray(captured[1].tools) && captured[1].tools.length === 10, 'Coding turn gets 10 core tools');
+      assert.ok(captured[1].sysLen > 300, 'Action turn must include full agent system prompt');
+
+      // Mid-agent casual "спасибо" keeps cached agent system prompt prefix (100% KV-cache hit!)
+      const beforeThx = captured.length;
+      await agent.runTurn('спасибо', { onText: () => {} });
+      assert.equal(captured[beforeThx].tools, undefined);
+      assert.equal(captured[beforeThx].sys, captured[1].sys, 'Mid-agent casual turn must preserve system prompt prefix for KV-cache reuse');
+
+      // 4. OllamaClient.warmupModel accepts full Turbo options object & caches by serialized signature
+      const warmupPayloads = [];
+      const mockSrv = http.createServer((req, res) => {
+        let body = '';
+        req.on('data', (c) => (body += c));
+        req.on('end', () => {
+          warmupPayloads.push(JSON.parse(body));
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ done: true }));
+        });
+      });
+      await new Promise((r) => mockSrv.listen(0, '127.0.0.1', r));
+      const port = mockSrv.address().port;
+      try {
+        const oc = new OllamaClient(`http://127.0.0.1:${port}`);
+        const turboOpts = { num_ctx: 2048, num_thread: 6, num_batch: 256, use_mmap: true, use_mlock: false, low_vram: true };
+        const w1 = await oc.warmupModel(qwen7b.name, turboOpts, '3m');
+        assert.equal(w1.ok, true);
+        assert.equal(w1.cached, false);
+        assert.deepEqual(warmupPayloads[0].options, turboOpts);
+        assert.equal(warmupPayloads[0].keep_alive, '3m');
+
+        const w2 = await oc.warmupModel(qwen7b.name, { ...turboOpts }, '3m');
+        assert.equal(w2.cached, true);
+        assert.equal(warmupPayloads.length, 1);
+
+        const w3 = await oc.warmupModel(qwen7b.name, { ...turboOpts, num_ctx: 4096 }, '3m');
+        assert.equal(w3.cached, false);
+        assert.equal(warmupPayloads.length, 2);
+        oc.destroy();
+      } finally {
+        await new Promise((r) => mockSrv.close(r));
+      }
+
+      // 5. LocalTurboEngine: draft skips greetings, offline tool compaction shrinks bloat, live diagnostics catches issues, Windows .bat uses AboveNormal
+      const { LocalTurboEngine } = await import('../src/local-turbo.js');
+      let cloudCalls = 0;
+      const turbo = new LocalTurboEngine({
+        configPath: path.join(tmp, 'local-turbo.json'),
+        hwOverride: {
+          cpuModel: 'AMD Ryzen 5 7430U',
+          logicalCores: 12,
+          physicalCores: 6,
+          totalRamBytes: 8 * 1024 ** 3,
+          freeRamBytes: Math.round(0.9 * 1024 ** 3),
+          gpuVendor: 'amd_igpu',
+        },
+      });
+      const fakeMesh = {
+        config: { mode: 'turbo_failover' },
+        getEnabledNodes: () => [{ id: 'n1', enabled: true }],
+        async chatStream() {
+          cloudCalls++;
+          return { content: 'draft' };
+        },
+      };
+      const skipped = await turbo.generateCloudDraft([{ role: 'user', content: 'привет.' }], { cloudMesh: fakeMesh });
+      assert.equal(skipped, null);
+      assert.equal(cloudCalls, 0);
+
+      // Offline low-RAM tool output compaction
+      const bigToolOut = 'A'.repeat(4500);
+      const compactRes = turbo.compactMessagesForLowRam(
+        [
+          { role: 'system', content: 'sys' },
+          { role: 'tool', content: bigToolOut },
+          { role: 'assistant', content: 'ok' },
+          { role: 'user', content: 'next' },
+        ],
+        1600
+      );
+      assert.ok(compactRes.savedTokens > 700, `Expected >700 saved tokens, got ${compactRes.savedTokens}`);
+      assert.ok(compactRes.messages[1].content.includes('сжато'));
+
+      // Live diagnostics catches multi-model bloat + SSD swap + AMD Vulkan tip + oversized ctx
+      const fakeOllama = {
+        async listRunningModels() {
+          return [
+            { name: 'qwen2.5-coder:7b', size: 4.7 * 1024 ** 3, size_vram: 0, context_length: 4096 },
+            { name: 'llama3.2:3b', size: 2.0 * 1024 ** 3, size_vram: 0, context_length: 4096 },
+          ];
+        },
+      };
+      const diag = await turbo.diagnoseLiveOllama(fakeOllama, { name: 'qwen2.5-coder:7b', size: 4.7 * 1024 ** 3 });
+      assert.equal(diag.health, 'critical');
+      assert.ok(diag.findings.some((f) => f.code === 'multi_models_loaded'));
+      assert.ok(diag.findings.some((f) => f.code === 'active_ssd_swap'));
+      assert.ok(diag.findings.some((f) => f.code === 'amd_vulkan_available'));
+      assert.ok(diag.findings.some((f) => f.code === 'oversized_ctx'));
+
+      // Windows launcher script uses AboveNormal priority & kills ollama app.exe
+      const appliedEnv = turbo.applyOllamaEnvVars({ persistToOs: false, scriptDir: tmp });
+      assert.equal(appliedEnv.env.OLLAMA_LOAD_TIMEOUT, '5m');
+      assert.equal(appliedEnv.env.OLLAMA_SCHED_SPREAD, '0');
+      const batTxt = fs.readFileSync(appliedEnv.batPath, 'utf8');
+      assert.ok(batTxt.includes('/ABOVENORMAL'));
+      assert.ok(batTxt.includes('ollama app.exe'));
+
+      // 6. Web Server GET /api/turbo/diagnose & POST /api/turbo/full-boost
+      const web = await startWebServer({
+        workspaceDir: tmp,
+        explicitHost: 'http://127.0.0.1:1',
+        permMode: PERMISSION_MODES.FULL_COMPUTER,
+        port: 0,
+        localTurbo: turbo,
+        storageDir: path.join(tmp, 'ws'),
+      });
+      try {
+        const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+        const dRes = await (await fetch(`${web.url}/api/turbo/diagnose`, { headers })).json();
+        assert.equal(dRes.ok, true);
+        assert.ok(Array.isArray(dRes.diagnosis.findings));
+
+        const fbRes = await (await fetch(`${web.url}/api/turbo/full-boost`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ persistToOs: false, restartOllama: false }),
+        })).json();
+        assert.equal(fbRes.ok, true);
+        assert.equal(fbRes.applied.env.OLLAMA_FLASH_ATTENTION, '1');
+        assert.equal(fbRes.turbo.config.enableVulkan, true, 'full-boost auto-enables Vulkan on AMD iGPU');
+      } finally {
+        await web.close();
+      }
+
+      // 7. Web UI JS compiles cleanly with live prepTimer, 1-click Full Boost & Diagnose buttons
+      const html = buildWebUiHtml({ sessionToken: 't', version: '1.8.1' });
+      for (const id of ['btnTurboFullBoost', 'btnTurboDiagnose', 'turboDiagBox', 'btnTurboApplyEnv']) {
+        assert.ok(html.includes(`id="${id}"`), `Missing v1.8.1 DOM ID: ${id}`);
+      }
+      assert.ok(html.includes('Оптимизировать и перезапустить Ollama'));
+      assert.ok(html.includes('restartOllama: true'));
+      const m = html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(m);
+      assert.doesNotThrow(() => new Function(m[1]));
+    } finally {
       await fsp.rm(tmp, { recursive: true, force: true });
     }
   });

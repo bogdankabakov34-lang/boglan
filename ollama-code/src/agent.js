@@ -5,7 +5,9 @@ import {
   chooseProtocol,
   detectActionIntent,
   extractFallbackToolCalls,
+  isCasualConversationInput,
   normalizeNativeToolCalls,
+  selectRelevantNativeTools,
 } from './protocol.js';
 import {
   buildAttachmentPayload,
@@ -176,6 +178,7 @@ export class AgentEngine {
     storage = null,
     persona = null,
     generationOptions = null,
+    lowRam = false,
   }) {
     this.client = client;
     this.permissions = permissions;
@@ -190,6 +193,7 @@ export class AgentEngine {
     this.autoResetOnLoop = autoResetOnLoop !== false;
     this.storage = storage;
     this.persona = persona || (storage ? storage.getActivePersona() : null);
+    this.lowRam = Boolean(lowRam);
     this.generationOptions = {
       temperature: null, // null = inherit persona / mode default
       topP: null,
@@ -197,7 +201,12 @@ export class AgentEngine {
       seed: null,
       ...(generationOptions || {}),
     };
-    this.activeProtocol = chooseProtocol({ requested: requestedProtocol, mode, model });
+    this.activeProtocol = chooseProtocol({ requested: requestedProtocol, mode, model, lowRam: this.lowRam });
+    this._syncSystemPrompt();
+  }
+
+  setLowRam(flag) {
+    this.lowRam = Boolean(flag);
     this._syncSystemPrompt();
   }
 
@@ -206,6 +215,7 @@ export class AgentEngine {
       requested: this.requestedProtocol,
       mode: this.mode,
       model: this.model,
+      lowRam: this.lowRam,
     });
     const memoryBlock = this.storage ? this.storage.buildMemoryPromptBlock() : '';
     const mcpBlock = this.tools?.mcp ? this.tools.mcp.buildPromptBlock() : '';
@@ -315,6 +325,11 @@ export class AgentEngine {
     }
 
     const expectsAction = this.mode !== 'chat' && detectActionIntent(userInput);
+    const isCasualTurn =
+      this.mode !== 'chat' &&
+      this.requestedProtocol !== 'native' &&
+      !expectsAction &&
+      isCasualConversationInput(userInput);
 
     // Combine explicitly uploaded/attached files with any inline @file or dragged paths in text
     const inlineFiles = await detectInlineFilesInMessage(userInput, this.permissions);
@@ -412,9 +427,41 @@ export class AgentEngine {
         },
       });
 
-      const messages = this.context.buildMessages();
+      const useCasualFastPath = isCasualTurn && step === 1 && allAttachments.length === 0;
+      const hasPriorToolHistory = this.context.history.some(
+        (m) =>
+          m.role === 'tool' ||
+          (Array.isArray(m.tool_calls) && m.tool_calls.length > 0) ||
+          (m.role === 'assistant' &&
+            typeof m.content === 'string' &&
+            /<(?:write_file|edit_file|read_file|run_command|browser|github|mcp|memory|create_folder)\b/.test(m.content))
+      );
+      const rawMessages = this.context.buildMessages();
+      // KV-Cache-Aware Casual Fast-Path:
+      // - On fresh/conversational history: use 30-token chat system prompt (~35 tokens total = 58x faster!).
+      // - On mid-agent history with cached tool context: keep messages[0] unchanged to preserve ~100% KV-cache reuse!
+      const messages =
+        useCasualFastPath && !hasPriorToolHistory && rawMessages[0]?.role === 'system'
+          ? [
+              {
+                role: 'system',
+                content: buildSystemPrompt({
+                  protocol: 'none',
+                  mode: 'chat',
+                  personaPrompt: this.persona?.prompt || '',
+                }),
+              },
+              ...rawMessages.slice(1),
+            ]
+          : rawMessages;
       const estPromptTokens = this.context.getEstimatedTokens();
-      const toolsParam = this.getActiveToolsForRequest();
+      const rawTools = useCasualFastPath ? undefined : this.getActiveToolsForRequest();
+      const toolsParam = rawTools
+        ? selectRelevantNativeTools(userInput, rawTools, {
+            history: this.context.history,
+            isCloudVirtual: Boolean(this.model?.isCloudVirtual),
+          })
+        : undefined;
       const forceNoThink = loopResets >= 2;
       const thinkParam = this.model.supportsThinking ? (forceNoThink ? false : this.think) : undefined;
 
@@ -448,6 +495,9 @@ export class AgentEngine {
         repeat_penalty: repeatPenalty,
         repeat_last_n: repeatLastN,
       };
+      if (useCasualFastPath && !this.model?.isCloudVirtual) {
+        streamOpts.num_predict = 384;
+      }
       if (this.generationOptions?.seed !== null && this.generationOptions?.seed !== undefined && Number.isFinite(this.generationOptions.seed)) {
         streamOpts.seed = this.generationOptions.seed;
       }

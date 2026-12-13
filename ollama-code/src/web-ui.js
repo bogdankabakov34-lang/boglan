@@ -3143,12 +3143,15 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       </div>
 
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px">
-        <button class="btn btn-sm btn-primary" id="btnTurboApplyEnv" title="Применить Flash Attention + q4_0 KV + NUM_PARALLEL=1 и создать скрипт запуска">⚙️ Оптимизировать Ollama</button>
+        <button class="btn btn-sm btn-primary" id="btnTurboFullBoost" style="grid-column:1/-1;font-weight:700" title="Активировать профиль 8GB/10B + Flash Attention + q4_0 KV + NUM_PARALLEL=1 + AboveNormal CPU + Vulkan iGPU + перезапустить Ollama в 1 клик">⚡ Включить ВСЕ ускорения (1 клик)</button>
+        <button class="btn btn-sm btn-primary" id="btnTurboApplyEnv" title="Применить Flash Attention + q4_0 KV + NUM_PARALLEL=1 и сразу перезапустить Ollama">⚙️ Оптимизировать и перезапустить Ollama</button>
+        <button class="btn btn-sm" id="btnTurboDiagnose" title="Проверить RAM, SSD-своп, iGPU Vulkan и загруженные в Ollama модели прямо сейчас">🩺 Диагностика Ollama</button>
         <button class="btn btn-sm" id="btnTurboCreateModelfile" title="Создать быстрый вариант :turbo-8gb текущей модели в Ollama">🧬 Создать :turbo-8gb</button>
         <button class="btn btn-sm" id="btnTurboUnload" title="Выгрузить все загруженные локальные модели из RAM">🧹 Освободить RAM</button>
-        <button class="btn btn-sm" id="btnTurboBench" title="Замерить реальную скорость локальной модели в токенах/сек">📊 Замер скорости</button>
+        <button class="btn btn-sm" id="btnTurboBench" style="grid-column:1/-1" title="Замерить реальную скорость локальной модели в токенах/сек">📊 Замер скорости</button>
       </div>
 
+      <div id="turboDiagBox" style="display:none;flex-direction:column;gap:5px"></div>
       <div id="turboActionMsg" style="display:none;font-size:11px;padding:7px 9px;border-radius:7px;background:var(--surface-2);line-height:1.45;white-space:pre-wrap"></div>
 
       <div style="font-size:11.5px;font-weight:700;margin-top:4px">💎 10B-модели, которые реально летают на 8 GB RAM:</div>
@@ -6000,7 +6003,23 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     S.activeMessages.push(userMsgRec, assistantMsgRec);
     inner.appendChild(renderUserMessageEl(userMsgRec, userMsgIdx));
     const a = createAssistantMessageEl(S.activeModel?.name || 'OllamaCode', assistantMsgIdx);
+    const prepStartMs = Date.now();
     a.stats.innerHTML = '<span class="sp-hi">⚡ Подготовка...</span>';
+    let prepTimer = setInterval(() => {
+      const sec = Math.floor((Date.now() - prepStartMs) / 1000);
+      if (sec < 5) {
+        a.stats.innerHTML = '<span class="sp-hi">⚡ Подготовка... ' + sec + 'с</span>';
+      } else if (sec < 15) {
+        a.stats.innerHTML = '<span class="sp-hi">⚡ Загрузка модели / оценка промпта... ' + sec + 'с</span>';
+      } else {
+        a.stats.innerHTML =
+          '<span class="sp-hi">⚡ Загрузка в RAM (' + sec + 'с)...</span> ' +
+          '<span style="color:var(--text3)">Совет: ☁ Облако → 🚀 Разгон ПК → «Оптимизировать и перезапустить Ollama»</span>';
+      }
+    }, 1000);
+    const stopPrepTimer = () => {
+      if (prepTimer) { clearInterval(prepTimer); prepTimer = null; }
+    };
     inner.appendChild(a.wrap);
     scrollBottom();
 
@@ -6038,6 +6057,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
           const cur = S.sessions.find((x) => x.id === d.sessionId);
           if (cur) { cur.title = d.sessionTitle; renderTabs(); }
         } else if (ev === 'progress') {
+          stopPrepTimer();
           const shortProv = d.provider && d.provider !== 'ollama' ? String(d.nodeName || d.provider).split(' ')[0] : '';
           setSpeedHud({ tokPerSec: d.tokPerSec, tokens: d.tokens, live: d.phase !== 'done', providerLabel: shortProv });
           a.stats.innerHTML =
@@ -6047,11 +6067,13 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
             ' <span>·</span> ' + ((d.elapsedMs || 0) / 1000).toFixed(1) + 'с' +
             (d.ttftMs ? ' <span>·</span> TTFT ' + d.ttftMs + 'мс' : '');
         } else if (ev === 'thinking') {
+          stopPrepTimer();
           a.thinkBox.style.display = 'block';
           a.rawThink += d.chunk || '';
           a.thinkPre.textContent = a.rawThink;
           scrollBottom();
         } else if (ev === 'text') {
+          stopPrepTimer();
           a.rawText += d.chunk || '';
           schedMd();
           if (voiceReply && window.__jarvisStreamChunk) window.__jarvisStreamChunk(d.chunk || '', a.rawText);
@@ -6148,6 +6170,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       n.className = 'notice-row error'; n.textContent = '✗ ' + err.message;
       a.notices.appendChild(n);
     } finally {
+      stopPrepTimer();
       setStreaming(false);
       document.getElementById('composerStatus').textContent = '';
       document.getElementById('speedPill').classList.remove('live');
@@ -9180,15 +9203,75 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   document.getElementById('btnTurboPresetDraft').addEventListener('click', () => applyTurboPreset('draft_refine_10b', '🚀 Спекулятивный черновик облака → проверка локальной моделью'));
   document.getElementById('btnTurboPresetLocal').addEventListener('click', () => applyTurboPreset('privacy_local', '🔒 Только локальный тюнинг (100% оффлайн)'));
 
-  document.getElementById('btnTurboApplyEnv').addEventListener('click', async (ev) => {
+  function renderTurboDiagnosis(diag) {
+    const box = document.getElementById('turboDiagBox');
+    if (!box || !diag) return;
+    box.style.display = 'flex';
+    const findings = diag.findings || [];
+    const headerColor = diag.health === 'critical' ? 'var(--danger)' : diag.health === 'warn' ? '#eab308' : 'var(--accent)';
+    const headerTxt = diag.health === 'critical'
+      ? '🔴 Найдены критичные тормоза RAM/Swap'
+      : diag.health === 'warn'
+        ? '🟡 Есть резервы ускорения'
+        : '🟢 Ollama работает в оптимальном Turbo-режиме!';
+    const loadedTxt = (diag.runningModels || []).length
+      ? (diag.runningModels || []).map((m) => m.name + ' (' + m.sizeGb + ' GB, VRAM: ' + m.vramGb + ' GB, ctx=' + (m.contextLength || '?') + ')').join(', ')
+      : 'сейчас нет загруженных моделей в RAM';
+    box.innerHTML =
+      '<div class="cloud-node-card" style="border-color:' + headerColor + '">' +
+        '<div style="font-size:11.5px;font-weight:700;color:' + headerColor + '">' + headerTxt + '</div>' +
+        '<div style="font-size:10.5px;color:var(--text-muted);margin-top:3px">В RAM: ' + esc(loadedTxt) + ' · Свободно RAM: ' + (diag.hardware?.freeRamGb ?? '?') + ' / ' + (diag.hardware?.totalRamGb ?? '?') + ' GB</div>' +
+        findings.map((f) =>
+          '<div style="margin-top:5px;padding-top:5px;border-top:1px solid var(--border);font-size:10.5px;line-height:1.4">' +
+            '<div style="font-weight:700">' + (f.severity === 'critical' ? '⛔ ' : f.severity === 'warn' ? '⚠️ ' : '💡 ') + esc(f.title) + '</div>' +
+            '<div style="color:var(--text-muted)">' + esc(f.detail) + '</div>' +
+          '</div>'
+        ).join('') +
+      '</div>';
+  }
+
+  document.getElementById('btnTurboFullBoost').addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    showTurboMsg('⚡ Активирую ВСЕ ускорения: физ. ядра + compact tag + q4_0 KV + Flash Attention + NUM_PARALLEL=1 + AboveNormal CPU + перезапуск Ollama...');
+    try {
+      const r = await api('/api/turbo/full-boost', { method: 'POST', body: { persistToOs: true, restartOllama: true } });
+      if (r.turbo) { S.localTurbo = r.turbo; renderLocalTurboUi(); }
+      if (r.diagnosis) renderTurboDiagnosis(r.diagnosis);
+      const rs = r.restart || {};
+      const statusLine = rs.online
+        ? '✅ ВСЕ ускорения активны! Ollama перезапущена и готова.'
+        : '✓ Настройки применены (протокол: ' + (r.activeProtocol || 'tag') + ', ctx=' + (r.numCtx || '?') + ').';
+      showTurboMsg(statusLine + '\\nСкрипт на будущее: ' + (r.applied?.batPath || ''));
+    } catch (err) { showTurboMsg('✗ ' + err.message, true); }
+    finally { btn.disabled = false; }
+  });
+
+  document.getElementById('btnTurboDiagnose').addEventListener('click', async (ev) => {
     const btn = ev.currentTarget;
     btn.disabled = true;
     try {
-      const r = await api('/api/turbo/apply-env', { method: 'POST', body: { persistToOs: true } });
+      const r = await api('/api/turbo/diagnose', { method: 'GET' });
+      if (r.turbo) { S.localTurbo = r.turbo; renderLocalTurboUi(); }
+      if (r.diagnosis) renderTurboDiagnosis(r.diagnosis);
+    } catch (err) { showTurboMsg('✗ ' + err.message, true); }
+    finally { btn.disabled = false; }
+  });
+
+  document.getElementById('btnTurboApplyEnv').addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    showTurboMsg('⚙️ Применяю переменные Ollama (Flash Attention + q4_0 KV + NUM_PARALLEL=1) и перезапускаю Ollama...');
+    try {
+      const r = await api('/api/turbo/apply-env', { method: 'POST', body: { persistToOs: true, restartOllama: true } });
       if (r.turbo) { S.localTurbo = r.turbo; renderLocalTurboUi(); }
       const ap = r.applied || {};
+      const rs = r.restart || {};
       const lines = Object.entries(ap.env || {}).map(([k, v]) => k + '=' + v).join('\\n');
-      showTurboMsg('✓ Переменные Ollama применены!\\n' + lines + '\\n\\nСкрипты:\\n• ' + (ap.batPath || '') + '\\n• ' + (ap.shPath || '') + '\\n\\n' + (ap.restartHint || ''));
+      const restartNote = rs.online
+        ? '✅ Ollama перезапущена с Turbo-переменными и уже онлайн!'
+        : (rs.restarted ? '⚠️ Ollama перезапущена (проверьте статус через пару секунд).' : (ap.restartHint || ''));
+      showTurboMsg('✓ Переменные Ollama применены!\\n' + lines + '\\n\\n' + restartNote + '\\n\\nСкрипты:\\n• ' + (ap.batPath || '') + '\\n• ' + (ap.shPath || ''));
     } catch (err) { showTurboMsg('✗ ' + err.message, true); }
     finally { btn.disabled = false; }
   });

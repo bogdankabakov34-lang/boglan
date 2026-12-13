@@ -308,9 +308,38 @@ export async function startWebServer({
 
   activeModel = selectBestModel(explicitModel);
   const effectiveInitialModel = activeModel || cloudMgr.getVirtualModelInfo(null);
-  const initialNumCtx = effectiveInitialModel?.isCloudVirtual
-    ? 32768
-    : calculateOptimalNumCtx(effectiveInitialModel, explicitCtx);
+  const computeOptimalCtx = (modelObj) => {
+    if (!modelObj || modelObj.isCloudVirtual) return 32768;
+    const baseCtx = calculateOptimalNumCtx(modelObj, explicitCtx);
+    if (turboMgr.isEnabled()) {
+      const opt = turboMgr.getOptimalOllamaOptions(
+        { num_ctx: baseCtx },
+        { modelName: modelObj.name, modelSizeBytes: modelObj.size || 0 }
+      );
+      if (opt.num_ctx) return opt.num_ctx;
+    }
+    return baseCtx;
+  };
+  const isLowRamMode = () =>
+    turboMgr.hw.ramTier === 'ultra_low_ram' ||
+    (turboMgr.isEnabled() && Number(turboMgr.config.maxLocalCtx || 0) <= 2048);
+  const buildWarmupOptions = (modelObj, numCtx) => {
+    if (!modelObj || modelObj.isCloudVirtual) return { num_ctx: numCtx };
+    if (turboMgr.isEnabled()) {
+      return turboMgr.getOptimalOllamaOptions(
+        { num_ctx: numCtx },
+        { modelName: modelObj.name, modelSizeBytes: modelObj.size || 0 }
+      );
+    }
+    return { num_ctx: numCtx };
+  };
+  const warmupModelConsistent = (modelObj, numCtx) => {
+    if (!client || !modelObj || modelObj.isCloudVirtual) return null;
+    const opts = buildWarmupOptions(modelObj, numCtx);
+    const keepAlive = turboMgr.isEnabled() ? turboMgr.config.keepAlive : '30m';
+    return client.warmupModel(modelObj.name, opts, keepAlive).catch(() => {});
+  };
+  const initialNumCtx = computeOptimalCtx(effectiveInitialModel);
 
   // Multi-session tabs registry with automatic disk persistence!
   const sessions = new Map();
@@ -399,12 +428,14 @@ export async function startWebServer({
     numCtx: initialNumCtx,
     storage: store,
     persona: store.getActivePersona(),
+    lowRam: isLowRamMode(),
   });
 
   const syncEffectiveModel = () => {
     const effective = activeModel || cloudMgr.getVirtualModelInfo(null);
     if (effective) {
-      const nextCtx = effective.isCloudVirtual ? 32768 : calculateOptimalNumCtx(effective, explicitCtx);
+      const nextCtx = computeOptimalCtx(effective);
+      agent.setLowRam(isLowRamMode());
       agent.setModel(effective, nextCtx);
     } else {
       agent.setModel(null);
@@ -435,10 +466,11 @@ export async function startWebServer({
           .slice(0, 70),
     }));
 
-  // Warm up active model in VRAM immediately in background (tracked so /api/ollama/unload never races it!)
+  // Warm up active model in VRAM/RAM immediately in background with the EXACT same
+  // Turbo options used in chatStream so Ollama never kills & reloads the runner on turn 1!
   let pendingWarmup = null;
   if (discovery.connected && activeModel && client) {
-    pendingWarmup = client.warmupModel(activeModel.name, initialNumCtx, '30m').catch(() => {});
+    pendingWarmup = warmupModelConsistent(activeModel, initialNumCtx);
   }
 
   const uploadedAttachments = new Map();
@@ -471,7 +503,7 @@ export async function startWebServer({
     activeModel = selectBestModel(prevName);
     syncEffectiveModel();
     if (activeModel && client) {
-      client.warmupModel(activeModel.name, agent.numCtx, '30m').catch(() => {});
+      warmupModelConsistent(activeModel, agent.numCtx);
     }
   };
 
@@ -708,6 +740,7 @@ export async function startWebServer({
       if (req.method === 'POST' && pathname === '/api/turbo/config') {
         const body = await readJsonBody(req);
         turboMgr.updateConfig(body || {});
+        agent.setLowRam(isLowRamMode());
         if (turboMgr.isEnabled() && activeModel && !agent.model?.isCloudVirtual) {
           const opt = turboMgr.getOptimalOllamaOptions({ num_ctx: agent.numCtx }, {
             modelName: activeModel.name,
@@ -730,6 +763,7 @@ export async function startWebServer({
       if (req.method === 'POST' && pathname === '/api/turbo/apply-preset') {
         const body = await readJsonBody(req);
         turboMgr.applyPreset(String(body.preset || '8gb_10b_extreme'));
+        agent.setLowRam(isLowRamMode());
         if (turboMgr.isEnabled() && activeModel && !agent.model?.isCloudVirtual) {
           const opt = turboMgr.getOptimalOllamaOptions({ num_ctx: agent.numCtx }, {
             modelName: activeModel.name,
@@ -754,9 +788,17 @@ export async function startWebServer({
             persistToOs: body.persistToOs !== false,
             scriptDir: storageDir || null,
           });
+          let restart = null;
+          if (body.restartOllama === true) {
+            restart = await turboMgr.restartOllamaWithTurboEnv(client);
+            if (restart.online) {
+              await refreshDiscovery({ autoStart: false }).catch(() => {});
+            }
+          }
           sendJson(res, 200, {
             ok: true,
             applied,
+            restart,
             turbo: turboMgr.getStatus({
               currentModelName: activeModel?.name || '',
               currentModelSizeBytes: activeModel?.size || 0,
@@ -822,6 +864,69 @@ export async function startWebServer({
             ok: true,
             created,
             models,
+            turbo: turboMgr.getStatus({
+              currentModelName: activeModel?.name || '',
+              currentModelSizeBytes: activeModel?.size || 0,
+            }),
+          });
+        } catch (err) {
+          sendJson(res, 500, { error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/turbo/diagnose') {
+        const diagnosis = await turboMgr.diagnoseLiveOllama(client, activeModel);
+        sendJson(res, 200, {
+          ok: true,
+          diagnosis,
+          turbo: turboMgr.getStatus({
+            currentModelName: activeModel?.name || '',
+            currentModelSizeBytes: activeModel?.size || 0,
+          }),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/turbo/full-boost') {
+        const body = await readJsonBody(req);
+        try {
+          const preset = body.offlineOnly === true ? 'privacy_local' : (body.preset || '8gb_10b_extreme');
+          turboMgr.applyPreset(preset);
+          if (typeof body.enableVulkan === 'boolean') {
+            turboMgr.updateConfig({ enableVulkan: body.enableVulkan });
+          } else if (turboMgr.hw.gpuVendor === 'amd_igpu' && body.autoVulkan !== false) {
+            turboMgr.updateConfig({ enableVulkan: true });
+          }
+          agent.setLowRam(isLowRamMode());
+          if (activeModel && !agent.model?.isCloudVirtual) {
+            agent.setNumCtx(computeOptimalCtx(activeModel));
+          }
+          let unloaded = null;
+          if (client && discovery.connected) {
+            unloaded = await turboMgr.unloadAllLocalModels(client).catch(() => null);
+          }
+          const applied = turboMgr.applyOllamaEnvVars({
+            persistToOs: body.persistToOs !== false,
+            scriptDir: storageDir || null,
+          });
+          let restart = null;
+          if (body.restartOllama !== false) {
+            restart = await turboMgr.restartOllamaWithTurboEnv(client);
+            if (restart.online) {
+              await refreshDiscovery({ autoStart: false }).catch(() => {});
+            }
+          }
+          const diagnosis = await turboMgr.diagnoseLiveOllama(client, activeModel);
+          sendJson(res, 200, {
+            ok: true,
+            preset,
+            unloaded,
+            applied,
+            restart,
+            diagnosis,
+            activeProtocol: agent.activeProtocol,
+            numCtx: agent.numCtx,
             turbo: turboMgr.getStatus({
               currentModelName: activeModel?.name || '',
               currentModelSizeBytes: activeModel?.size || 0,
@@ -2201,7 +2306,7 @@ export async function startWebServer({
             return;
           }
           activeModel = found;
-          const nextCtx = body.numCtx ? Number(body.numCtx) : calculateOptimalNumCtx(activeModel, explicitCtx);
+          const nextCtx = body.numCtx ? Number(body.numCtx) : computeOptimalCtx(activeModel);
           agent.setModel(activeModel, nextCtx);
         } else if (body.numCtx) {
           agent.setNumCtx(Number(body.numCtx));
@@ -2225,7 +2330,7 @@ export async function startWebServer({
           agent.setMode(body.mode);
         }
         if (client && agent.model) {
-          client.warmupModel(agent.model.name, agent.numCtx, '30m').catch(() => {});
+          warmupModelConsistent(agent.model, agent.numCtx);
         }
         sendJson(res, 200, {
           ok: true,

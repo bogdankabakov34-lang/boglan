@@ -1,7 +1,7 @@
 import os from 'os';
 import fs from 'fs';
 import path from 'path';
-import { execSync } from 'child_process';
+import { execSync, spawn } from 'child_process';
 
 export const TURBO_ACCELERATOR_MODES = {
   HYBRID_OFFLOAD: 'hybrid_offload',     // Local 10B main replies + Cloud context compression + Cloud helper offload
@@ -406,6 +406,8 @@ export function buildOllamaTurboEnv({ hw, kvCacheType = null, enableVulkan = fal
     OLLAMA_NUM_PARALLEL: String(Math.max(1, Number(numParallel) || 1)),
     OLLAMA_MAX_LOADED_MODELS: String(Math.max(1, Number(maxLoadedModels) || 1)),
     OLLAMA_KEEP_ALIVE: ka,
+    OLLAMA_LOAD_TIMEOUT: '5m',
+    OLLAMA_SCHED_SPREAD: '0',
   };
   if (enableVulkan) {
     env.OLLAMA_VULKAN = '1';
@@ -418,10 +420,12 @@ export function buildLauncherScripts(envMap) {
     '@echo off',
     'echo === OllamaCode Local AI Turbo Launcher (8GB RAM / 10B Optimizer) ===',
     ...Object.entries(envMap).map(([k, v]) => `set ${k}=${v}`),
-    'taskkill /F /IM ollama.exe >nul 2>&1',
+    'taskkill /F /IM "ollama app.exe" /T >nul 2>&1',
+    'taskkill /F /IM ollama_llama_server.exe /T >nul 2>&1',
+    'taskkill /F /IM ollama.exe /T >nul 2>&1',
     'timeout /t 1 /nobreak >nul',
-    'echo Starting Ollama with Flash Attention + Quantized KV-Cache + Anti-SWAP...',
-    'start "" ollama serve',
+    'echo Starting Ollama with Flash Attention + Quantized KV-Cache + Anti-SWAP + AboveNormal CPU Priority...',
+    'start /ABOVENORMAL /B "" ollama serve',
     'echo Done! Ollama is running in Turbo mode.',
   ];
   const shLines = [
@@ -692,7 +696,11 @@ export class LocalTurboEngine {
     out.num_thread = this.config.usePhysicalCoresOnly
       ? this.hw.recommendedThreads
       : this.config.numThread;
-    out.num_batch = this.config.numBatch;
+    // Adaptive num_batch: 256 fits Ryzen L3 cache for 7B-10B on <=8GB RAM, 512 boosts prompt-eval on tiny <=4B models
+    out.num_batch =
+      paramsB > 0 && paramsB <= 4 && this.hw.freeRamGb >= 3.2
+        ? Math.max(this.config.numBatch, 512)
+        : this.config.numBatch;
     out.use_mmap = true;
     out.use_mlock = false; // CRITICAL on 8 GB RAM: mlock=true can freeze Windows/Linux!
     if (this.hw.ramTier === 'ultra_low_ram') {
@@ -766,6 +774,66 @@ export class LocalTurboEngine {
           ? `Перезапустите Ollama (или запустите ${batPath}), чтобы вступили в силу Flash Attention, KV-кэш ${envMap.OLLAMA_KV_CACHE_TYPE} и NUM_PARALLEL=1.`
           : `Перезапустите Ollama через ${shPath}, чтобы активировать Flash Attention и KV-кэш ${envMap.OLLAMA_KV_CACHE_TYPE}.`,
     };
+  }
+
+  /**
+   * Immediately restart the local `ollama serve` daemon with Turbo env vars
+   * (Flash Attention + q4_0 KV cache + NUM_PARALLEL=1 + optional Vulkan iGPU).
+   */
+  async restartOllamaWithTurboEnv(localClient = null) {
+    const envMap = this.getRecommendedEnv();
+    const spawnEnv = { ...process.env, ...envMap };
+    try {
+      if (process.platform === 'win32') {
+        try { execSync('taskkill /F /IM ollama.exe /T', { timeout: 3000, stdio: 'ignore' }); } catch {}
+        try { execSync('taskkill /F /IM "ollama app.exe" /T', { timeout: 3000, stdio: 'ignore' }); } catch {}
+        try { execSync('taskkill /F /IM ollama_llama_server.exe /T', { timeout: 3000, stdio: 'ignore' }); } catch {}
+      } else {
+        try { execSync('pkill -f "ollama serve"', { timeout: 3000, stdio: 'ignore' }); } catch {}
+      }
+      await new Promise((r) => setTimeout(r, 700));
+
+      const child = spawn('ollama', ['serve'], {
+        detached: true,
+        stdio: 'ignore',
+        env: spawnEnv,
+        windowsHide: true,
+      });
+      child.on('error', () => {});
+      if (typeof child.unref === 'function') child.unref();
+
+      // On Windows laptops (e.g. Ryzen 5 7430U), boost Ollama priority to AboveNormal so Windows
+      // doesn't throttle Zen 3 boost clocks when Ollama runs behind the browser window.
+      if (process.platform === 'win32') {
+        try {
+          const psBoost = spawn(
+            'powershell',
+            [
+              '-NoProfile',
+              '-Command',
+              'Start-Sleep -Milliseconds 1200; Get-Process ollama,ollama_llama_server -ErrorAction SilentlyContinue | ForEach-Object { try { $_.PriorityClass = "AboveNormal" } catch {} }',
+            ],
+            { detached: true, stdio: 'ignore', windowsHide: true }
+          );
+          psBoost.on('error', () => {});
+          if (typeof psBoost.unref === 'function') psBoost.unref();
+        } catch {}
+      }
+
+      let online = false;
+      if (localClient && typeof localClient.ping === 'function') {
+        for (let i = 0; i < 12; i++) {
+          await new Promise((r) => setTimeout(r, 450));
+          if (await localClient.ping(900)) {
+            online = true;
+            break;
+          }
+        }
+      }
+      return { ok: true, restarted: true, online, env: envMap };
+    } catch (err) {
+      return { ok: false, restarted: false, online: false, error: err.message, env: envMap };
+    }
   }
 
   /**
@@ -978,11 +1046,20 @@ export class LocalTurboEngine {
     const recentSlice = Array.isArray(messages) ? messages.slice(-6) : [];
     const lastUser = [...recentSlice].reverse().find((m) => m.role === 'user');
     if (!lastUser || !lastUser.content) return null;
+    const userTxt = String(lastUser.content).trim();
+    // Never waste cloud roundtrip time on trivial greetings like "привет."
+    if (
+      userTxt.length < 16 &&
+      /^(привет|приветик|здравствуй|хай|ку|hi|hello|hey|ок|да|нет|тест|спасибо|пока)[!?.…\s]*$/i.test(userTxt)
+    ) {
+      return null;
+    }
 
     const t0 = Date.now();
     const helperRes = await this.runCloudHelper({
       cloudMesh,
       signal,
+      timeoutMs: Math.min(3500, this.config.cloudAssistTimeoutMs || 3500),
       maxTokens: 420,
       temperature: 0.25,
       messages: [
@@ -1001,6 +1078,147 @@ export class LocalTurboEngine {
       draft: helperRes.content,
       nodeName: helperRes.nodeName,
       elapsedMs: Date.now() - t0,
+    };
+  }
+
+  /**
+   * Offline local tool-output & old-turn trimmer for ultra_low_ram (<=8 GB RAM):
+   * Shrinks oversized middle tool outputs without deleting anything on disk so
+   * multi-step coding stays inside num_ctx=2048 even 100% offline.
+   */
+  compactMessagesForLowRam(messages, maxMiddleChars = 1600) {
+    if (!Array.isArray(messages) || messages.length <= 3) return { messages, savedTokens: 0 };
+    let savedChars = 0;
+    const lastIdx = messages.length - 1;
+    const compacted = messages.map((m, idx) => {
+      if (idx === 0 || idx >= lastIdx - 1) return m;
+      if (typeof m?.content !== 'string' || m.content.length <= maxMiddleChars) return m;
+      const isToolish =
+        m.role === 'tool' ||
+        (m.role === 'user' && (m.content.includes('[Результат ') || m.content.includes('```')));
+      if (!isToolish && m.content.length <= maxMiddleChars * 1.5) return m;
+      const head = Math.floor(maxMiddleChars * 0.65);
+      const tail = Math.floor(maxMiddleChars * 0.25);
+      const trimmed =
+        m.content.slice(0, head) +
+        `\n...[сжато ${m.content.length - head - tail} симв. для ускорения 8GB RAM]...\n` +
+        m.content.slice(-tail);
+      savedChars += Math.max(0, m.content.length - trimmed.length);
+      return { ...m, content: trimmed };
+    });
+    const savedTokens = Math.round(savedChars / 3.2);
+    if (savedTokens > 0) {
+      this.stats.tokensSavedTotal += savedTokens;
+    }
+    return { messages: compacted, savedTokens };
+  }
+
+  /**
+   * Live Ollama runtime diagnostics: inspects /api/ps + OS free RAM + Vulkan/Turbo env
+   * to catch SSD swap, multi-model RAM bloat, or unoptimized tray Ollama immediately.
+   */
+  async diagnoseLiveOllama(localClient = null, activeModel = null) {
+    const hw = this.refreshHardware();
+    const findings = [];
+    let runningModels = [];
+    let ollamaOnline = false;
+
+    if (localClient && typeof localClient.listRunningModels === 'function') {
+      try {
+        runningModels = await localClient.listRunningModels();
+        ollamaOnline = true;
+      } catch {
+        ollamaOnline = false;
+      }
+    }
+
+    if (runningModels.length > 1) {
+      findings.push({
+        severity: 'critical',
+        code: 'multi_models_loaded',
+        title: `В RAM загружено сразу ${runningModels.length} моделей!`,
+        detail: 'Несколько моделей в памяти вытесняют веса в файл подкачки SSD. Выгрузите лишние модели и примените NUM_PARALLEL=1 / MAX_LOADED_MODELS=1.',
+      });
+    }
+
+    const totalLoadedGb = runningModels.reduce((s, m) => s + Number(m.size || 0), 0) / 1024 ** 3;
+    const totalVramGb = runningModels.reduce((s, m) => s + Number(m.size_vram || 0), 0) / 1024 ** 3;
+
+    if (hw.ramTier === 'ultra_low_ram' && totalLoadedGb > 0 && hw.freeRamGb < 1.2) {
+      findings.push({
+        severity: 'critical',
+        code: 'active_ssd_swap',
+        title: `Критически мало свободной RAM (${hw.freeRamGb} GB) — модель в SSD-свопе!`,
+        detail: 'Закройте лишние вкладки браузера, включите q4_0 KV-кэш + перезапустите Ollama, либо используйте 3B/IQ3_XS квантование или облачный кластер.',
+      });
+    }
+
+    if (hw.gpuVendor === 'amd_igpu' && !this.config.enableVulkan) {
+      findings.push({
+        severity: 'tip',
+        code: 'amd_vulkan_available',
+        title: 'Встроенная графика AMD Radeon (Vega / RDNA) не задействована',
+        detail: 'Включите галочку «AMD/Intel Vulkan iGPU (OLLAMA_VULKAN=1)» и нажмите «Оптимизировать и перезапустить Ollama» — ускоряет оценку промпта в 1.5–3×!',
+      });
+    } else if (runningModels.length > 0 && totalVramGb === 0 && this.config.enableVulkan) {
+      findings.push({
+        severity: 'warn',
+        code: 'vulkan_not_active_yet',
+        title: 'OLLAMA_VULKAN=1 включён, но модель всё ещё на 100% CPU (size_vram=0)',
+        detail: 'Нажмите «Оптимизировать и перезапустить Ollama», чтобы работающий процесс ollama.exe подхватил Vulkan iGPU и q4_0 KV-кэш.',
+      });
+    }
+
+    if (!this.stats.lastEnvAppliedAt && hw.ramTier === 'ultra_low_ram') {
+      findings.push({
+        severity: 'warn',
+        code: 'tray_ollama_unoptimized',
+        title: 'Ollama может работать со стандартными настройками (NUM_PARALLEL=4 + f16 KV)',
+        detail: 'Стандартная Ollama в трее тратит лишние 1.5–2.2 GB RAM. Нажмите «⚡ Включить ВСЕ ускорения (1 клик)» или «Оптимизировать и перезапустить Ollama».',
+      });
+    }
+
+    const oversizedCtx = runningModels.find((m) => Number(m.context_length || 0) > this.config.maxLocalCtx + 512);
+    if (oversizedCtx && hw.ramTier === 'ultra_low_ram') {
+      findings.push({
+        severity: 'warn',
+        code: 'oversized_ctx',
+        title: `Загруженная модель держит большой KV-кэш (ctx=${oversizedCtx.context_length})`,
+        detail: `На 8 GB RAM рекомендуемый ctx=${this.config.maxLocalCtx}. Перезапуск с Turbo-профилем освободит 600–1500 MB RAM.`,
+      });
+    }
+
+    const ramFit = activeModel
+      ? estimateRamFit({
+          hw,
+          modelName: activeModel.name || '',
+          modelSizeBytes: activeModel.size || 0,
+          numCtx: this.config.maxLocalCtx,
+          kvCacheType: this.config.kvCacheType,
+          numParallel: this.config.numParallel,
+          numBatch: this.config.numBatch,
+        })
+      : null;
+
+    return {
+      ok: true,
+      ollamaOnline,
+      hardware: hw,
+      runningModels: runningModels.map((m) => ({
+        name: m.name,
+        sizeGb: Number(((m.size || 0) / 1024 ** 3).toFixed(2)),
+        vramGb: Number(((m.size_vram || 0) / 1024 ** 3).toFixed(2)),
+        contextLength: m.context_length || 0,
+      })),
+      totalLoadedGb: Number(totalLoadedGb.toFixed(2)),
+      totalVramGb: Number(totalVramGb.toFixed(2)),
+      ramFit,
+      findings,
+      health: findings.some((f) => f.severity === 'critical')
+        ? 'critical'
+        : findings.some((f) => f.severity === 'warn')
+          ? 'warn'
+          : 'optimal',
     };
   }
 
@@ -1072,6 +1290,20 @@ export class LocalTurboEngine {
         emit(
           `⚡ Ускоритель 10B: «${compressionInfo.nodeName}» сжал контекст (${compressionInfo.beforeTokens} → ${compressionInfo.afterTokens} ток. за ${(compressionInfo.elapsedMs / 1000).toFixed(1)}с) — локальная модель стартует в разы быстрее!`,
           { action: 'cloud_compress', ...compressionInfo }
+        );
+      }
+    }
+
+    // 2b. Offline local tool-output compaction on <=8GB RAM when cloud compression didn't run
+    let localCompactSaved = 0;
+    if (!compressionInfo && this.hw.ramTier === 'ultra_low_ram' && workingMessages.length > 3) {
+      const lc = this.compactMessagesForLowRam(workingMessages, 1600);
+      if (lc.savedTokens >= 120) {
+        workingMessages = lc.messages;
+        localCompactSaved = lc.savedTokens;
+        emit(
+          `⚡ Локальное сжатие 8GB RAM: сокращён объём прошлых выводов инструментов на ~${lc.savedTokens} ток.`,
+          { action: 'local_compact', savedTokens: lc.savedTokens }
         );
       }
     }
@@ -1226,9 +1458,11 @@ export class LocalTurboEngine {
         num_thread: numThread,
         num_ctx: numCtx,
         num_batch: numBatch,
+        num_keep: 64,
         repeat_last_n: 64,
         use_mmap: true,
         use_mlock: false,
+        ...(this.hw.ramTier === 'ultra_low_ram' ? { low_vram: true } : {}),
       },
       stream: false,
     };

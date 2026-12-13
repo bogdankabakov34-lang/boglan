@@ -46,7 +46,7 @@ import {
   setTheme,
 } from './ui.js';
 
-const VERSION = '1.8.0';
+const VERSION = '1.8.1';
 
 const SLASH_COMMANDS = [
   '/help',
@@ -873,6 +873,7 @@ export async function runCli(argv = process.argv.slice(2)) {
     numCtx: effectiveModel?.isCloudVirtual ? 32768 : initialCtx,
     storage: appStorage,
     persona: appStorage.getActivePersona(),
+    lowRam: localTurbo.hw.ramTier === 'ultra_low_ram' || (localTurbo.isEnabled() && localTurbo.config.maxLocalCtx <= 2048),
   });
 
   if (activeModel) {
