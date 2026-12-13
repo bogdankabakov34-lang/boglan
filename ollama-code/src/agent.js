@@ -823,6 +823,11 @@ export class AgentEngine {
         tokPerSec: avgTokPerSec,
         promptEvalCount: lastMetrics?.promptEvalCount ?? 0,
         kvCachePct: lastMetrics?.kvCachePct ?? null,
+        provider: lastMetrics?.provider || 'ollama',
+        nodeId: lastMetrics?.nodeId || 'local_ollama',
+        nodeName: lastMetrics?.nodeName || '',
+        nodeModel: lastMetrics?.nodeModel || '',
+        failoverCount: lastMetrics?.failoverCount || 0,
       },
       contextUsage: this.context.getUsageStats(),
     };

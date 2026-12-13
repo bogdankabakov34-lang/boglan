@@ -1085,6 +1085,58 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   .tb-mcp-btn.has-live .tb-mcp-dot {
     background: var(--success); box-shadow: 0 0 6px var(--success);
   }
+  .tb-cloud-btn.has-live {
+    border-color: rgba(122, 162, 247, 0.55);
+    color: var(--text);
+    background: rgba(122, 162, 247, 0.14);
+  }
+  .tb-cloud-btn.has-live .tb-mcp-dot {
+    background: var(--accent); box-shadow: 0 0 7px var(--accent);
+  }
+  .cloud-mode-grid {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px;
+  }
+  .cloud-mode-btn {
+    display: flex; flex-direction: column; gap: 2px;
+    padding: 8px 9px; border-radius: 10px; text-align: left;
+    border: 1px solid var(--border); background: var(--surface-2);
+    color: var(--text-muted); cursor: pointer; font-size: 12px;
+    transition: border-color .15s, background .15s, color .15s;
+  }
+  .cloud-mode-btn:hover { border-color: var(--border-strong); color: var(--text); }
+  .cloud-mode-btn.active {
+    border-color: var(--accent); background: rgba(122, 162, 247, 0.14); color: var(--text);
+  }
+  .cloud-mode-btn strong { font-size: 12px; color: var(--text); }
+  .cloud-mode-btn span { font-size: 10.5px; color: var(--text-soft); }
+  .cloud-node-card {
+    border: 1px solid var(--border); border-radius: 11px;
+    background: var(--surface-2); padding: 10px; display: flex; flex-direction: column; gap: 7px;
+  }
+  .cloud-node-card.is-disabled { opacity: 0.58; }
+  .cloud-node-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .cloud-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--text-soft); }
+  .cloud-dot.healthy { background: var(--success); box-shadow: 0 0 6px var(--success); }
+  .cloud-dot.cooldown, .cloud-dot.degraded { background: var(--warning); }
+  .cloud-dot.auth_error, .cloud-dot.offline { background: var(--danger); }
+  .cloud-dot.needs_key { background: var(--text-soft); }
+  .cloud-metrics-row {
+    display: flex; flex-wrap: wrap; gap: 5px; font-size: 11px; color: var(--text-muted);
+    font-family: var(--mono);
+  }
+  .cloud-badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 7px; border-radius: 999px; font-size: 10.5px;
+    border: 1px solid var(--border); background: var(--surface);
+  }
+  .cloud-badge.ok { color: var(--success); border-color: rgba(74, 222, 128, 0.35); }
+  .cloud-badge.warn { color: var(--warning); border-color: rgba(251, 191, 36, 0.35); }
+  .cloud-badge.err { color: var(--danger); border-color: rgba(248, 113, 113, 0.35); }
+  .cloud-log-item {
+    font-size: 11.5px; padding: 7px 9px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--surface-2);
+    display: flex; flex-direction: column; gap: 2px;
+  }
 
   .tools-hub-pop {
     position: fixed;
@@ -1442,7 +1494,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     .topbar { height: 48px; padding: 0 8px; gap: 4px; }
     .tb-tabs { max-width: 42vw; }
     .speed-pill .spark, .speed-pill #hudTokens { display: none; }
-    .drawer, .drawer.right, .drawer.left, #drawerImagine, #drawerMcp, #drawerGithub, #drawerStudio {
+    .drawer, .drawer.right, .drawer.left, #drawerImagine, #drawerMcp, #drawerCloud, #drawerGithub, #drawerStudio {
       width: 100vw !important; max-width: 100vw !important;
       padding-bottom: env(safe-area-inset-bottom, 12px);
     }
@@ -1483,6 +1535,12 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         </svg>
         <span class="sp-tok" id="hudTokens">0 ток.</span>
       </div>
+
+      <!-- 1-CLICK UNINTERRUPTED TURBO CLOUD MESH PILL -->
+      <button class="tb-mcp-btn tb-cloud-btn" id="btnDrawerCloud" title="Бесперебойный Турбо-Кластер бесплатных быстрых серверов (Failover)">
+        <span class="tb-mcp-dot"></span>
+        <span id="cloudTopLbl">⚡ Турбо</span>
+      </button>
 
       <!-- 1-CLICK MCP HUB PILL (PC & Apps) -->
       <button class="tb-mcp-btn" id="btnDrawerMcp" title="Быстрое подключение MCP программ и всего ПК">
@@ -1746,6 +1804,10 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 
     <div class="pop-div"></div>
     <div class="section-lbl"><span>Управление и инструменты</span></div>
+    <button class="btn" id="dlCloud">
+      <svg class="menu-ico" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+      <span>⚡ Бесперебойный Турбо-Кластер</span>
+    </button>
     <button class="btn" id="dlMcp">
       <svg class="menu-ico" viewBox="0 0 24 24"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
       <span>MCP: Подключить ПК и программы</span>
@@ -2068,13 +2130,16 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">🔧 Чем генерировать изображения (движок)</div>
         <select class="select" id="igBackendSelect">
           <option value="auto">⚡ Автовыбор (под ваш ПК)</option>
+          <option value="cloud_auto">☁️ Бесплатное Облако (Авто-Failover: Pollinations → AI Horde → ПК)</option>
+          <option value="pollinations">🌸 Pollinations.AI (Бесплатное облако · Flux)</option>
+          <option value="aihorde">🌐 AI Horde GPU (Бесплатное облако · Без ключа)</option>
           <option value="vulkan">🎮 Vulkan GPU (AMD / Intel / NVIDIA)</option>
           <option value="cuda12">🟢 CUDA 12 GPU (NVIDIA — быстрее и стабильнее)</option>
           <option value="rocm">🔴 ROCm GPU (AMD)</option>
           <option value="cpu">🖥️ CPU (Процессор — без видеодрайвера)</option>
           <option value="a1111">🌐 WebUI Forge / Automatic1111 (API)</option>
           <option value="comfyui">🧩 ComfyUI (API)</option>
-          <option value="openai_api">🔌 Локальный OpenAI Image API</option>
+          <option value="openai_api">🔌 Внешний / Локальный OpenAI Image API</option>
         </select>
       </div>
 
@@ -2098,6 +2163,13 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
           <div style="font-size:11px;color:var(--text-soft)">URL OpenAI-совместимого Image API</div>
           <input class="input" id="igOpenaiUrl" value="http://127.0.0.1:8080/v1/images/generations" placeholder="http://127.0.0.1:8080/v1/images/generations" />
           <input class="input" id="igOpenaiModel" placeholder="Имя модели (необязательно)" />
+          <input class="input" id="igOpenaiKey" type="password" placeholder="API-ключ Bearer (необязательно)" />
+        </div>
+        <div id="igCloudImgWrap" style="display:none;flex-direction:column;gap:6px">
+          <div style="font-size:11px;color:var(--text-soft)">☁️ Настройки бесплатного облака фото (ключи необязательны — работает сразу!)</div>
+          <input class="input" id="igPollinationsModel" value="flux" placeholder="Модель Pollinations (напр. flux, turbo)" />
+          <input class="input" id="igPollinationsKey" type="password" placeholder="Pollinations sk_ ключ (необязательно — enter.pollinations.ai)" />
+          <input class="input" id="igAihordeKey" value="0000000000" placeholder="AI Horde ключ (0000000000 — бесплатный анонимный)" />
         </div>
       </div>
 
@@ -2900,6 +2972,112 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   </div>
 </aside>
 
+<!-- RIGHT DRAWER: UNINTERRUPTED FREE HIGH-SPEED CLOUD MESH (TURBO FAILOVER) -->
+<aside class="drawer right" id="drawerCloud" style="width:450px">
+  <div class="drawer-head">
+    <span style="display:inline-flex;align-items:center;gap:7px">⚡ Бесперебойный Турбо-Кластер</span>
+    <button class="tb-icon" id="closeCloud">✕</button>
+  </div>
+  <div class="drawer-body">
+    <!-- 1-CLICK HERO BANNER -->
+    <div class="mcp-hero-banner" id="cloudHeroBanner">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <div>
+          <div style="font-size:13.5px;font-weight:700" id="cloudHeroTitle">🚀 Высокоскоростные бесплатные серверы</div>
+          <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px" id="cloudHeroSub">
+            Авто-Failover при 429/сбое/зависании + резерв на локальную Ollama
+          </div>
+        </div>
+        <button class="btn btn-primary btn-sm" id="btnCloudQuickToggle">Включить</button>
+      </div>
+      <div class="cloud-metrics-row" id="cloudSummaryMetrics">
+        <span class="cloud-badge" id="cloudStatReady">Готово: 0</span>
+        <span class="cloud-badge" id="cloudStatSpeed">Пик: —</span>
+      </div>
+    </div>
+
+    <!-- MODE SELECTOR -->
+    <div>
+      <div style="font-size:11px;color:var(--text-soft);margin-bottom:5px;text-transform:uppercase;letter-spacing:.04em">Режим маршрутизации</div>
+      <div class="cloud-mode-grid" id="cloudModeGrid">
+        <button class="cloud-mode-btn" data-cloud-mode="local_only">
+          <strong>🖥️ Только ПК</strong>
+          <span>100% локальная Ollama</span>
+        </button>
+        <button class="cloud-mode-btn" data-cloud-mode="turbo_failover">
+          <strong>🚀 Турбо-Кластер</strong>
+          <span>Быстрое облако → Резерв → ПК</span>
+        </button>
+        <button class="cloud-mode-btn" data-cloud-mode="local_first">
+          <strong>🛡️ ПК + Резерв</strong>
+          <span>Ollama → Облако при сбое</span>
+        </button>
+        <button class="cloud-mode-btn" data-cloud-mode="cloud_only">
+          <strong>☁️ Только Облако</strong>
+          <span>Работает даже без Ollama</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- ROUTING STRATEGY & WATCHDOG SETTINGS -->
+    <div style="display:grid;grid-template-columns:1fr 125px;gap:6px;align-items:end">
+      <div>
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">Алгоритм выбора сервера</div>
+        <select class="select" id="cloudStrategySel">
+          <option value="fastest">⚡ Самый быстрый (авто по ток/с)</option>
+          <option value="priority">📋 По приоритету (сверху вниз)</option>
+          <option value="round_robin">⚖️ Балансировка квот (Round-Robin)</option>
+        </select>
+      </div>
+      <div>
+        <div style="font-size:11px;color:var(--text-soft);margin-bottom:3px">TTFT-таймаут (сек)</div>
+        <input class="input" id="cloudTtftInput" type="number" min="4" max="60" value="14" />
+      </div>
+    </div>
+
+    <div style="display:flex;flex-wrap:wrap;gap:10px;font-size:11.5px;color:var(--text-muted)">
+      <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">
+        <input type="checkbox" id="cloudFallbackLocalChk" checked /> Резерв на локальную Ollama
+      </label>
+      <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">
+        <input type="checkbox" id="cloudMidResumeChk" checked /> Продолжать ответ при обрыве
+      </label>
+    </div>
+
+    <!-- CLOUD TABS -->
+    <div class="studio-tabs">
+      <button class="studio-tab active" data-cloud-tab="nodes">⚡ Пул (<span id="cloudNodesCnt">0</span>)</button>
+      <button class="studio-tab" data-cloud-tab="presets">➕ Добавить сервер</button>
+      <button class="studio-tab" data-cloud-tab="log">📜 Лог Failover</button>
+    </div>
+
+    <!-- PANE 1: ACTIVE FAILOVER POOL -->
+    <div class="studio-pane active" id="cloudPaneNodes">
+      <div style="display:flex;gap:6px">
+        <button class="btn btn-sm" id="btnCloudProbeAll" style="flex:1">⚡ Проверить скорость всех</button>
+        <button class="btn btn-sm" id="btnCloudResetAll" title="Сбросить cooldown и ошибки у всех узлов">↻ Сбросить cooldown</button>
+      </div>
+      <div id="cloudNodesList" style="display:flex;flex-direction:column;gap:8px"></div>
+    </div>
+
+    <!-- PANE 2: FREE HIGH-SPEED SERVERS CATALOG & CUSTOM ADD -->
+    <div class="studio-pane" id="cloudPanePresets">
+      <div style="font-size:11.5px;color:var(--text-muted);line-height:1.45">
+        Добавьте 2–4 бесплатных сервера (без банковской карты) — при лимите 429 на одном OllamaCode мгновенно переключит генерацию на следующий со скоростью до <b>500–1000+ ток/с</b>!
+      </div>
+      <div id="cloudPresetsList" style="display:flex;flex-direction:column;gap:8px"></div>
+    </div>
+
+    <!-- PANE 3: LIVE FAILOVER & RECOVERY LOG -->
+    <div class="studio-pane" id="cloudPaneLog">
+      <div style="font-size:11.5px;color:var(--text-muted)">
+        История автоматических переключений, проверок кластера и восстановления после лимитов 429/таймаутов.
+      </div>
+      <div id="cloudLogList" style="display:flex;flex-direction:column;gap:6px"></div>
+    </div>
+  </div>
+</aside>
+
 <!-- MODEL ARENA MODAL (Side-by-Side 2-Model Battle + Leaderboard) -->
 <div class="modal-bg" id="arenaModal">
   <div class="modal arena-modal">
@@ -3310,11 +3488,13 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   });
 
   // --- Live Speed HUD ---
-  function setSpeedHud({ tokPerSec = 0, tokens = 0, live = false, reset = false }) {
+  function setSpeedHud({ tokPerSec = 0, tokens = 0, live = false, reset = false, providerLabel = '' }) {
     const pill = document.getElementById('speedPill');
+    const cloudReady = Boolean(S.cloud && S.cloud.active && S.cloud.readyCount > 0);
     pill.classList.toggle('live', live);
-    pill.classList.toggle('offline', !S.connected);
-    document.getElementById('hudSpeed').textContent = (Number(tokPerSec) || 0).toFixed(1) + ' ток/с';
+    pill.classList.toggle('offline', !S.connected && !cloudReady);
+    const speedTxt = (Number(tokPerSec) || 0).toFixed(1) + ' ток/с';
+    document.getElementById('hudSpeed').textContent = providerLabel ? speedTxt + ' · ' + providerLabel : speedTxt;
     document.getElementById('hudTokens').textContent = (Number(tokens) || 0) + ' ток.';
     if (reset) S.spark = [];
     if (tokPerSec > 0) {
@@ -3364,6 +3544,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     document.getElementById('drawerStudio').classList.remove('open');
     document.getElementById('drawerMonitor').classList.remove('open');
     document.getElementById('drawerMcp').classList.remove('open');
+    document.getElementById('drawerCloud').classList.remove('open');
     document.getElementById('drawerBackdrop').classList.remove('show');
     document.getElementById('btnDrawerLeft').classList.remove('active');
     document.getElementById('btnDrawerFiles').classList.remove('active');
@@ -3373,6 +3554,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     document.getElementById('btnDrawerStudio').classList.remove('active');
     document.getElementById('btnDrawerMonitor').classList.remove('active');
     document.getElementById('btnDrawerMcp').classList.remove('active');
+    document.getElementById('btnDrawerCloud').classList.remove('active');
     if (window.__stopMonitorPoll) window.__stopMonitorPoll();
   };
   document.getElementById('drawerBackdrop').addEventListener('click', closeDrawers);
@@ -3385,6 +3567,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   document.getElementById('closeStudio').addEventListener('click', closeDrawers);
   document.getElementById('closeMonitor').addEventListener('click', closeDrawers);
   document.getElementById('closeMcp').addEventListener('click', closeDrawers);
+  document.getElementById('closeCloud').addEventListener('click', closeDrawers);
 
   document.getElementById('btnDrawerLeft').addEventListener('click', () => {
     const isOpen = document.getElementById('drawerLeft').classList.contains('open');
@@ -3496,6 +3679,10 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       comfyUrl: document.getElementById('igComfyUrl').value.trim(),
       openaiImageUrl: document.getElementById('igOpenaiUrl').value.trim(),
       openaiImageModel: document.getElementById('igOpenaiModel').value.trim(),
+      openaiImageApiKey: document.getElementById('igOpenaiKey').value.trim(),
+      pollinationsModel: document.getElementById('igPollinationsModel').value.trim() || 'flux',
+      pollinationsApiKey: document.getElementById('igPollinationsKey').value.trim(),
+      aihordeApiKey: document.getElementById('igAihordeKey').value.trim() || '0000000000',
       vramLimitPct: Number(document.getElementById('igVramSlider').value),
       cpuThreads: Number(document.getElementById('igCpuSlider').value) || 4,
       ramLimitPct: Number(document.getElementById('igRamSlider').value) || 70,
@@ -3513,11 +3700,13 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 
   function updateImagineBackendFieldVisibility() {
     const b = document.getElementById('igBackendSelect').value;
-    const isExt = b === 'a1111' || b === 'comfyui' || b === 'openai_api';
+    const isCloudImg = b === 'cloud_auto' || b === 'pollinations' || b === 'aihorde';
+    const isExt = b === 'a1111' || b === 'comfyui' || b === 'openai_api' || isCloudImg;
     document.getElementById('igExternalUrlBox').style.display = isExt ? 'flex' : 'none';
     document.getElementById('igA1111UrlWrap').style.display = b === 'a1111' ? 'block' : 'none';
     document.getElementById('igComfyUrlWrap').style.display = b === 'comfyui' ? 'block' : 'none';
     document.getElementById('igOpenaiUrlWrap').style.display = b === 'openai_api' ? 'flex' : 'none';
+    document.getElementById('igCloudImgWrap').style.display = isCloudImg ? 'flex' : 'none';
     document.getElementById('igGpuSelectRow').style.display = (b === 'cpu' || isExt) ? 'none' : 'block';
   }
 
@@ -3651,6 +3840,10 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     document.getElementById('igComfyUrl').value = cfg.comfyUrl || 'http://127.0.0.1:8188';
     document.getElementById('igOpenaiUrl').value = cfg.openaiImageUrl || 'http://127.0.0.1:8080/v1/images/generations';
     document.getElementById('igOpenaiModel').value = cfg.openaiImageModel || '';
+    document.getElementById('igOpenaiKey').value = cfg.openaiImageApiKey || '';
+    document.getElementById('igPollinationsModel').value = cfg.pollinationsModel || 'flux';
+    document.getElementById('igPollinationsKey').value = cfg.pollinationsApiKey || '';
+    document.getElementById('igAihordeKey').value = cfg.aihordeApiKey || '0000000000';
 
     const cpuSlider = document.getElementById('igCpuSlider');
     cpuSlider.max = String(cores);
@@ -3689,13 +3882,18 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     const hasWebui = ig?.engine === 'a1111';
     const hasComfy = ig?.engine === 'comfyui';
     const chosenB = ig?.settings?.backend || 'auto';
-    const hasEngine = hasSd || hasWebui || hasComfy || chosenB === 'openai_api';
+    const hasCloudImg = ig?.engine === 'cloud' || chosenB === 'cloud_auto' || chosenB === 'pollinations' || chosenB === 'aihorde';
+    const hasEngine = hasCloudImg || hasSd || hasWebui || hasComfy || chosenB === 'openai_api';
     const models = ig?.installedModels || [];
     const instVars = ig?.installedVariants || {};
     const instList = Object.entries(instVars).filter(([, v]) => v).map(([k]) => k.toUpperCase());
-    btnTop.classList.toggle('has-live', hasEngine && (models.length > 0 || hasWebui || hasComfy || chosenB === 'openai_api'));
+    btnTop.classList.toggle('has-live', hasEngine && (models.length > 0 || hasCloudImg || hasWebui || hasComfy || chosenB === 'openai_api'));
 
-    if (hasSd) {
+    if (hasCloudImg) {
+      pill.className = 'pill green';
+      pill.textContent = chosenB === 'aihorde' ? '● AI Horde GPU (облако)' : chosenB === 'pollinations' ? '● Pollinations.AI (облако)' : '● Бесплатное облако (Failover)';
+      installBox.style.display = 'none';
+    } else if (hasSd) {
       pill.className = 'pill green';
       pill.textContent = '● sd.cpp готов' + (instList.length ? ' (' + instList.join(', ') + ')' : '');
       installBox.style.display = 'none';
@@ -4822,10 +5020,12 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     S.browser = s.browser || { running: false };
     S.github = s.github || null;
     S.mcp = s.mcp || { servers: [], presets: [], connectedCount: 0, totalTools: 0 };
+    S.cloud = s.cloud || { mode: 'local_only', strategy: 'fastest', active: false, readyCount: 0, healthyCount: 0, nodes: [], presets: [], events: [] };
     if (s.voice) S.voice = { ...S.voice, ...s.voice };
 
     renderChrome();
     if (window.__renderMcpChrome) window.__renderMcpChrome();
+    if (window.__renderCloudChrome) window.__renderCloudChrome();
     renderTabs();
     renderAllMessages();
     updateVisionBar();
@@ -4844,13 +5044,18 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       Boolean(S.github?.authenticated || S.github?.isGitRepo || (S.github?.connectedCount || 0) > 0)
     );
     // Bottom-left model badge
-    const mName = !S.connected
-      ? 'Ollama не запущена'
-      : S.activeModel
-        ? S.activeModel.name
-        : 'Выбрать модель';
+    const cloudLive = Boolean(S.cloud && S.cloud.active && S.cloud.readyCount > 0);
+    const mName = cloudLive && S.cloud.mode !== 'local_first'
+      ? ('⚡ Турбо-Кластер (' + (S.cloud.healthyCount || S.cloud.readyCount) + ' серв.)')
+      : !S.connected
+        ? (cloudLive ? ('⚡ Облачный резерв (' + S.cloud.readyCount + ')') : 'Ollama не запущена')
+        : S.activeModel
+          ? S.activeModel.name
+          : 'Выбрать модель';
     document.getElementById('modelNameFoot').textContent = mName;
-    document.getElementById('modelSq').textContent = S.activeModel ? S.activeModel.name[0].toUpperCase() : '!';
+    document.getElementById('modelSq').textContent = cloudLive && S.cloud.mode !== 'local_first'
+      ? '⚡'
+      : S.activeModel ? S.activeModel.name[0].toUpperCase() : '!';
 
     // Bottom-right clickable workspace path (with git branch indicator when inside a GitHub/Git repo)
     const ghBranch = S.github?.isGitRepo && S.github?.branch ? ' [⎇ ' + S.github.branch + ']' : '';
@@ -5533,6 +5738,8 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 
   // --- Interactive / Commands & @ Context Popovers ---
   const SLASH_CMDS = [
+    { cmd: '/cloud', desc: '⚡ Бесперебойный Турбо-Кластер бесплатных серверов (Failover)', run: () => openCloudDrawer('nodes') },
+    { cmd: '/turbo', desc: '🚀 Мгновенно включить/выключить ускорение через бесплатные серверы', run: () => quickToggleCloudTurbo() },
     { cmd: '/mcp', desc: '🔌 MCP Hub: подключить весь ПК и программы в 1 клик', run: () => openMcpDrawer('presets') },
     { cmd: '/pc', desc: '🖥️ Мгновенно подключить/отключить MCP всего ПК', run: () => togglePcFullMcp() },
     { cmd: '/new', desc: 'Новая сессия чата', run: () => createNewSession() },
@@ -5711,9 +5918,11 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
           const cur = S.sessions.find((x) => x.id === d.sessionId);
           if (cur) { cur.title = d.sessionTitle; renderTabs(); }
         } else if (ev === 'progress') {
-          setSpeedHud({ tokPerSec: d.tokPerSec, tokens: d.tokens, live: d.phase !== 'done' });
+          const shortProv = d.provider && d.provider !== 'ollama' ? String(d.nodeName || d.provider).split(' ')[0] : '';
+          setSpeedHud({ tokPerSec: d.tokPerSec, tokens: d.tokens, live: d.phase !== 'done', providerLabel: shortProv });
           a.stats.innerHTML =
             '<span class="sp-hi">⚡ ' + (Number(d.tokPerSec) || 0).toFixed(1) + ' ток/с</span>' +
+            (d.nodeName && d.provider !== 'ollama' ? ' <span>·</span> <span style="color:var(--accent)">' + esc(d.nodeName) + '</span>' : '') +
             ' <span>·</span> ' + (d.tokens || 0) + ' ток.' +
             ' <span>·</span> ' + ((d.elapsedMs || 0) / 1000).toFixed(1) + 'с' +
             (d.ttftMs ? ' <span>·</span> TTFT ' + d.ttftMs + 'мс' : '');
@@ -5756,7 +5965,9 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         } else if (ev === 'done') {
           paintMd();
           const m = d.metrics || {};
-          setSpeedHud({ tokPerSec: m.tokPerSec || 0, tokens: m.evalCount || 0, live: false });
+          const shortProvDone = m.provider && m.provider !== 'ollama' ? String(m.nodeName || m.provider).split(' ')[0] : '';
+          setSpeedHud({ tokPerSec: m.tokPerSec || 0, tokens: m.evalCount || 0, live: false, providerLabel: shortProvDone });
+          if (d.cloud) { S.cloud = d.cloud; if (window.__renderCloudChrome) window.__renderCloudChrome(); }
           if (Array.isArray(d.sessions)) { S.sessions = d.sessions; renderTabs(); }
           if (d.browser) {
             S.browser = d.browser;
@@ -5777,14 +5988,18 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
           renderChrome();
           const parts = [
             '<span class="sp-hi">⚡ ' + (Number(m.tokPerSec) || 0).toFixed(1) + ' ток/с</span>',
-            (m.evalCount || 0) + ' ток.',
-            'TTFT ' + (m.ttftMs || 0) + 'мс',
           ];
+          if (m.nodeName && m.provider && m.provider !== 'ollama') {
+            parts.push('<span style="color:var(--accent)">' + esc(m.nodeName) + (m.nodeModel ? ' · ' + esc(m.nodeModel) : '') + '</span>');
+          }
+          parts.push((m.evalCount || 0) + ' ток.', 'TTFT ' + (m.ttftMs || 0) + 'мс');
+          if (m.failoverCount > 0) parts.push('↻ failover ×' + m.failoverCount);
           if (typeof m.kvCachePct === 'number') parts.push('KV-кэш ~' + m.kvCachePct + '%');
           a.stats.innerHTML = parts.join(' <span>·</span> ');
           if (S.doneSound && !voiceReply && typeof playJarvisTone === 'function') playJarvisTone('done');
           if (voiceReply && window.__jarvisOnTurnDone) window.__jarvisOnTurnDone(a.rawText);
         } else if (ev === 'error') {
+          if (d.cloud) { S.cloud = d.cloud; if (window.__renderCloudChrome) window.__renderCloudChrome(); }
           const n = document.createElement('div');
           n.className = 'notice-row error'; n.textContent = '✗ ' + (d.message || 'Ошибка');
           a.notices.appendChild(n);
@@ -8240,6 +8455,405 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     } finally {
       btn.disabled = false;
     }
+  });
+
+  // ===================== UNINTERRUPTED TURBO CLOUD MESH CONTROLLER =====================
+  let activeCloudTab = 'nodes';
+
+  function setCloudTab(tab) {
+    activeCloudTab = tab;
+    document.querySelectorAll('[data-cloud-tab]').forEach((b) => b.classList.toggle('active', b.dataset.cloudTab === tab));
+    document.getElementById('cloudPaneNodes').classList.toggle('active', tab === 'nodes');
+    document.getElementById('cloudPanePresets').classList.toggle('active', tab === 'presets');
+    document.getElementById('cloudPaneLog').classList.toggle('active', tab === 'log');
+  }
+  document.querySelectorAll('[data-cloud-tab]').forEach((b) => b.addEventListener('click', () => setCloudTab(b.dataset.cloudTab)));
+
+  async function refreshCloudStatus() {
+    try {
+      const r = await api('/api/cloud/status');
+      if (r.cloud) S.cloud = r.cloud;
+      if (r.activeModel !== undefined) S.activeModel = r.activeModel;
+      renderCloudUi();
+      renderChrome();
+    } catch {}
+  }
+
+  async function quickToggleCloudTurbo() {
+    const isActive = Boolean(S.cloud && S.cloud.active);
+    try {
+      const r = isActive
+        ? await api('/api/cloud/config', { method: 'POST', body: { mode: 'local_only' } })
+        : await api('/api/cloud/quick-enable', { method: 'POST', body: {} });
+      if (r.cloud) S.cloud = r.cloud;
+      if (r.activeModel !== undefined) S.activeModel = r.activeModel;
+      renderCloudUi();
+      renderChrome();
+      setSpeedHud({ tokPerSec: 0, tokens: 0, live: false });
+    } catch (err) {
+      alert('Ошибка переключения Турбо-кластера: ' + err.message);
+    }
+  }
+
+  function renderCloudChrome() {
+    const c = S.cloud || { mode: 'local_only', active: false, readyCount: 0, healthyCount: 0 };
+    const topBtn = document.getElementById('btnDrawerCloud');
+    const topLbl = document.getElementById('cloudTopLbl');
+    if (topBtn && topLbl) {
+      topBtn.classList.toggle('has-live', Boolean(c.active && c.readyCount > 0));
+      if (!c.active) {
+        topLbl.textContent = '⚡ Турбо';
+      } else if (c.mode === 'local_first') {
+        topLbl.textContent = '🛡️ Резерв (' + (c.healthyCount || c.readyCount) + ')';
+      } else if (c.mode === 'cloud_only') {
+        topLbl.textContent = '☁️ Облако (' + (c.healthyCount || c.readyCount) + ')';
+      } else {
+        topLbl.textContent = '⚡ Турбо (' + (c.healthyCount || c.readyCount) + ')';
+      }
+    }
+    if (document.getElementById('drawerCloud').classList.contains('open')) {
+      renderCloudUi();
+    }
+  }
+  window.__renderCloudChrome = renderCloudChrome;
+
+  function renderCloudUi() {
+    const c = S.cloud || { mode: 'local_only', strategy: 'fastest', active: false, readyCount: 0, healthyCount: 0, nodes: [], presets: [], events: [] };
+    const topBtn = document.getElementById('btnDrawerCloud');
+    const topLbl = document.getElementById('cloudTopLbl');
+    if (topBtn && topLbl) {
+      topBtn.classList.toggle('has-live', Boolean(c.active && c.readyCount > 0));
+      topLbl.textContent = !c.active
+        ? '⚡ Турбо'
+        : c.mode === 'local_first'
+          ? '🛡️ Резерв (' + (c.healthyCount || c.readyCount) + ')'
+          : c.mode === 'cloud_only'
+            ? '☁️ Облако (' + (c.healthyCount || c.readyCount) + ')'
+            : '⚡ Турбо (' + (c.healthyCount || c.readyCount) + ')';
+    }
+
+    const qBtn = document.getElementById('btnCloudQuickToggle');
+    const heroTitle = document.getElementById('cloudHeroTitle');
+    const heroSub = document.getElementById('cloudHeroSub');
+    if (c.active) {
+      qBtn.textContent = 'Отключить';
+      qBtn.classList.remove('btn-primary');
+      heroTitle.textContent = '🚀 Бесперебойный кластер АКТИВЕН';
+      heroSub.textContent = 'Здоровых узлов: ' + (c.healthyCount || 0) + ' из ' + (c.readyCount || 0) + ' готовых · авто-переключение при 429/сбое';
+    } else {
+      qBtn.textContent = '⚡ Включить';
+      qBtn.classList.add('btn-primary');
+      heroTitle.textContent = '🚀 Высокоскоростные бесплатные серверы';
+      heroSub.textContent = 'Авто-Failover при 429/сбое/зависании + резерв на локальную Ollama';
+    }
+
+    document.getElementById('cloudStatReady').textContent = 'Узлов готово: ' + (c.healthyCount || 0) + '/' + (c.readyCount || 0);
+    document.getElementById('cloudStatReady').className = 'cloud-badge ' + ((c.healthyCount || 0) > 0 ? 'ok' : 'warn');
+    document.getElementById('cloudStatSpeed').textContent = c.peakTokPerSec > 0 ? ('Пик: ' + c.peakTokPerSec + ' ток/с') : 'Пик: замер при чате';
+    document.getElementById('cloudNodesCnt').textContent = String((c.nodes || []).length);
+
+    document.querySelectorAll('[data-cloud-mode]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.cloudMode === c.mode);
+    });
+    document.getElementById('cloudStrategySel').value = c.strategy || 'fastest';
+    document.getElementById('cloudTtftInput').value = String(Math.round((c.firstTokenTimeoutMs || 14000) / 1000));
+    document.getElementById('cloudFallbackLocalChk').checked = c.autoFallbackLocal !== false;
+    document.getElementById('cloudMidResumeChk').checked = c.seamlessMidStreamResume !== false;
+
+    // 1. Render Nodes Pool
+    const nodesList = document.getElementById('cloudNodesList');
+    nodesList.innerHTML = '';
+    if (!c.nodes || c.nodes.length === 0) {
+      nodesList.innerHTML = '<div style="font-size:12px;color:var(--text-soft);padding:10px;text-align:center">Узлов пока нет. Откройте вкладку «➕ Добавить сервер».</div>';
+    } else {
+      c.nodes.forEach((node, idx) => {
+        const h = node.health || {};
+        const card = document.createElement('div');
+        card.className = 'cloud-node-card' + (node.enabled ? '' : ' is-disabled');
+
+        const statusMap = {
+          healthy: 'Готов',
+          cooldown: 'Cooldown ' + (h.cooldownRemainingSec || 0) + 'с',
+          degraded: 'Деградация',
+          auth_error: 'Ошибка ключа',
+          offline: 'Нет связи',
+          needs_key: 'Нужен ключ',
+        };
+        const statusCls = h.status === 'healthy' ? 'ok' : (h.status === 'cooldown' || h.status === 'degraded' || h.status === 'needs_key') ? 'warn' : 'err';
+
+        const modelOptions = (node.suggestedModels || [node.model]).map((m) =>
+          '<option value="' + esc(m) + '"' + (m === node.model ? ' selected' : '') + '>' + esc(m) + '</option>'
+        ).join('');
+
+        card.innerHTML =
+          '<div class="cloud-node-head">' +
+            '<div style="display:flex;align-items:center;gap:7px;min-width:0">' +
+              '<span class="cloud-dot ' + esc(h.status || 'healthy') + '"></span>' +
+              '<div style="min-width:0">' +
+                '<div style="font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(node.name) + '</div>' +
+                '<div style="font-size:10.5px;color:var(--text-soft);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(node.baseUrl) + '</div>' +
+              '</div>' +
+            '</div>' +
+            '<div style="display:flex;align-items:center;gap:3px;flex-shrink:0">' +
+              '<button class="btn btn-sm" data-act="up" title="Выше приоритет"' + (idx === 0 ? ' disabled' : '') + '>↑</button>' +
+              '<button class="btn btn-sm" data-act="down" title="Ниже приоритет"' + (idx === c.nodes.length - 1 ? ' disabled' : '') + '>↓</button>' +
+              '<button class="btn btn-sm" data-act="toggle" title="Включить / отключить">' + (node.enabled ? '✓' : '○') + '</button>' +
+              '<button class="btn btn-sm" data-act="del" title="Удалить узел">🗑</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="cloud-metrics-row">' +
+            '<span class="cloud-badge ' + statusCls + '">' + esc(statusMap[h.status] || h.status || 'Готов') + '</span>' +
+            (h.avgTokPerSec > 0 ? '<span class="cloud-badge ok">⚡ ' + h.avgTokPerSec + ' т/с</span>' : (node.speedHint ? '<span class="cloud-badge">' + esc(node.speedHint) + '</span>' : '')) +
+            (h.lastLatencyMs ? '<span class="cloud-badge">ping ' + h.lastLatencyMs + 'мс</span>' : '') +
+            ((h.successCount || h.failCount) ? '<span class="cloud-badge">✓' + (h.successCount || 0) + ' / ✗' + (h.failCount || 0) + '</span>' : '') +
+          '</div>' +
+          (h.lastError ? '<div style="font-size:11px;color:var(--danger);line-height:1.35">⚠ ' + esc(h.lastError) + '</div>' : '') +
+          '<div style="display:grid;grid-template-columns:1fr auto;gap:5px;align-items:center">' +
+            '<input class="input" data-field="model" list="dl_' + esc(node.id) + '" value="' + esc(node.model) + '" placeholder="ID модели (напр. openai/gpt-oss-120b)" style="font-size:11.5px;padding:5px 8px" />' +
+            '<button class="btn btn-sm" data-act="models" title="Загрузить список живых моделей с сервера">↻ Модели</button>' +
+            '<datalist id="dl_' + esc(node.id) + '">' + modelOptions + '</datalist>' +
+          '</div>' +
+          (node.needsAccountId
+            ? '<input class="input" data-field="accountId" value="' + esc(node.accountId || '') + '" placeholder="Cloudflare Account ID" style="font-size:11.5px;padding:5px 8px" />'
+            : '') +
+          '<div style="display:grid;grid-template-columns:1fr auto auto;gap:5px;align-items:center">' +
+            '<input class="input" data-field="apiKey" type="password" value="" placeholder="' + esc(node.hasKey ? ('Ключ сохранён: ' + node.maskedKey + ' (можно несколько через ,)') : (node.requiresKey ? 'Вставьте бесплатный API-ключ (или несколько через ,)' : 'API-ключ не требуется')) + '" style="font-size:11.5px;padding:5px 8px" />' +
+            '<button class="btn btn-sm btn-primary" data-act="save">Сохранить</button>' +
+            '<button class="btn btn-sm" data-act="probe" title="Проверить сервер">⚡ Тест</button>' +
+          '</div>' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:10.5px;color:var(--text-soft)">' +
+            '<span>' + esc(node.freeLimits || '') + '</span>' +
+            (node.signupUrl ? '<a href="' + esc(node.signupUrl) + '" target="_blank" rel="noopener noreferrer" style="color:var(--accent);white-space:nowrap;text-decoration:none">🔑 Ключ ↗</a>' : '') +
+          '</div>';
+
+        card.querySelector('[data-act="up"]').addEventListener('click', async () => {
+          const r = await api('/api/cloud/node/reorder', { method: 'POST', body: { id: node.id, direction: 'up' } });
+          S.cloud = r.cloud; renderCloudUi();
+        });
+        card.querySelector('[data-act="down"]').addEventListener('click', async () => {
+          const r = await api('/api/cloud/node/reorder', { method: 'POST', body: { id: node.id, direction: 'down' } });
+          S.cloud = r.cloud; renderCloudUi();
+        });
+        card.querySelector('[data-act="toggle"]').addEventListener('click', async () => {
+          const r = await api('/api/cloud/node/save', { method: 'POST', body: { id: node.id, enabled: !node.enabled } });
+          S.cloud = r.cloud; S.activeModel = r.activeModel; renderCloudUi(); renderChrome();
+        });
+        card.querySelector('[data-act="del"]').addEventListener('click', async () => {
+          const r = await api('/api/cloud/node/delete', { method: 'POST', body: { id: node.id } });
+          S.cloud = r.cloud; S.activeModel = r.activeModel; renderCloudUi(); renderChrome();
+        });
+        card.querySelector('[data-act="save"]').addEventListener('click', async (ev) => {
+          const btn = ev.currentTarget;
+          btn.disabled = true;
+          try {
+            const patch = {
+              id: node.id,
+              model: card.querySelector('[data-field="model"]').value.trim() || node.model,
+            };
+            const keyVal = card.querySelector('[data-field="apiKey"]').value.trim();
+            if (keyVal) patch.apiKey = keyVal;
+            const accEl = card.querySelector('[data-field="accountId"]');
+            if (accEl) patch.accountId = accEl.value.trim();
+            const r = await api('/api/cloud/node/save', { method: 'POST', body: patch });
+            S.cloud = r.cloud; S.activeModel = r.activeModel;
+            renderCloudUi(); renderChrome();
+          } catch (err) {
+            alert(err.message);
+          } finally {
+            btn.disabled = false;
+          }
+        });
+        card.querySelector('[data-act="probe"]').addEventListener('click', async (ev) => {
+          const btn = ev.currentTarget;
+          btn.disabled = true; btn.textContent = '...';
+          try {
+            const r = await api('/api/cloud/probe', { method: 'POST', body: { id: node.id } });
+            S.cloud = r.cloud; renderCloudUi();
+          } catch (err) {
+            alert(err.message);
+          } finally {
+            btn.disabled = false; btn.textContent = '⚡ Тест';
+          }
+        });
+        card.querySelector('[data-act="models"]').addEventListener('click', async (ev) => {
+          const btn = ev.currentTarget;
+          btn.disabled = true; btn.textContent = '...';
+          try {
+            const keyVal = card.querySelector('[data-field="apiKey"]').value.trim();
+            const accEl = card.querySelector('[data-field="accountId"]');
+            const r = await api('/api/cloud/models', {
+              method: 'POST',
+              body: { nodeId: node.id, apiKey: keyVal || undefined, accountId: accEl ? accEl.value.trim() : undefined },
+            });
+            if (r.models && r.models.length > 0) {
+              const dl = card.querySelector('datalist');
+              if (dl) dl.innerHTML = r.models.map((m) => '<option value="' + esc(m) + '"></option>').join('');
+              alert('Найдено моделей: ' + r.models.length + (r.ok ? ' (пинг ' + r.latencyMs + ' мс)' : ' (из каталога)') + '. Нажмите на поле модели, чтобы выбрать.');
+            } else if (r.error) {
+              alert('Не удалось загрузить модели: ' + r.error);
+            }
+          } finally {
+            btn.disabled = false; btn.textContent = '↻ Модели';
+          }
+        });
+
+        nodesList.appendChild(card);
+      });
+    }
+
+    // 2. Render Presets Catalog
+    const presetsList = document.getElementById('cloudPresetsList');
+    presetsList.innerHTML = '';
+    for (const p of (c.presets || [])) {
+      const card = document.createElement('div');
+      card.className = 'cloud-node-card';
+      const alreadyCount = (c.nodes || []).filter((n) => n.presetId === p.id).length;
+      card.innerHTML =
+        '<div class="cloud-node-head">' +
+          '<div>' +
+            '<div style="font-size:12.5px;font-weight:700">' + esc(p.name) + (alreadyCount > 0 ? ' <span class="cloud-badge ok">добавлен ×' + alreadyCount + '</span>' : '') + '</div>' +
+            '<div style="font-size:11px;color:var(--accent)">' + esc(p.badge) + ' · ' + esc(p.speedHint) + '</div>' +
+          '</div>' +
+          (p.signupUrl ? '<a class="btn btn-sm" href="' + esc(p.signupUrl) + '" target="_blank" rel="noopener noreferrer">🔑 Получить ключ</a>' : '') +
+        '</div>' +
+        '<div style="font-size:11px;color:var(--text-muted);line-height:1.4">' + esc(p.freeLimits) + '</div>' +
+        (p.id === 'custom_openai'
+          ? '<input class="input" data-p="baseUrl" value="' + esc(p.baseUrl) + '" placeholder="https://.../v1" style="font-size:11.5px;padding:5px 8px" />'
+          : '') +
+        (p.needsAccountId
+          ? '<input class="input" data-p="accountId" placeholder="Cloudflare Account ID" style="font-size:11.5px;padding:5px 8px" />'
+          : '') +
+        '<div style="display:grid;grid-template-columns:1fr 1fr auto;gap:5px;align-items:center">' +
+          '<input class="input" data-p="apiKey" type="password" placeholder="' + (p.requiresKey ? 'API-ключ (можно несколько через ,)' : 'Ключ не нужен') + '" style="font-size:11.5px;padding:5px 8px" />' +
+          '<input class="input" data-p="model" value="' + esc(p.defaultModel) + '" placeholder="Модель" style="font-size:11.5px;padding:5px 8px" />' +
+          '<button class="btn btn-sm btn-primary" data-p="add">➕ Добавить</button>' +
+        '</div>';
+
+      card.querySelector('[data-p="add"]').addEventListener('click', async (ev) => {
+        const btn = ev.currentTarget;
+        const apiKey = card.querySelector('[data-p="apiKey"]').value.trim();
+        const model = card.querySelector('[data-p="model"]').value.trim() || p.defaultModel;
+        const baseEl = card.querySelector('[data-p="baseUrl"]');
+        const accEl = card.querySelector('[data-p="accountId"]');
+        btn.disabled = true;
+        try {
+          const r = await api('/api/cloud/node/save', {
+            method: 'POST',
+            body: {
+              presetId: p.id,
+              name: p.name,
+              baseUrl: baseEl ? baseEl.value.trim() : p.baseUrl,
+              accountId: accEl ? accEl.value.trim() : '',
+              apiKey: apiKey || p.defaultApiKey || '',
+              model,
+              enabled: true,
+            },
+          });
+          S.cloud = r.cloud;
+          S.activeModel = r.activeModel;
+          // Auto-activate turbo_failover if user just added a fast free key while still in local_only!
+          if (S.cloud.mode === 'local_only' && (!p.requiresKey || apiKey)) {
+            const r2 = await api('/api/cloud/config', { method: 'POST', body: { mode: 'turbo_failover' } });
+            S.cloud = r2.cloud;
+            S.activeModel = r2.activeModel;
+          }
+          renderCloudUi();
+          renderChrome();
+          setCloudTab('nodes');
+        } catch (err) {
+          alert('Ошибка добавления: ' + err.message);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+      presetsList.appendChild(card);
+    }
+
+    // 3. Render Failover Log
+    const logList = document.getElementById('cloudLogList');
+    logList.innerHTML = '';
+    const evs = c.events || [];
+    if (evs.length === 0) {
+      logList.innerHTML = '<div style="font-size:12px;color:var(--text-soft);padding:10px;text-align:center">Событий переключения пока нет — всё работает стабильно.</div>';
+    } else {
+      for (const ev of evs) {
+        const row = document.createElement('div');
+        row.className = 'cloud-log-item';
+        const timeStr = ev.ts ? new Date(ev.ts).toLocaleTimeString('ru-RU') : '';
+        row.innerHTML =
+          '<div style="display:flex;justify-content:space-between;color:var(--text-soft);font-size:10.5px">' +
+            '<span>' + esc(String(ev.type || 'info').toUpperCase()) + '</span>' +
+            '<span>' + esc(timeStr) + '</span>' +
+          '</div>' +
+          '<div style="color:var(--text)">' + esc(ev.message || '') + '</div>';
+        logList.appendChild(row);
+      }
+    }
+  }
+
+  function openCloudDrawer(tab = 'nodes') {
+    const isOpen = document.getElementById('drawerCloud').classList.contains('open');
+    closeDrawers();
+    if (!isOpen || tab !== activeCloudTab) {
+      document.getElementById('drawerCloud').classList.add('open');
+      document.getElementById('drawerBackdrop').classList.add('show');
+      document.getElementById('btnDrawerCloud').classList.add('active');
+      setCloudTab(tab);
+      refreshCloudStatus();
+    }
+  }
+
+  document.getElementById('btnDrawerCloud').addEventListener('click', () => openCloudDrawer('nodes'));
+  document.getElementById('dlCloud').addEventListener('click', () => { closeDrawers(); openCloudDrawer('nodes'); });
+  document.getElementById('btnCloudQuickToggle').addEventListener('click', quickToggleCloudTurbo);
+
+  document.querySelectorAll('[data-cloud-mode]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        const r = await api('/api/cloud/config', { method: 'POST', body: { mode: btn.dataset.cloudMode } });
+        S.cloud = r.cloud; S.activeModel = r.activeModel;
+        renderCloudUi(); renderChrome(); setSpeedHud({ tokPerSec: 0, tokens: 0, live: false });
+      } catch (err) { alert(err.message); }
+    });
+  });
+
+  async function saveCloudRoutingOpts() {
+    try {
+      const r = await api('/api/cloud/config', {
+        method: 'POST',
+        body: {
+          strategy: document.getElementById('cloudStrategySel').value,
+          firstTokenTimeoutMs: Math.max(4, Math.min(60, Number(document.getElementById('cloudTtftInput').value) || 14)) * 1000,
+          autoFallbackLocal: document.getElementById('cloudFallbackLocalChk').checked,
+          seamlessMidStreamResume: document.getElementById('cloudMidResumeChk').checked,
+        },
+      });
+      S.cloud = r.cloud; renderCloudUi();
+    } catch (err) { alert(err.message); }
+  }
+  document.getElementById('cloudStrategySel').addEventListener('change', saveCloudRoutingOpts);
+  document.getElementById('cloudTtftInput').addEventListener('change', saveCloudRoutingOpts);
+  document.getElementById('cloudFallbackLocalChk').addEventListener('change', saveCloudRoutingOpts);
+  document.getElementById('cloudMidResumeChk').addEventListener('change', saveCloudRoutingOpts);
+
+  document.getElementById('btnCloudProbeAll').addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true; btn.textContent = 'Проверка...';
+    try {
+      const r = await api('/api/cloud/probe', { method: 'POST', body: {} });
+      S.cloud = r.cloud; renderCloudUi();
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      btn.disabled = false; btn.textContent = '⚡ Проверить скорость всех';
+    }
+  });
+
+  document.getElementById('btnCloudResetAll').addEventListener('click', async () => {
+    try {
+      const r = await api('/api/cloud/node/reset', { method: 'POST', body: {} });
+      S.cloud = r.cloud; renderCloudUi();
+    } catch (err) { alert(err.message); }
   });
 
   // Global keyboard shortcuts (Ctrl+K palette, Alt+V Jarvis HUD, Space inside Jarvis HUD)

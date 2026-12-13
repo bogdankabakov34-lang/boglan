@@ -55,6 +55,17 @@ import { AppStorage, exportSessionContent } from '../src/storage.js';
 import { SystemTelemetry, detectGpuVendor, isIntegratedGpuName, mergeDetectedGpus } from '../src/telemetry.js';
 import { MCP_PRESETS, McpManager, discoverExternalMcpConfigs } from '../src/mcp.js';
 import {
+  CLOUD_MODES,
+  CLOUD_STRATEGIES,
+  CloudMeshManager,
+  FREE_PROVIDER_PRESETS,
+  classifyProviderError,
+  convertOllamaMessagesToOpenAi,
+  maskApiKey,
+  parseKeyPool,
+  parseRetryAfterMs,
+} from '../src/cloud-mesh.js';
+import {
   IMAGE_GEN_MODELS,
   MODEL_CATEGORIES,
   MODEL_LIBRARY,
@@ -3754,6 +3765,405 @@ describe('Suite 22: v1.5.0 Multi-Platform (Win x64, Win10/11 x32, Linux x64/ARM6
     assert.deepEqual(missingIds, [], `Missing Android HTML IDs: ${missingIds.join(', ')}`);
   });
 });
+
+describe('23. Uninterrupted Free High-Speed Cloud Failover Mesh (v1.6.0)', () => {
+  it('validates presets, key masking, multi-key pool parsing, Retry-After, error classification & OpenAI multimodal conversion', () => {
+    assert.ok(FREE_PROVIDER_PRESETS.length >= 10);
+    assert.ok(FREE_PROVIDER_PRESETS.some((p) => p.id === 'groq'));
+    assert.ok(FREE_PROVIDER_PRESETS.some((p) => p.id === 'gemini'));
+    assert.ok(FREE_PROVIDER_PRESETS.some((p) => p.id === 'nvidia_nim'));
+    assert.ok(FREE_PROVIDER_PRESETS.some((p) => p.id === 'openrouter'));
+    assert.ok(FREE_PROVIDER_PRESETS.some((p) => p.id === 'pollinations_free' && !p.requiresKey));
+
+    assert.equal(maskApiKey('gsk_1234567890abcdef'), 'gsk_…cdef');
+    assert.equal(maskApiKey('keyA, keyB\nkeyC'), '•••• (+2 ключей)');
+    assert.deepEqual(parseKeyPool(' k1 , k2 \n k1 ; k3 '), ['k1', 'k2', 'k3']);
+    assert.equal(parseRetryAfterMs('25'), 25000);
+
+    const c429 = classifyProviderError({ statusCode: 429, message: 'Rate limit exceeded', retryAfter: '12' }, 1);
+    assert.equal(c429.kind, 'rate_limit');
+    assert.equal(c429.cooldownMs, 12000);
+    assert.equal(c429.retryable, true);
+
+    const cTtft = classifyProviderError({ code: 'TTFT_TIMEOUT', message: 'timeout' }, 1);
+    assert.equal(cTtft.kind, 'timeout');
+    assert.equal(cTtft.retryable, true);
+
+    const cAbort = classifyProviderError({ name: 'AbortError', message: 'aborted' }, 1);
+    assert.equal(cAbort.kind, 'abort');
+    assert.equal(cAbort.retryable, false);
+
+    const converted = convertOllamaMessagesToOpenAi([
+      { role: 'user', content: 'Look at this', images: ['AAAA'] },
+      { role: 'assistant', content: '', tool_calls: [{ id: 'tc1', function: { name: 'read_file', arguments: { path: 'a.js' } } }] },
+      { role: 'tool', content: 'ok' },
+    ]);
+    assert.ok(Array.isArray(converted[0].content));
+    assert.equal(converted[0].content[1].type, 'image_url');
+    assert.equal(converted[1].tool_calls[0].function.name, 'read_file');
+    assert.equal(converted[2].tool_call_id, 'tc1');
+
+    const cliParsed = parseCliArgs(['--turbo', '--lan', '--port', '4123']);
+    assert.equal(cliParsed.turbo, true);
+    assert.equal(cliParsed.lan, true);
+    assert.equal(cliParsed.port, 4123);
+  });
+
+  it('automatically fails over across 429 rate-limit, multi-key rotation, TTFT stall timeout, mid-stream drop & local Ollama fallback', async () => {
+    const tmp = await makeTempDir();
+    let stalledReqRef = null;
+    const hitLog = [];
+
+    // Mock OpenAI-compatible cluster server simulating 5 real-world failure modes + healthy fast node
+    const mockCloud = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const auth = req.headers.authorization || '';
+        const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+        hitLog.push({ url: req.url, auth, model: body.model });
+
+        if (req.url === '/node-429/models') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ data: [{ id: 'fast-m1' }] }));
+          return;
+        }
+        // Multi-key node: key1 gets 429, key2 succeeds!
+        if (req.url === '/node-multikey/chat/completions') {
+          if (auth === 'Bearer key_bad_429') {
+            res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '10' });
+            res.end(JSON.stringify({ error: { message: 'Too many requests' } }));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Успех через второй ключ!' } }] })}\n\n`);
+          res.write('data: [DONE]\n\n');
+          res.end();
+          return;
+        }
+        // Always 429 node
+        if (req.url === '/node-429/chat/completions') {
+          res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '20' });
+          res.end(JSON.stringify({ error: { message: 'Quota exceeded' } }));
+          return;
+        }
+        // TTFT Stall node: hangs without sending any token
+        if (req.url === '/node-stall/chat/completions') {
+          stalledReqRef = res;
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          return;
+        }
+        // Mid-stream drop node: emits 20 chars then destroys socket abruptly!
+        if (req.url === '/node-drop/chat/completions') {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Первая часть ответа, ' } }] })}\n\n`);
+          setTimeout(() => { try { res.socket?.destroy(); } catch {} }, 25);
+          return;
+        }
+        // Healthy ultra-fast backup node
+        if (req.url === '/node-fast/chat/completions') {
+          const isResume = (body.messages || []).some((m) => String(m.content || '').includes('Продолжи предыдущий ответ'));
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: 'Думаю быстро' } }] })}\n\n`);
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: isResume ? 'и бесшовное продолжение!' : 'Привет с турбо-сервера!' } }] })}\n\n`);
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 15, completion_tokens: 12 } })}\n\n`);
+          res.write('data: [DONE]\n\n');
+          res.end();
+          return;
+        }
+        res.writeHead(500);
+        res.end('server error');
+      });
+    });
+
+    await new Promise((r) => mockCloud.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${mockCloud.address().port}`;
+    const mockOllama = createMockOllamaServer();
+    const ollamaUrl = await mockOllama.start();
+    const localClient = new OllamaClient(ollamaUrl);
+
+    try {
+      const cfgPath = path.join(tmp, 'cloud-mesh.json');
+      const mesh = new CloudMeshManager({ configPath: cfgPath });
+      mesh.updateConfig({
+        mode: CLOUD_MODES.TURBO_FAILOVER,
+        strategy: CLOUD_STRATEGIES.PRIORITY,
+        firstTokenTimeoutMs: 3000,
+        nodes: [
+          { id: 'n1', presetId: 'custom_openai', name: 'Node-429', baseUrl: `${base}/node-429`, apiKey: 'k1', model: 'm1', enabled: true, priority: 10 },
+          { id: 'n2', presetId: 'custom_openai', name: 'Node-Stall', baseUrl: `${base}/node-stall`, apiKey: 'k2', model: 'm2', enabled: true, priority: 20 },
+          { id: 'n3', presetId: 'custom_openai', name: 'Node-Fast', baseUrl: `${base}/node-fast`, apiKey: 'k3', model: 'm3', enabled: true, priority: 30 },
+        ],
+      });
+
+      // 1. 429 -> TTFT stall watchdog -> Healthy fast node!
+      const failovers = [];
+      let streamed = '';
+      let thought = '';
+      const r1 = await mesh.chatStream({
+        localClient,
+        localConnected: true,
+        localModelName: 'qwen2.5-coder:7b',
+        model: 'qwen2.5-coder:7b',
+        messages: [{ role: 'user', content: 'Тест бесперебойности' }],
+        onToken: (c) => { streamed += c; },
+        onThinking: (t) => { thought += t; },
+        onFailover: (ev) => failovers.push(ev),
+      });
+
+      assert.equal(r1.content, 'Привет с турбо-сервера!');
+      assert.equal(streamed, 'Привет с турбо-сервера!');
+      assert.equal(thought, 'Думаю быстро');
+      assert.equal(r1.metrics.nodeId, 'n3');
+      assert.equal(r1.metrics.failoverCount, 2);
+      assert.equal(failovers.length, 2);
+
+      // Circuit breaker MUST have put n1 and n2 on cooldown, so next request hits n3 directly (0 failovers!)
+      const stAfter = mesh.getStatus();
+      assert.equal(stAfter.nodes.find((n) => n.id === 'n1').health.status, 'cooldown');
+      assert.equal(stAfter.nodes.find((n) => n.id === 'n2').health.status, 'cooldown');
+      assert.equal(stAfter.nodes.find((n) => n.id === 'n3').health.status, 'healthy');
+
+      const rDirect = await mesh.chatStream({
+        localClient,
+        localConnected: true,
+        localModelName: 'qwen2.5-coder:7b',
+        model: 'qwen2.5-coder:7b',
+        messages: [{ role: 'user', content: 'Второй запрос' }],
+      });
+      assert.equal(rDirect.metrics.nodeId, 'n3');
+      assert.equal(rDirect.metrics.failoverCount, 0);
+
+      // 2. Multi-key rotation inside a single node (key1 429 -> key2 200!)
+      mesh.updateConfig({
+        nodes: [
+          { id: 'nmk', presetId: 'custom_openai', name: 'MultiKey', baseUrl: `${base}/node-multikey`, apiKey: 'key_bad_429, key_good_200', model: 'mk', enabled: true, priority: 10 },
+        ],
+      });
+      const rMk = await mesh.chatStream({
+        model: 'mk',
+        messages: [{ role: 'user', content: 'Ротация ключей' }],
+      });
+      assert.equal(rMk.content, 'Успех через второй ключ!');
+      assert.equal(rMk.metrics.failoverCount, 1);
+
+      // 3. Mid-stream drop -> seamless continuation on backup node!
+      mesh.updateConfig({
+        seamlessMidStreamResume: true,
+        nodes: [
+          { id: 'ndrop', presetId: 'custom_openai', name: 'Node-Drop', baseUrl: `${base}/node-drop`, apiKey: 'kd', model: 'md', enabled: true, priority: 10 },
+          { id: 'nfast', presetId: 'custom_openai', name: 'Node-Fast', baseUrl: `${base}/node-fast`, apiKey: 'kf', model: 'mf', enabled: true, priority: 20 },
+        ],
+      });
+      let midText = '';
+      const rMid = await mesh.chatStream({
+        model: 'md',
+        messages: [{ role: 'user', content: 'Дай длинный ответ' }],
+        onToken: (c) => { midText += c; },
+      });
+      assert.equal(rMid.content, 'Первая часть ответа, и бесшовное продолжение!');
+      assert.equal(midText, 'Первая часть ответа, и бесшовное продолжение!');
+      assert.equal(rMid.metrics.failoverCount, 1);
+
+      // 4. All cloud nodes 429 -> automatic seamless fallback to Local Ollama!
+      mesh.updateConfig({
+        autoFallbackLocal: true,
+        nodes: [
+          { id: 'nonly429', presetId: 'custom_openai', name: 'Node-429', baseUrl: `${base}/node-429`, apiKey: 'k1', model: 'm1', enabled: true, priority: 10 },
+        ],
+      });
+      const rLocal = await mesh.chatStream({
+        localClient,
+        localConnected: true,
+        localModelName: 'qwen2.5-coder:7b',
+        model: 'qwen2.5-coder:7b',
+        messages: [{ role: 'user', content: 'Привет, ответь локально' }],
+      });
+      assert.equal(rLocal.metrics.provider, 'ollama');
+      assert.equal(rLocal.metrics.failoverCount, 1);
+      assert.ok(rLocal.content.length > 0);
+    } finally {
+      if (stalledReqRef) { try { stalledReqRef.destroy(); } catch {} }
+      localClient.destroy();
+      await mockOllama.stop();
+      if (typeof mockCloud.closeAllConnections === 'function') mockCloud.closeAllConnections();
+      await new Promise((r) => mockCloud.close(r));
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('serves /api/cloud/* and full SSE /api/chat without local Ollama + uninterrupted cloud_auto image failover', async () => {
+    const tmp = await makeTempDir();
+    // Tiny valid 1x1 PNG buffer padded >300 bytes for realistic validation
+    const fakePng = Buffer.concat([
+      Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de', 'hex'),
+      Buffer.alloc(320, 0x42),
+    ]);
+
+    let hordePollCount = 0;
+    const mockExt = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        if (req.url === '/llm/models') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ data: [{ id: 'turbo-free-120b' }] }));
+          return;
+        }
+        if (req.url === '/llm/chat/completions') {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Работает без локальной Ollama!' } }] })}\n\n`);
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { completion_tokens: 10 } })}\n\n`);
+          res.write('data: [DONE]\n\n');
+          res.end();
+          return;
+        }
+        // Simulate Pollinations 429 -> ImageGenManager MUST automatically fail over to AI Horde!
+        if (req.url.startsWith('/pollinations/')) {
+          res.writeHead(429, { 'Content-Type': 'text/plain' });
+          res.end('rate limited');
+          return;
+        }
+        if (req.url === '/horde/generate/async') {
+          res.writeHead(202, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ id: 'job-horde-42' }));
+          return;
+        }
+        if (req.url === '/horde/generate/check/job-horde-42') {
+          hordePollCount++;
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ done: hordePollCount >= 2, wait_time: 1, queue_position: 0, faulted: false }));
+          return;
+        }
+        if (req.url === '/horde/generate/status/job-horde-42') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ generations: [{ img: fakePng.toString('base64'), model: 'FLUX-Community' }] }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+
+    await new Promise((r) => mockExt.listen(0, '127.0.0.1', r));
+    const extBase = `http://127.0.0.1:${mockExt.address().port}`;
+
+    const imgMgr = new ImageGenManager({
+      baseDir: path.join(tmp, 'img-store'),
+      cloudImageEndpoints: {
+        pollinationsKeylessBase: `${extBase}/pollinations`,
+        pollinationsUnifiedBase: `${extBase}/pollinations`,
+        aihordeBase: `${extBase}/horde`,
+      },
+    });
+
+    // Point explicitHost to a closed port so local Ollama is definitively offline!
+    const web = await startWebServer({
+      workspaceDir: tmp,
+      explicitHost: 'http://127.0.0.1:1',
+      port: 0,
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      storageDir: path.join(tmp, 'web-store'),
+      imageGen: imgMgr,
+    });
+
+    try {
+      const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+
+      // 1. Add custom fast cloud node via REST API & enable cloud_only
+      const saved = await (await fetch(`${web.url}/api/cloud/node/save`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          presetId: 'custom_openai',
+          name: 'Mock-Groq',
+          baseUrl: `${extBase}/llm`,
+          apiKey: 'gsk_secret_1234567890',
+          model: 'turbo-free-120b',
+          enabled: true,
+          priority: 1,
+        }),
+      })).json();
+      assert.equal(saved.ok, true);
+      assert.equal(saved.node.maskedKey, 'gsk_…7890');
+      assert.ok(!JSON.stringify(saved).includes('gsk_secret_1234567890'), 'Raw API key must never leak in status JSON');
+
+      const cfgRes = await (await fetch(`${web.url}/api/cloud/config`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ mode: 'cloud_only', strategy: 'priority' }),
+      })).json();
+      assert.equal(cfgRes.ok, true);
+      assert.equal(cfgRes.canServe, true);
+
+      // 2. Probe node & fetch live models
+      const probeRes = await (await fetch(`${web.url}/api/cloud/probe`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ id: saved.node.id }),
+      })).json();
+      assert.equal(probeRes.ok, true);
+      assert.equal(probeRes.results[0].ok, true);
+      assert.deepEqual(probeRes.results[0].models, ['turbo-free-120b']);
+
+      // 3. Stream /api/chat completely WITHOUT local Ollama running!
+      const chatResp = await fetch(`${web.url}/api/chat`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ message: 'Привет из облака!' }),
+      });
+      assert.equal(chatResp.status, 200);
+      const sseText = await chatResp.text();
+      assert.ok(sseText.includes('Работает без локальной Ollama!'), `Expected streamed cloud text in SSE: ${sseText.slice(0, 300)}`);
+      assert.ok(sseText.includes('event: done'));
+
+      // 4. Test uninterrupted cloud_auto Image Generation failover (Pollinations 429 -> AI Horde success!)
+      const imgOut = await imgMgr.generateImage({
+        prompt: 'cyberpunk cat neon city',
+        width: 512,
+        height: 512,
+        steps: 15,
+        settingsOverride: { backend: 'cloud_auto' },
+      });
+      assert.equal(imgOut.backendUsed, 'cloud:aihorde');
+      assert.ok(fs.existsSync(imgOut.path));
+
+      // 4b. Verify ROUND_ROBIN quota balancing rotates across healthy nodes
+      const rrMesh = new CloudMeshManager({ configPath: path.join(tmp, 'rr.json') });
+      rrMesh.updateConfig({
+        mode: CLOUD_MODES.CLOUD_ONLY,
+        strategy: CLOUD_STRATEGIES.ROUND_ROBIN,
+        nodes: [
+          { id: 'a', presetId: 'custom_openai', name: 'A', baseUrl: `${extBase}/llm`, model: 'mA', enabled: true, priority: 10 },
+          { id: 'b', presetId: 'custom_openai', name: 'B', baseUrl: `${extBase}/llm`, model: 'mB', enabled: true, priority: 20 },
+        ],
+      });
+      const plan1 = rrMesh.selectExecutionPlan();
+      const plan2 = rrMesh.selectExecutionPlan();
+      assert.equal(plan1[0].id, 'a');
+      assert.equal(plan2[0].id, 'b');
+
+      // 5. Verify Web UI HTML has Cloud Mesh drawer, valid JS syntax & zero missing IDs
+      const html = buildWebUiHtml({ sessionToken: 't', version: '1.6.0' });
+      assert.ok(html.includes('id="btnDrawerCloud"'));
+      assert.ok(html.includes('id="drawerCloud"'));
+      assert.ok(html.includes('value="cloud_auto"'));
+      const m = html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(m);
+      assert.doesNotThrow(() => new Function(m[1]));
+      const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((x) => x[1]));
+      const refs = [...m[1].matchAll(/getElementById\('([^']+)'\)/g)].map((x) => x[1]);
+      const missing = [...new Set(refs.filter((id) => !ids.has(id)))];
+      assert.deepEqual(missing, []);
+    } finally {
+      await web.close();
+      if (typeof mockExt.closeAllConnections === 'function') mockExt.closeAllConnections();
+      await new Promise((r) => mockExt.close(r));
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
 
 
 

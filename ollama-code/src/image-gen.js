@@ -8,10 +8,22 @@ import { execFileSync, spawn } from 'node:child_process';
 import { IMAGE_GEN_MODELS } from './models-catalog.js';
 import { SystemTelemetry } from './telemetry.js';
 
-const USER_AGENT = 'OllamaCode/1.4 (+https://github.com/leejet/stable-diffusion.cpp)';
+const USER_AGENT = 'OllamaCode/1.6 (+https://github.com/leejet/stable-diffusion.cpp)';
 
 export const SD_VARIANTS = ['vulkan', 'cuda12', 'rocm', 'cpu'];
-export const IMAGE_BACKENDS = ['auto', 'vulkan', 'cuda12', 'rocm', 'cpu', 'a1111', 'comfyui', 'openai_api'];
+export const IMAGE_BACKENDS = [
+  'auto',
+  'cloud_auto',
+  'pollinations',
+  'aihorde',
+  'vulkan',
+  'cuda12',
+  'rocm',
+  'cpu',
+  'a1111',
+  'comfyui',
+  'openai_api',
+];
 export const QUANT_TYPES = ['auto', 'f16', 'q8_0', 'q5_0', 'q4_k'];
 export const SAMPLERS = ['euler_a', 'euler', 'dpm++2m', 'dpm++2s_a', 'lcm', 'heun'];
 
@@ -629,6 +641,11 @@ export class ImageGenManager {
     this.a1111Url = options.a1111Url || process.env.OLLAMACODE_A1111_URL || 'http://127.0.0.1:7860';
     this.comfyUrl = options.comfyUrl || process.env.OLLAMACODE_COMFY_URL || 'http://127.0.0.1:8188';
     this.explicitSdBinary = options.sdBinary || process.env.OLLAMACODE_SD_PATH || null;
+    this.cloudImageEndpoints = {
+      pollinationsKeylessBase: options.cloudImageEndpoints?.pollinationsKeylessBase || 'https://image.pollinations.ai/prompt',
+      pollinationsUnifiedBase: options.cloudImageEndpoints?.pollinationsUnifiedBase || 'https://gen.pollinations.ai/image',
+      aihordeBase: options.cloudImageEndpoints?.aihordeBase || 'https://aihorde.net/api/v2',
+    };
     this.activeDownloads = new Map();
     this.generatedRegistry = new Map(); // id -> absPath
     this.settings = this._loadSettings();
@@ -637,11 +654,15 @@ export class ImageGenManager {
   _defaultSettings() {
     const cores = Math.max(1, os.cpus()?.length || 4);
     return {
-      backend: 'auto', // auto | vulkan | cuda12 | rocm | cpu | a1111 | comfyui | openai_api
+      backend: 'auto', // auto | cloud_auto | pollinations | aihorde | vulkan | cuda12 | rocm | cpu | a1111 | comfyui | openai_api
       a1111Url: this.a1111Url,
       comfyUrl: this.comfyUrl,
       openaiImageUrl: 'http://127.0.0.1:8080/v1/images/generations',
       openaiImageModel: '',
+      openaiImageApiKey: '',
+      pollinationsApiKey: process.env.POLLINATIONS_API_KEY || '',
+      pollinationsModel: 'flux',
+      aihordeApiKey: process.env.AIHORDE_API_KEY || '0000000000',
       vramLimitPct: 70,
       ramLimitPct: 70,
       cpuThreads: Math.max(1, Math.round(cores * 0.75)),
@@ -682,6 +703,10 @@ export class ImageGenManager {
       comfyUrl: String(raw.comfyUrl || def.comfyUrl).trim().replace(/\/+$/, ''),
       openaiImageUrl: String(raw.openaiImageUrl || def.openaiImageUrl).trim(),
       openaiImageModel: String(raw.openaiImageModel || '').trim(),
+      openaiImageApiKey: String(raw.openaiImageApiKey ?? def.openaiImageApiKey).trim(),
+      pollinationsApiKey: String(raw.pollinationsApiKey ?? def.pollinationsApiKey).trim(),
+      pollinationsModel: String(raw.pollinationsModel || def.pollinationsModel).trim() || 'flux',
+      aihordeApiKey: String(raw.aihordeApiKey || def.aihordeApiKey).trim() || '0000000000',
       vramLimitPct: Math.max(0, Math.min(100, Math.round(Number(raw.vramLimitPct ?? def.vramLimitPct)))),
       ramLimitPct: Math.max(20, Math.min(95, Math.round(Number(raw.ramLimitPct ?? def.ramLimitPct)))),
       cpuThreads: Math.max(1, Math.min(maxCores, Math.round(Number(raw.cpuThreads ?? def.cpuThreads)))),
@@ -1016,8 +1041,9 @@ export class ImageGenManager {
       hw: hardware,
     });
 
+    const isCloudImgBackend = ['cloud_auto', 'pollinations', 'aihorde'].includes(this.settings.backend);
     return {
-      engine: sdBinary ? 'sd-cpp' : a1111 ? 'a1111' : comfyui ? 'comfyui' : 'none',
+      engine: isCloudImgBackend ? 'cloud' : sdBinary ? 'sd-cpp' : a1111 ? 'a1111' : comfyui ? 'comfyui' : 'none',
       sdBinary,
       installedVariants,
       a1111Url: a1111?.url || null,
@@ -1319,7 +1345,152 @@ export class ImageGenManager {
   }
 
   /**
-   * Generate an image locally using the user's chosen backend & resource sliders,
+   * Free fast cloud image generation via Pollinations.AI (keyless Classic OR unified gen.pollinations.ai with free key).
+   */
+  async _generateViaPollinations({ prompt, width, height, seed, model, apiKey, outPath, onProgress, signal }) {
+    const cleanKey = String(apiKey || '').trim();
+    const imgModel = String(model || 'flux').trim() || 'flux';
+    const encodedPrompt = encodeURIComponent(prompt);
+    const params = new URLSearchParams({
+      width: String(width),
+      height: String(height),
+      seed: String(seed),
+      model: imgModel,
+      nologo: 'true',
+    });
+
+    const url = cleanKey
+      ? `${this.cloudImageEndpoints.pollinationsUnifiedBase.replace(/\/+$/, '')}/${encodedPrompt}?${params.toString()}`
+      : `${this.cloudImageEndpoints.pollinationsKeylessBase.replace(/\/+$/, '')}/${encodedPrompt}?${params.toString()}`;
+
+    onProgress({ status: `⚡ Облачная генерация Pollinations.AI (${imgModel})...`, step: 0, totalSteps: 1, pct: 35 });
+
+    const headers = { 'User-Agent': USER_AGENT, Accept: 'image/*, application/octet-stream' };
+    if (cleanKey) headers.Authorization = `Bearer ${cleanKey}`;
+
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 45000);
+    const onExtAbort = () => ctrl.abort();
+    if (signal) {
+      if (signal.aborted) ctrl.abort();
+      else signal.addEventListener('abort', onExtAbort, { once: true });
+    }
+
+    try {
+      const res = await fetch(url, { method: 'GET', headers, redirect: 'follow', signal: ctrl.signal });
+      if (!res.ok) {
+        const errTxt = await res.text().catch(() => '');
+        const err = new Error(`Pollinations HTTP ${res.status}${errTxt ? `: ${errTxt.slice(0, 140)}` : ''}`);
+        err.statusCode = res.status;
+        throw err;
+      }
+      const ct = String(res.headers.get('content-type') || '').toLowerCase();
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length < 256 || (ct && !ct.includes('image') && !ct.includes('octet-stream'))) {
+        throw new Error(`Pollinations вернул не изображение (${ct || 'empty'}, ${buf.length} Б).`);
+      }
+      await fsp.writeFile(outPath, buf);
+      return { ok: true, model: `pollinations/${imgModel}` };
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onExtAbort);
+    }
+  }
+
+  /**
+   * Free community GPU image generation via AI Horde (anonymous key 0000000000 or free registered key).
+   */
+  async _generateViaAiHorde({ prompt, negativePrompt, width, height, steps, cfg, seed, apiKey, outPath, onProgress, signal }) {
+    const base = this.cloudImageEndpoints.aihordeBase.replace(/\/+$/, '');
+    const hordeKey = String(apiKey || '').trim() || '0000000000';
+    // AI Horde anonymous tier caps width/height/steps gracefully
+    const hw = Math.max(256, Math.min(1024, Math.round(width / 64) * 64));
+    const hh = Math.max(256, Math.min(1024, Math.round(height / 64) * 64));
+    const hSteps = Math.max(10, Math.min(35, steps));
+    const fullPrompt = negativePrompt ? `${prompt} ### ${negativePrompt}` : prompt;
+
+    onProgress({ status: '⚡ Отправка задачи в бесплатный GPU-пул AI Horde...', step: 0, totalSteps: hSteps, pct: 12 });
+
+    const submitRes = await fetch(`${base}/generate/async`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: hordeKey,
+        'Client-Agent': 'OllamaCode:1.6:https://github.com/bogdankabakov34-lang/boglan',
+      },
+      body: JSON.stringify({
+        prompt: fullPrompt,
+        params: {
+          width: hw,
+          height: hh,
+          steps: hSteps,
+          cfg_scale: cfg,
+          seed: String(seed),
+          n: 1,
+          sampler_name: 'k_euler_a',
+        },
+        nsfw: false,
+        censor_nsfw: false,
+        r2: true,
+      }),
+      signal,
+    });
+    if (!submitRes.ok) {
+      const txt = await submitRes.text().catch(() => '');
+      const err = new Error(`AI Horde submit HTTP ${submitRes.status}: ${txt.slice(0, 140)}`);
+      err.statusCode = submitRes.status;
+      throw err;
+    }
+    const submitJson = await submitRes.json();
+    const jobId = submitJson?.id;
+    if (!jobId) throw new Error('AI Horde не вернул ID задачи.');
+
+    // Poll check endpoint (fast interval for local tests, gentle 1.8s in real cloud)
+    const pollDelayMs = /^http:\/\/(127\.0\.0\.1|localhost)/i.test(base) ? 40 : 1800;
+    const maxPolls = 65;
+    let finished = false;
+    for (let i = 0; i < maxPolls; i++) {
+      if (signal?.aborted) throw new Error('Генерация изображения отменена.');
+      await new Promise((r) => setTimeout(r, pollDelayMs));
+      const checkRes = await fetch(`${base}/generate/check/${encodeURIComponent(jobId)}`, {
+        headers: { 'Client-Agent': 'OllamaCode:1.6' },
+        signal,
+      });
+      if (!checkRes.ok) continue;
+      const check = await checkRes.json();
+      if (check.faulted) throw new Error('AI Horde сообщил об ошибке воркера (faulted).');
+      const pct = check.done ? 92 : Math.min(88, 18 + Math.round((i / maxPolls) * 65));
+      const waitTxt = Number.isFinite(check.wait_time) && check.wait_time > 0 ? ` (~${check.wait_time}с)` : '';
+      const qTxt = Number.isFinite(check.queue_position) && check.queue_position > 0 ? `, очередь #${check.queue_position}` : '';
+      onProgress({ status: `⚡ AI Horde GPU${qTxt}${waitTxt}...`, step: i, totalSteps: maxPolls, pct });
+      if (check.done) {
+        finished = true;
+        break;
+      }
+    }
+    if (!finished) throw new Error('AI Horde превысил время ожидания очереди.');
+
+    const statusRes = await fetch(`${base}/generate/status/${encodeURIComponent(jobId)}`, {
+      headers: { 'Client-Agent': 'OllamaCode:1.6' },
+      signal,
+    });
+    if (!statusRes.ok) throw new Error(`AI Horde status HTTP ${statusRes.status}`);
+    const statusJson = await statusRes.json();
+    const gen = statusJson?.generations?.[0];
+    if (!gen?.img) throw new Error('AI Horde не вернул готовое изображение.');
+
+    if (/^https?:\/\//i.test(gen.img)) {
+      const imgRes = await fetch(gen.img, { signal });
+      if (!imgRes.ok) throw new Error(`Ошибка загрузки результата AI Horde HTTP ${imgRes.status}`);
+      await fsp.writeFile(outPath, Buffer.from(await imgRes.arrayBuffer()));
+    } else {
+      await fsp.writeFile(outPath, Buffer.from(gen.img, 'base64'));
+    }
+    return { ok: true, model: `aihorde/${gen.model || 'community-gpu'}` };
+  }
+
+  /**
+   * Generate an image locally or via uninterrupted free cloud GPU failover cluster,
    * with automatic VRAM protection & fallback on Vulkan OOM / 0xC0000409 crashes.
    */
   async generateImage({
@@ -1385,8 +1556,119 @@ export class ImageGenManager {
       }
     }
 
-    // Free Ollama LLM VRAM before GPU generation when enabled!
-    if (effectiveSettings.unloadOllamaBeforeGen && typeof onBeforeGpuGen === 'function' && chosenBackend !== 'cpu') {
+    const isCloudSelected = chosenBackend === 'cloud_auto' || chosenBackend === 'pollinations' || chosenBackend === 'aihorde';
+
+    // ---------- 0. Free High-Speed Cloud Image Generation + Uninterrupted Failover ----------
+    if (chosenBackend === 'pollinations') {
+      const r = await this._generateViaPollinations({
+        prompt: cleanPrompt,
+        width: w,
+        height: h,
+        seed: actualSeed,
+        model: effectiveSettings.pollinationsModel,
+        apiKey: effectiveSettings.pollinationsApiKey,
+        outPath,
+        onProgress,
+        signal,
+      });
+      return await this._finalizeMeta({
+        id, outPath, cleanPrompt, negativePrompt,
+        model: r.model, backendUsed: 'pollinations',
+        w, h, stCount, cfgVal, actualSeed, t0, onProgress,
+      });
+    }
+
+    if (chosenBackend === 'aihorde') {
+      const r = await this._generateViaAiHorde({
+        prompt: cleanPrompt,
+        negativePrompt,
+        width: w,
+        height: h,
+        steps: stCount,
+        cfg: cfgVal,
+        seed: actualSeed,
+        apiKey: effectiveSettings.aihordeApiKey,
+        outPath,
+        onProgress,
+        signal,
+      });
+      return await this._finalizeMeta({
+        id, outPath, cleanPrompt, negativePrompt,
+        model: r.model, backendUsed: 'aihorde',
+        w, h, stCount, cfgVal, actualSeed, t0, onProgress,
+      });
+    }
+
+    if (chosenBackend === 'cloud_auto') {
+      const cloudErrors = [];
+      // Node 1: Pollinations.AI (instant ~2-5s Flux)
+      try {
+        const r = await this._generateViaPollinations({
+          prompt: cleanPrompt,
+          width: w,
+          height: h,
+          seed: actualSeed,
+          model: effectiveSettings.pollinationsModel,
+          apiKey: effectiveSettings.pollinationsApiKey,
+          outPath,
+          onProgress,
+          signal,
+        });
+        return await this._finalizeMeta({
+          id, outPath, cleanPrompt, negativePrompt,
+          model: r.model, backendUsed: 'cloud:pollinations',
+          w, h, stCount, cfgVal, actualSeed, t0, onProgress,
+        });
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        cloudErrors.push(`Pollinations.AI: ${err.message}`);
+        onProgress({ status: `⚡ Pollinations недоступен (${err.message.slice(0, 60)}) → переход на AI Horde GPU...`, step: 0, totalSteps: stCount, pct: 18 });
+      }
+
+      // Node 2: AI Horde Community GPU pool
+      try {
+        const r = await this._generateViaAiHorde({
+          prompt: cleanPrompt,
+          negativePrompt,
+          width: w,
+          height: h,
+          steps: stCount,
+          cfg: cfgVal,
+          seed: actualSeed,
+          apiKey: effectiveSettings.aihordeApiKey,
+          outPath,
+          onProgress,
+          signal,
+        });
+        return await this._finalizeMeta({
+          id, outPath, cleanPrompt, negativePrompt,
+          model: r.model, backendUsed: 'cloud:aihorde',
+          w, h, stCount, cfgVal, actualSeed, t0, onProgress,
+        });
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        cloudErrors.push(`AI Horde: ${err.message}`);
+      }
+
+      // Node 3: Local fallback if any local engine is installed!
+      const localFallback =
+        (sdMap[hw.recommendedVariant] && hw.recommendedVariant) ||
+        (sdMap.cuda12 && 'cuda12') ||
+        (sdMap.vulkan && 'vulkan') ||
+        (sdMap.cpu && 'cpu') ||
+        null;
+      if (localFallback && (await this.listInstalledModels()).length > 0) {
+        onProgress({ status: `⚡ Облачные фото-серверы перегружены → локальный резерв (${localFallback.toUpperCase()})...`, step: 0, totalSteps: stCount, pct: 12 });
+        chosenBackend = localFallback;
+      } else {
+        throw new Error(
+          `Бесплатные облачные фото-серверы временно недоступны:\n• ${cloudErrors.join('\n• ')}\nПовторите через 15–30 сек, добавьте бесплатный ключ Pollinations или установите локальный движок.`
+        );
+      }
+    }
+
+    // Free Ollama LLM VRAM before local GPU generation when enabled!
+    if (!isCloudSelected && effectiveSettings.unloadOllamaBeforeGen && typeof onBeforeGpuGen === 'function' && chosenBackend !== 'cpu') {
       onProgress({ status: 'Освобождение VRAM от LLM Ollama...', step: 0, totalSteps: stCount, pct: 3 });
       await onBeforeGpuGen().catch(() => {});
     }
@@ -1421,16 +1703,20 @@ export class ImageGenManager {
       return await this._finalizeMeta({ id, outPath, cleanPrompt, negativePrompt, model: modelFile || a1111.models[0] || 'Forge/A1111', backendUsed: 'a1111', w, h, stCount, cfgVal, actualSeed, t0, onProgress });
     }
 
-    // ---------- 2. External OpenAI-Compatible Local Image API ----------
+    // ---------- 2. External OpenAI-Compatible Image API ----------
     if (chosenBackend === 'openai_api') {
       const apiUrl = effectiveSettings.openaiImageUrl;
       if (!apiUrl || !/^https?:\/\//i.test(apiUrl)) {
         throw new Error('Укажите корректный URL OpenAI-совместимого Image API во вкладке «⚙️ Движок и Ресурсы».');
       }
-      onProgress({ status: `Генерация через локальный Image API (${apiUrl})...`, step: 0, totalSteps: stCount, pct: 25 });
+      onProgress({ status: `Генерация через Image API (${apiUrl})...`, step: 0, totalSteps: stCount, pct: 25 });
+      const headers = { 'Content-Type': 'application/json' };
+      if (effectiveSettings.openaiImageApiKey) {
+        headers.Authorization = `Bearer ${effectiveSettings.openaiImageApiKey}`;
+      }
       const res = await fetch(apiUrl, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           model: effectiveSettings.openaiImageModel || modelFile || 'sd',
           prompt: cleanPrompt,

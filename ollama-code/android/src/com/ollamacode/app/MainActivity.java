@@ -43,6 +43,7 @@ import java.net.NetworkInterface;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
@@ -489,17 +490,37 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void httpStreamChatAsync(final String reqId, final String urlStr, final String body) {
+            httpStreamWithHeadersAsync(reqId, urlStr, body, "{}");
+        }
+
+        @JavascriptInterface
+        public void httpStreamWithHeadersAsync(final String reqId, final String urlStr, final String body, final String headersJson) {
             activeStreamCancel.set(false);
             ioPool.execute(() -> {
                 HttpURLConnection conn = null;
                 try {
                     URL url = new URL(urlStr);
                     conn = (HttpURLConnection) url.openConnection();
-                    conn.setConnectTimeout(8000);
+                    conn.setConnectTimeout(10000);
                     conn.setReadTimeout(120000);
                     conn.setRequestMethod("POST");
                     conn.setDoOutput(true);
                     conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                    conn.setRequestProperty("Accept", "text/event-stream, application/x-ndjson, application/json");
+                    if (headersJson != null && !headersJson.isEmpty()) {
+                        try {
+                            JSONObject hdrs = new JSONObject(headersJson);
+                            Iterator<String> keys = hdrs.keys();
+                            while (keys.hasNext()) {
+                                String k = keys.next();
+                                String v = hdrs.optString(k, "");
+                                if (k != null && !k.isEmpty() && !v.isEmpty()) {
+                                    conn.setRequestProperty(k, v);
+                                }
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
                     try (OutputStream os = conn.getOutputStream()) {
                         os.write((body == null ? "{}" : body).getBytes(StandardCharsets.UTF_8));
                     }

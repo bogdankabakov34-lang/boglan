@@ -36,6 +36,7 @@ import { VoiceManager } from './voice.js';
 import { AppStorage, exportSessionContent } from './storage.js';
 import { SystemTelemetry } from './telemetry.js';
 import { McpManager, discoverExternalMcpConfigs } from './mcp.js';
+import { CloudMeshManager, ResilientClientRouter } from './cloud-mesh.js';
 import { buildWebUiHtml } from './web-ui.js';
 
 const MAX_JSON_BODY = 75 * 1024 * 1024; // 75 MB (~50 MB file in base64)
@@ -230,7 +231,9 @@ export async function startWebServer({
   port = 3456,
   lan = false,
   bindHost = null,
-  version = '1.5.0',
+  version = '1.6.0',
+  turbo = false,
+  cloudMesh = null,
   browser = null,
   imageGen = null,
   github = null,
@@ -258,6 +261,14 @@ export async function startWebServer({
       configPath: storageDir ? path.join(storageDir, 'mcp.json') : null,
       workspaceDir,
     });
+  const cloudMgr =
+    cloudMesh ||
+    new CloudMeshManager({
+      configPath: storageDir ? path.join(storageDir, 'cloud-mesh.json') : null,
+    });
+  if (turbo) {
+    cloudMgr.quickEnableTurbo();
+  }
   const ghMgr = github || new GitHubManager();
   const tools = new ToolExecutor({ permissions, undoManager: undo, browser, github: ghMgr, storage: store, mcp: mcpMgr });
   const imgGen = imageGen || new ImageGenManager({ ...(storageDir ? { baseDir: storageDir } : {}), telemetry });
@@ -284,7 +295,10 @@ export async function startWebServer({
   };
 
   activeModel = selectBestModel(explicitModel);
-  const initialNumCtx = calculateOptimalNumCtx(activeModel, explicitCtx);
+  const effectiveInitialModel = activeModel || cloudMgr.getVirtualModelInfo(null);
+  const initialNumCtx = effectiveInitialModel?.isCloudVirtual
+    ? 32768
+    : calculateOptimalNumCtx(effectiveInitialModel, explicitCtx);
 
   // Multi-session tabs registry with automatic disk persistence!
   const sessions = new Map();
@@ -352,12 +366,19 @@ export async function startWebServer({
     else store.scheduleSaveSessions(buildPersistPayload, 180);
   };
 
+  const routerClient = new ResilientClientRouter({
+    cloudMesh: cloudMgr,
+    getLocalClient: () => client,
+    getLocalConnected: () => Boolean(discovery.connected),
+    getLocalModelName: () => activeModel?.name || null,
+  });
+
   const agent = new AgentEngine({
-    client,
+    client: routerClient,
     permissions,
     tools,
     context: activeSession.context,
-    model: activeModel,
+    model: effectiveInitialModel,
     mode,
     requestedProtocol: protocol,
     think,
@@ -365,6 +386,17 @@ export async function startWebServer({
     storage: store,
     persona: store.getActivePersona(),
   });
+
+  const syncEffectiveModel = () => {
+    const effective = activeModel || cloudMgr.getVirtualModelInfo(null);
+    if (effective) {
+      const nextCtx = effective.isCloudVirtual ? 32768 : calculateOptimalNumCtx(effective, explicitCtx);
+      agent.setModel(effective, nextCtx);
+    } else {
+      agent.setModel(null);
+    }
+    return effective;
+  };
 
   const switchToSession = (sessionId) => {
     const target = sessions.get(sessionId);
@@ -420,15 +452,12 @@ export async function startWebServer({
     }
     client = discovery.client;
     models = discovery.models || [];
-    agent.client = client;
+    agent.client = routerClient;
     const prevName = activeModel?.name || explicitModel;
     activeModel = selectBestModel(prevName);
-    if (activeModel) {
-      const nextCtx = calculateOptimalNumCtx(activeModel, explicitCtx);
-      agent.setModel(activeModel, nextCtx);
-      if (client) client.warmupModel(activeModel.name, nextCtx, '30m').catch(() => {});
-    } else {
-      agent.setModel(null);
+    syncEffectiveModel();
+    if (activeModel && client) {
+      client.warmupModel(activeModel.name, agent.numCtx, '30m').catch(() => {});
     }
   };
 
@@ -518,6 +547,115 @@ export async function startWebServer({
         });
         return;
       }
+
+      // ===================== UNINTERRUPTED FREE HIGH-SPEED CLOUD MESH API =====================
+      if (req.method === 'GET' && pathname === '/api/cloud/status') {
+        sendJson(res, 200, {
+          ok: true,
+          cloud: cloudMgr.getStatus(),
+          activeModel: agent.model,
+          canServe: cloudMgr.canServe(discovery.connected, activeModel),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/config') {
+        const body = await readJsonBody(req);
+        const cloud = cloudMgr.updateConfig(body || {});
+        syncEffectiveModel();
+        sendJson(res, 200, {
+          ok: true,
+          cloud,
+          activeModel: agent.model,
+          canServe: cloudMgr.canServe(discovery.connected, activeModel),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/quick-enable') {
+        const cloud = cloudMgr.quickEnableTurbo();
+        syncEffectiveModel();
+        sendJson(res, 200, {
+          ok: true,
+          cloud,
+          activeModel: agent.model,
+          canServe: cloudMgr.canServe(discovery.connected, activeModel),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/node/save') {
+        const body = await readJsonBody(req);
+        try {
+          const out = cloudMgr.saveNode(body || {});
+          syncEffectiveModel();
+          sendJson(res, 200, {
+            ok: true,
+            node: out.node,
+            cloud: out.status,
+            activeModel: agent.model,
+            canServe: cloudMgr.canServe(discovery.connected, activeModel),
+          });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/node/delete') {
+        const body = await readJsonBody(req);
+        try {
+          const cloud = cloudMgr.deleteNode(body.id);
+          syncEffectiveModel();
+          sendJson(res, 200, {
+            ok: true,
+            cloud,
+            activeModel: agent.model,
+            canServe: cloudMgr.canServe(discovery.connected, activeModel),
+          });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/node/reorder') {
+        const body = await readJsonBody(req);
+        try {
+          const cloud = cloudMgr.reorderNode(body.id, body.direction === 'down' ? 'down' : 'up');
+          sendJson(res, 200, { ok: true, cloud });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/node/reset') {
+        const body = await readJsonBody(req);
+        const cloud = cloudMgr.resetHealth(body.id || null);
+        sendJson(res, 200, { ok: true, cloud });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/probe') {
+        const body = await readJsonBody(req);
+        if (body.id) {
+          const single = await cloudMgr.probeNode(body.id);
+          sendJson(res, 200, { ok: true, results: [single], cloud: cloudMgr.getStatus() });
+        } else {
+          const out = await cloudMgr.probeAllNodes();
+          sendJson(res, 200, { ok: true, results: out.results, cloud: out.status });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/models') {
+        const body = await readJsonBody(req);
+        const out = await cloudMgr.fetchModelsForNode(body || {});
+        sendJson(res, 200, out);
+        return;
+      }
+
       // GET /api/imagegen/file/:id — serve generated PNG safely
       if (req.method === 'GET' && pathname.startsWith('/api/imagegen/file/')) {
         const imgId = decodeURIComponent(pathname.slice('/api/imagegen/file/'.length));
@@ -1199,6 +1337,8 @@ export async function startWebServer({
           github: githubSummary,
           voice: voiceMgr.config,
           mcp: mcpMgr.getStatus(),
+          cloud: cloudMgr.getStatus(),
+          canServe: cloudMgr.canServe(discovery.connected, activeModel),
         });
         return;
       }
@@ -1950,18 +2090,19 @@ export async function startWebServer({
         return;
       }
 
-      // POST /api/chat (SSE Streaming with Real-Time Token/Sec Speed!)
+      // POST /api/chat (SSE Streaming with Real-Time Token/Sec Speed & Uninterrupted Cloud Failover!)
       if (req.method === 'POST' && pathname === '/api/chat') {
         const body = await readJsonBody(req);
         if (body.sessionId && sessions.has(body.sessionId)) {
           switchToSession(body.sessionId);
         }
-        if (!discovery.connected || !client) {
-          sendJson(res, 503, { error: 'Ollama не подключена. Запустите Ollama и нажмите обновить.' });
+        syncEffectiveModel();
+        if (!cloudMgr.canServe(discovery.connected, activeModel)) {
+          sendJson(res, 503, { error: 'Нет доступных серверов. Запустите Ollama или включите «⚡ Турбо-кластер» для бесплатных высокоскоростных серверов.' });
           return;
         }
         if (!agent.model) {
-          sendJson(res, 400, { error: 'Модель Ollama не выбрана. Выберите или скачайте модель.' });
+          sendJson(res, 400, { error: 'Модель не выбрана. Выберите модель Ollama или включите «⚡ Турбо-кластер».' });
           return;
         }
 
@@ -2032,6 +2173,13 @@ export async function startWebServer({
         });
 
         try {
+          routerClient.setTurnFailoverHandler((ev) => {
+            if (ev?.message) {
+              assistantRecord.notices.push(ev.message);
+              sendSse(res, 'failover', ev);
+              sendSse(res, 'notice', { message: ev.message });
+            }
+          });
           const result = await agent.runTurn(messageText, {
             attachments,
             voiceMode: Boolean(body.voiceMode),
@@ -2130,6 +2278,7 @@ export async function startWebServer({
               branch: ghRepoAfter.branch || '',
               changesCount: ghRepoAfter.files?.length || 0,
             },
+            cloud: cloudMgr.getStatus(),
           });
         } catch (err) {
           if (err.name === 'AbortError') {
@@ -2141,12 +2290,14 @@ export async function startWebServer({
               toolExecutions: 0,
               undoCount: undo.getHistory().length,
               sessions: serializeSessions(),
+              cloud: cloudMgr.getStatus(),
             });
           } else {
             assistantRecord.notices.push(err.message);
-            sendSse(res, 'error', { message: err.message });
+            sendSse(res, 'error', { message: err.message, cloud: cloudMgr.getStatus() });
           }
         } finally {
+          routerClient.setTurnFailoverHandler(null);
           activeAbortController = null;
           if (!res.writableEnded) res.end();
         }
@@ -2232,16 +2383,17 @@ export async function startWebServer({
 
       // POST /api/bench
       if (req.method === 'POST' && pathname === '/api/bench') {
-        if (!client || !agent.model) {
-          sendJson(res, 400, { error: 'Нет подключённой модели для теста скорости.' });
+        syncEffectiveModel();
+        if (!cloudMgr.canServe(discovery.connected, activeModel) || !agent.model) {
+          sendJson(res, 400, { error: 'Нет подключённой модели или облачного кластера для теста скорости.' });
           return;
         }
-        const bench = await client.runSpeedBenchmark({
+        const bench = await routerClient.runSpeedBenchmark({
           model: agent.model.name,
           numCtx: agent.numCtx,
           systemPrompt: activeSession.context.systemPrompt,
         });
-        sendJson(res, 200, { ok: true, model: agent.model.name, bench });
+        sendJson(res, 200, { ok: true, model: agent.model.name, bench, cloud: cloudMgr.getStatus() });
         return;
       }
 

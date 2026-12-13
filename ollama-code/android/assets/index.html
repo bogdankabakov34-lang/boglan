@@ -158,8 +158,9 @@
         <h2>OllamaCode Mobile</h2>
         <p>Подключитесь к ПК-версии OllamaCode по Wi-Fi (для полного управления ПК, MCP и генерации картинок) или к локальному Ollama в Termux / сети.</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
-          <button class="btn primary" id="heroScanBtn">📡 Найти ПК и Ollama в Wi-Fi</button>
-          <button class="btn" id="heroLocalBtn">📱 Локальный Termux (127.0.0.1)</button>
+          <button class="btn primary" id="heroTurboBtn">⚡ Включить бесплатное облако (Failover)</button>
+          <button class="btn" id="heroScanBtn">📡 Найти ПК в Wi-Fi</button>
+          <button class="btn" id="heroLocalBtn">📱 Termux (127.0.0.1)</button>
         </div>
       </div>
     </div>
@@ -191,6 +192,31 @@
       </div>
 
       <div class="card">
+        <div class="card-title">
+          <span>⚡ Бесперебойный Турбо-Кластер (Бесплатные серверы)</span>
+          <button class="btn primary" id="btnMobTurboToggle" style="padding:6px 11px;font-size:12px">Включить</button>
+        </div>
+        <div class="muted">Автоматическое переключение между быстрыми бесплатными серверами (Groq, Gemini, NVIDIA NIM, OpenRouter, Pollinations, AI Horde) при 429/сбое + резерв на Ollama.</div>
+        <div id="mobCloudList" style="display:flex;flex-direction:column;gap:6px"></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+          <select class="select" id="mobPresetSel">
+            <option value="groq">Groq LPU (500–1000 т/с)</option>
+            <option value="gemini">Google Gemini Free</option>
+            <option value="nvidia_nim">NVIDIA NIM Free</option>
+            <option value="openrouter">OpenRouter :free</option>
+            <option value="sambanova">SambaNova Free</option>
+            <option value="pollinations_free">Pollinations (Без ключа)</option>
+            <option value="aihorde_free">AI Horde (Без ключа)</option>
+          </select>
+          <input class="input" id="mobPresetKey" type="password" placeholder="API-ключ (или пусто)" />
+        </div>
+        <div style="display:flex;gap:6px">
+          <input class="input" id="mobPresetModel" value="openai/gpt-oss-120b" placeholder="ID модели" />
+          <button class="btn" id="btnMobAddCloud" style="white-space:nowrap">➕ Добавить</button>
+        </div>
+      </div>
+
+      <div class="card">
         <div class="card-title"><span>🖥️ Полный пульт ПК (OllamaCode Desktop)</span></div>
         <div class="muted">Запустите на компьютере (Windows / Linux) команду <code>ollamacode --lan</code> и введите показанный Wi-Fi адрес:</div>
         <input class="input" id="pcUrlInput" placeholder="http://192.168.1.42:3456" />
@@ -210,11 +236,26 @@
 <script>
 (function () {
   const hasNative = Boolean(window.OllamaCodeAndroid);
+  const MOB_PRESETS = {
+    groq: { name: 'Groq LPU', url: 'https://api.groq.com/openai/v1/chat/completions', model: 'openai/gpt-oss-120b', reqKey: true },
+    gemini: { name: 'Google Gemini Free', url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', model: 'gemini-2.5-flash', reqKey: true },
+    nvidia_nim: { name: 'NVIDIA NIM Free', url: 'https://integrate.api.nvidia.com/v1/chat/completions', model: 'deepseek-ai/deepseek-v4.1-flash', reqKey: true },
+    openrouter: { name: 'OpenRouter :free', url: 'https://openrouter.ai/api/v1/chat/completions', model: 'openrouter/free', reqKey: true },
+    sambanova: { name: 'SambaNova Free', url: 'https://api.sambanova.ai/v1/chat/completions', model: 'Meta-Llama-3.3-70B-Instruct', reqKey: true },
+    pollinations_free: { name: 'Pollinations (Без ключа)', url: 'https://text.pollinations.ai/openai/chat/completions', model: 'openai', reqKey: false },
+    aihorde_free: { name: 'AI Horde (Без ключа)', url: 'https://oai.aihorde.net/v1/chat/completions', model: 'auto', reqKey: false, defaultKey: '0000000000' },
+  };
+
   const state = {
     ollamaUrl: 'http://127.0.0.1:11434',
     pcUrl: '',
     model: '',
     theme: 'dark',
+    turboEnabled: false,
+    cloudNodes: [
+      { id: 'c_pol', preset: 'pollinations_free', name: 'Pollinations (Без ключа)', url: 'https://text.pollinations.ai/openai/chat/completions', model: 'openai', key: '', cooldownUntil: 0 },
+      { id: 'c_horde', preset: 'aihorde_free', name: 'AI Horde (Без ключа)', url: 'https://oai.aihorde.net/v1/chat/completions', model: 'auto', key: '0000000000', cooldownUntil: 0 },
+    ],
     messages: [],
     pendingImages: [],
     streaming: false,
@@ -253,7 +294,14 @@
   }
 
   function saveState() {
-    const cfg = { ollamaUrl: state.ollamaUrl, pcUrl: state.pcUrl, model: state.model, theme: state.theme };
+    const cfg = {
+      ollamaUrl: state.ollamaUrl,
+      pcUrl: state.pcUrl,
+      model: state.model,
+      theme: state.theme,
+      turboEnabled: state.turboEnabled,
+      cloudNodes: state.cloudNodes,
+    };
     try { localStorage.setItem('oc_mob_cfg', JSON.stringify(cfg)); } catch {}
     if (hasNative) {
       try { window.OllamaCodeAndroid.saveConfig(JSON.stringify(cfg)); } catch {}
@@ -273,10 +321,46 @@
       if (cfg.pcUrl) state.pcUrl = cfg.pcUrl;
       if (cfg.model) state.model = cfg.model;
       if (cfg.theme) state.theme = cfg.theme;
+      if (typeof cfg.turboEnabled === 'boolean') state.turboEnabled = cfg.turboEnabled;
+      if (Array.isArray(cfg.cloudNodes) && cfg.cloudNodes.length > 0) state.cloudNodes = cfg.cloudNodes;
     } catch {}
     document.documentElement.setAttribute('data-theme', state.theme);
     document.getElementById('ollamaUrlInput').value = state.ollamaUrl;
     document.getElementById('pcUrlInput').value = state.pcUrl;
+    renderMobileCloudUi();
+  }
+
+  function renderMobileCloudUi() {
+    const btn = document.getElementById('btnMobTurboToggle');
+    const list = document.getElementById('mobCloudList');
+    const dot = document.getElementById('statusDot');
+    const sel = document.getElementById('modelSelect');
+    btn.textContent = state.turboEnabled ? 'Отключить' : 'Включить';
+    btn.classList.toggle('primary', !state.turboEnabled);
+    if (state.turboEnabled) {
+      dot.classList.add('ok');
+      if (!sel.querySelector('option[value="__turbo_cloud__"]')) {
+        const o = document.createElement('option');
+        o.value = '__turbo_cloud__';
+        o.textContent = '⚡ Турбо-Кластер (' + state.cloudNodes.length + ' серв. · Failover)';
+        sel.prepend(o);
+      }
+      sel.value = '__turbo_cloud__';
+    }
+    list.innerHTML = '';
+    state.cloudNodes.forEach((n, idx) => {
+      const row = document.createElement('div');
+      row.className = 'srv-item';
+      row.innerHTML =
+        '<div class="srv-meta"><strong>' + esc(n.name) + '</strong><span>' + esc(n.model) + (n.key ? ' · 🔑' : '') + '</span></div>' +
+        '<button class="btn" style="padding:5px 9px;font-size:11px">🗑</button>';
+      row.querySelector('button').onclick = () => {
+        state.cloudNodes.splice(idx, 1);
+        saveState();
+        renderMobileCloudUi();
+      };
+      list.appendChild(row);
+    });
   }
 
   function switchPane(paneId) {
@@ -416,6 +500,47 @@
     window.OllamaCodeAndroid.scanLanAsync('__onLanFound');
   }
 
+  function streamUrlOnce(url, payload, headersObj, onLine) {
+    return new Promise((resolve, reject) => {
+      if (hasNative) {
+        const id = 's' + (reqSeq++);
+        streamHandlers.set(id, (ev, data) => {
+          if (ev === 'line') onLine(data);
+          else if (ev === 'error') { streamHandlers.delete(id); reject(new Error(data || 'Stream error')); }
+          else if (ev === 'done') { streamHandlers.delete(id); resolve(); }
+        });
+        if (window.OllamaCodeAndroid.httpStreamWithHeadersAsync) {
+          window.OllamaCodeAndroid.httpStreamWithHeadersAsync(id, url, JSON.stringify(payload), JSON.stringify(headersObj || {}));
+        } else {
+          window.OllamaCodeAndroid.httpStreamChatAsync(id, url, JSON.stringify(payload));
+        }
+      } else {
+        fetch(url, {
+          method: 'POST',
+          headers: Object.assign({ 'Content-Type': 'application/json' }, headersObj || {}),
+          body: JSON.stringify(payload),
+        })
+          .then(async (r) => {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            const reader = r.body.getReader();
+            const dec = new TextDecoder();
+            let buf = '';
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buf += dec.decode(value, { stream: true });
+              const lines = buf.split('\n');
+              buf = lines.pop() || '';
+              for (const l of lines) if (l.trim()) onLine(l);
+            }
+            if (buf.trim()) onLine(buf);
+            resolve();
+          })
+          .catch(reject);
+      }
+    });
+  }
+
   async function sendMessage() {
     if (state.streaming) {
       if (hasNative) window.OllamaCodeAndroid.cancelStream();
@@ -427,11 +552,11 @@
     const text = input.value.trim();
     if (!text && state.pendingImages.length === 0) return;
     const model = document.getElementById('modelSelect').value;
-    if (!model) {
+    if (!model && !state.turboEnabled) {
       switchPane('paneServers');
       return;
     }
-    state.model = model;
+    state.model = model || '__turbo_cloud__';
     const userMsg = { role: 'user', content: text || 'Опиши изображение' };
     if (state.pendingImages.length > 0) userMsg.images = state.pendingImages.slice();
     state.messages.push(userMsg);
@@ -449,29 +574,11 @@
     const t0 = Date.now();
     let tokens = 0;
 
-    const payload = {
-      model,
-      stream: true,
-      messages: state.messages.slice(0, -1).map((m) => ({
-        role: m.role,
-        content: m.content,
-        ...(m.images ? { images: m.images } : {}),
-      })),
-    };
-
-    const onLine = (line) => {
-      try {
-        const j = JSON.parse(line);
-        const chunk = j.message?.content || '';
-        if (chunk) {
-          assistantMsg.content += chunk;
-          tokens++;
-          const sec = Math.max(0.1, (Date.now() - t0) / 1000);
-          document.getElementById('speedBadge').textContent = (tokens / sec).toFixed(1) + ' т/с';
-          renderMessages();
-        }
-      } catch {}
-    };
+    const history = state.messages.slice(0, -1).map((m) => ({
+      role: m.role,
+      content: m.content,
+      ...(m.images ? { images: m.images } : {}),
+    }));
 
     const finish = () => {
       state.streaming = false;
@@ -479,43 +586,79 @@
       renderMessages();
     };
 
-    if (hasNative) {
-      const id = 's' + (reqSeq++);
-      streamHandlers.set(id, (ev, data) => {
-        if (ev === 'line') onLine(data);
-        else if (ev === 'error') {
-          assistantMsg.content += '\n[Ошибка: ' + data + ']';
-          streamHandlers.delete(id);
-          finish();
-        } else if (ev === 'done') {
-          streamHandlers.delete(id);
-          finish();
+    const useCloudMesh = state.turboEnabled || model === '__turbo_cloud__';
+    if (useCloudMesh) {
+      const now = Date.now();
+      const sorted = state.cloudNodes.slice().sort((a, b) => (a.cooldownUntil || 0) - (b.cooldownUntil || 0));
+      let ok = false;
+      const errs = [];
+      for (const node of sorted) {
+        if (!state.streaming) break;
+        if (node.cooldownUntil && node.cooldownUntil > now && sorted.some((x) => !x.cooldownUntil || x.cooldownUntil <= now)) continue;
+        let gotTokens = 0;
+        const headers = {};
+        if (node.key) headers.Authorization = 'Bearer ' + node.key;
+        const oaPayload = {
+          model: node.model,
+          stream: true,
+          messages: history.map((m) => ({ role: m.role, content: m.content })),
+        };
+        try {
+          await streamUrlOnce(node.url, oaPayload, headers, (rawLine) => {
+            const l = rawLine.trim();
+            if (!l || l === 'data: [DONE]') return;
+            const jsonStr = l.startsWith('data:') ? l.slice(5).trim() : l;
+            if (!jsonStr || jsonStr === '[DONE]') return;
+            try {
+              const j = JSON.parse(jsonStr);
+              const chunk = j.choices?.[0]?.delta?.content || j.choices?.[0]?.message?.content || '';
+              if (chunk) {
+                gotTokens++;
+                tokens++;
+                assistantMsg.content += chunk;
+                const sec = Math.max(0.1, (Date.now() - t0) / 1000);
+                document.getElementById('speedBadge').textContent = (tokens / sec).toFixed(1) + ' т/с · ' + node.name.split(' ')[0];
+                renderMessages();
+              }
+            } catch {}
+          });
+          if (gotTokens > 0) {
+            node.cooldownUntil = 0;
+            ok = true;
+            break;
+          }
+          throw new Error('Пустой ответ');
+        } catch (e) {
+          node.cooldownUntil = Date.now() + 30000;
+          errs.push(node.name + ': ' + e.message);
         }
-      });
-      window.OllamaCodeAndroid.httpStreamChatAsync(id, state.ollamaUrl + '/api/chat', JSON.stringify(payload));
-    } else {
-      try {
-        const r = await fetch(state.ollamaUrl + '/api/chat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        const reader = r.body.getReader();
-        const dec = new TextDecoder();
-        let buf = '';
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buf += dec.decode(value, { stream: true });
-          const lines = buf.split('\n');
-          buf = lines.pop() || '';
-          for (const l of lines) if (l.trim()) onLine(l);
-        }
-      } catch (e) {
-        assistantMsg.content = '[Ошибка подключения: ' + e.message + ']';
+      }
+      if (!ok) {
+        assistantMsg.content = '[Все облачные серверы временно заняты:\n' + errs.join('\n') + '\nДобавьте бесплатный ключ Groq/Gemini во вкладке «📡 ПК / Сеть»]';
       }
       finish();
+      return;
     }
+
+    const payload = { model, stream: true, messages: history };
+    try {
+      await streamUrlOnce(state.ollamaUrl + '/api/chat', payload, {}, (line) => {
+        try {
+          const j = JSON.parse(line);
+          const chunk = j.message?.content || '';
+          if (chunk) {
+            assistantMsg.content += chunk;
+            tokens++;
+            const sec = Math.max(0.1, (Date.now() - t0) / 1000);
+            document.getElementById('speedBadge').textContent = (tokens / sec).toFixed(1) + ' т/с';
+            renderMessages();
+          }
+        } catch {}
+      });
+    } catch (e) {
+      assistantMsg.content = '[Ошибка подключения: ' + e.message + ']';
+    }
+    finish();
   }
 
   document.getElementById('btnSend').addEventListener('click', sendMessage);
@@ -525,6 +668,41 @@
   });
   document.getElementById('btnScanLan').addEventListener('click', runLanScan);
   document.getElementById('heroScanBtn').addEventListener('click', runLanScan);
+  document.getElementById('heroTurboBtn').addEventListener('click', () => {
+    state.turboEnabled = true;
+    saveState();
+    renderMobileCloudUi();
+  });
+  document.getElementById('btnMobTurboToggle').addEventListener('click', () => {
+    state.turboEnabled = !state.turboEnabled;
+    saveState();
+    renderMobileCloudUi();
+    if (state.turboEnabled) switchPane('paneChat');
+  });
+  document.getElementById('mobPresetSel').addEventListener('change', (e) => {
+    const p = MOB_PRESETS[e.target.value];
+    if (p) document.getElementById('mobPresetModel').value = p.model;
+  });
+  document.getElementById('btnMobAddCloud').addEventListener('click', () => {
+    const pid = document.getElementById('mobPresetSel').value;
+    const p = MOB_PRESETS[pid];
+    if (!p) return;
+    const key = document.getElementById('mobPresetKey').value.trim() || p.defaultKey || '';
+    const model = document.getElementById('mobPresetModel').value.trim() || p.model;
+    state.cloudNodes.unshift({
+      id: 'c_' + Date.now().toString(36),
+      preset: pid,
+      name: p.name,
+      url: p.url,
+      model,
+      key,
+      cooldownUntil: 0,
+    });
+    state.turboEnabled = true;
+    document.getElementById('mobPresetKey').value = '';
+    saveState();
+    renderMobileCloudUi();
+  });
   document.getElementById('heroLocalBtn').addEventListener('click', () => connectOllama('http://127.0.0.1:11434'));
   document.getElementById('btnConnectOllama').addEventListener('click', async () => {
     const ok = await connectOllama(document.getElementById('ollamaUrlInput').value);

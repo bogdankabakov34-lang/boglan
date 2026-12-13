@@ -20,6 +20,7 @@ import { VoiceManager } from './voice.js';
 import { AppStorage } from './storage.js';
 import { SystemTelemetry } from './telemetry.js';
 import { McpManager } from './mcp.js';
+import { CLOUD_MODES, CloudMeshManager, ResilientClientRouter } from './cloud-mesh.js';
 import { openInBrowser, startWebServer } from './web-server.js';
 import {
   LinePrompt,
@@ -44,10 +45,12 @@ import {
   setTheme,
 } from './ui.js';
 
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 
 const SLASH_COMMANDS = [
   '/help',
+  '/cloud',
+  '/turbo',
   '/web',
   '/jarvis',
   '/voice',
@@ -98,6 +101,7 @@ export function parseCliArgs(argv) {
     port: 3456,
     lan: false,
     bind: null,
+    turbo: false,
     noOpen: false,
     help: false,
     version: false,
@@ -160,6 +164,10 @@ export function parseCliArgs(argv) {
       case '--bind':
         if (next) { opts.bind = next; i++; }
         break;
+      case '--turbo':
+      case '--cloud':
+        opts.turbo = true;
+        break;
       case '--no-open':
         opts.noOpen = true;
         break;
@@ -209,6 +217,7 @@ OllamaCode v${VERSION} — быстрый локальный AI-агент по 
   --port <число>            Порт локального веб-интерфейса (по умолчанию 3456)
   --lan                     Открыть доступ по локальной Wi-Fi сети (0.0.0.0) для Android APK / телефона
   --bind <ip>               Явный IP-адрес для веб-сервера (по умолчанию 127.0.0.1)
+  --turbo, --cloud          Сразу включить бесперебойный Турбо-Кластер бесплатных серверов (Failover)
   --no-open                 Не открывать браузер автоматически в режиме --web
   -h, --help                Показать справку
   -v, --version             Показать версию
@@ -217,6 +226,7 @@ OllamaCode v${VERSION} — быстрый локальный AI-агент по 
 
 function printSlashHelp() {
   const lines = [
+    `${paint.cyan('/cloud')} ${paint.gray('[turbo|local|probe|add <preset> <key> [model]]')} ⚡ Бесперебойный Турбо-Кластер бесплатных серверов`,
     `${paint.cyan('/web')}                     Открыть десктопный визуальный интерфейс`,
     `${paint.cyan('/jarvis')} / ${paint.cyan('/voice')} ${paint.gray('[on|off|say <текст>|status]')} Голосовой режим Джарвис`,
     `${paint.cyan('/browser')} ${paint.gray('[url|close|headless|visible]')} Управление встроенным браузером`,
@@ -641,6 +651,7 @@ async function runWebLauncher(opts) {
     port: opts.port,
     lan: opts.lan,
     bindHost: opts.bind,
+    turbo: opts.turbo,
     version: VERSION,
   });
   sp.stop();
@@ -829,21 +840,33 @@ export async function runCli(argv = process.argv.slice(2)) {
   const client = discovery.client;
   let allModels = discovery.models || [];
   let activeModel = initialModel;
+  const cloudMesh = new CloudMeshManager();
+  if (opts.turbo) cloudMesh.quickEnableTurbo();
+  const routerClient = new ResilientClientRouter({
+    cloudMesh,
+    getLocalClient: () => client,
+    getLocalConnected: () => Boolean(discovery.connected),
+    getLocalModelName: () => activeModel?.name || null,
+    onFailover: (ev) => {
+      if (ev?.message) console.log(`\n  ${paint.yellow(ev.message)}`);
+    },
+  });
 
   const context = new ContextManager({ numCtx: initialCtx });
   const appStorage = new AppStorage();
   const sysTelemetry = new SystemTelemetry();
   tools.storage = appStorage;
+  const effectiveModel = activeModel || cloudMesh.getVirtualModelInfo(null);
   const agent = new AgentEngine({
-    client,
+    client: routerClient,
     permissions,
     tools,
     context,
-    model: activeModel,
+    model: effectiveModel,
     mode: opts.mode,
     requestedProtocol: opts.protocol,
     think: opts.think,
-    numCtx: initialCtx,
+    numCtx: effectiveModel?.isCloudVirtual ? 32768 : initialCtx,
     storage: appStorage,
     persona: appStorage.getActivePersona(),
   });
@@ -910,6 +933,68 @@ export async function runCli(argv = process.argv.slice(2)) {
         if (cmd === '/exit' || cmd === '/quit' || cmd === '/q') {
           console.log(paint.gray('До встречи!'));
           break;
+        }
+
+        if (cmd === '/cloud' || cmd === '/turbo') {
+          const parts = argStr ? argStr.split(/\s+/) : [];
+          const sub = cmd === '/turbo' ? (parts[0] || 'toggle') : (parts[0] || 'status');
+          if (sub === 'toggle') {
+            if (cloudMesh.isCloudActive()) {
+              cloudMesh.updateConfig({ mode: CLOUD_MODES.LOCAL_ONLY });
+              console.log(paint.gray('  Режим переключён на локальную Ollama (local_only).'));
+            } else {
+              cloudMesh.quickEnableTurbo();
+              console.log(paint.green('  ⚡ Бесперебойный Турбо-Кластер бесплатных серверов ВКЛЮЧЁН!'));
+            }
+          } else if (sub === 'turbo' || sub === 'on') {
+            cloudMesh.quickEnableTurbo();
+            console.log(paint.green('  ⚡ Режим turbo_failover включён (бесплатные облака → локальная Ollama).'));
+          } else if (sub === 'local' || sub === 'off') {
+            cloudMesh.updateConfig({ mode: CLOUD_MODES.LOCAL_ONLY });
+            console.log(paint.gray('  Режим local_only (только локальная Ollama).'));
+          } else if (sub === 'probe' || sub === 'test') {
+            console.log(paint.cyan('  Проверка доступности всех серверов кластера...'));
+            const pr = await cloudMesh.probeAllNodes();
+            for (const r of pr.results) {
+              console.log(
+                r.ok
+                  ? `  ${paint.green('✓')} ${r.name} — ${r.latencyMs} мс (${r.modelsCount || 0} моделей)`
+                  : `  ${paint.red('✗')} ${r.name} — ${r.error}`
+              );
+            }
+          } else if (sub === 'add' && parts[1]) {
+            try {
+              const presetId = parts[1];
+              const apiKey = parts[2] || '';
+              const model = parts[3] || undefined;
+              const saved = cloudMesh.saveNode({ presetId, apiKey, ...(model ? { model } : {}), enabled: true });
+              if (!cloudMesh.isCloudActive()) cloudMesh.updateConfig({ mode: CLOUD_MODES.TURBO_FAILOVER });
+              console.log(paint.green(`  ✓ Добавлен узел ${saved.node.name} (${saved.node.model}) и активирован Турбо-Кластер!`));
+            } catch (e) {
+              console.log(paint.red(`  ✗ ${e.message}`));
+            }
+          } else {
+            const st = cloudMesh.getStatus();
+            console.log(
+              renderPanel(
+                '⚡ БЕСПЕРЕБОЙНЫЙ ТУРБО-КЛАСТЕР (FREE FAST FAILOVER)',
+                [
+                  `Режим: ${paint.bold(st.mode)}  |  Стратегия: ${st.strategy}  |  Узлов готово: ${st.healthyCount}/${st.readyCount}`,
+                  '',
+                  ...st.nodes.map((n, i) =>
+                    `${i + 1}. [${n.health.status}] ${n.name} (${n.model}) ${n.health.avgTokPerSec ? `⚡ ${n.health.avgTokPerSec} т/с` : n.speedHint}`
+                  ),
+                  '',
+                  paint.gray('Команды: /cloud turbo | /cloud local | /cloud probe | /cloud add groq <API_KEY> [model]'),
+                  paint.gray('Пресеты: groq, gemini, nvidia_nim, openrouter, sambanova, cerebras, ollama_cloud, pollinations_free, aihorde_free'),
+                ],
+                c.primary
+              )
+            );
+          }
+          const nextEff = activeModel || cloudMesh.getVirtualModelInfo(null);
+          if (nextEff) agent.setModel(nextEff, nextEff.isCloudVirtual ? 32768 : agent.numCtx);
+          continue;
         }
 
         if (cmd === '/help' || cmd === '/h') {
