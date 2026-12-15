@@ -1542,6 +1542,12 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         <span id="cloudTopLbl">⚡ Турбо</span>
       </button>
 
+      <!-- 1-CLICK THIRD-PARTY API CONNECTOR PILL -->
+      <button class="tb-mcp-btn" id="btnDrawerThirdPartyApi" title="Подключить сторонние AI API (OpenAI, Claude, DeepSeek, ProxyAPI, Ollama, cURL) и внешние REST API">
+        <span>🔌</span>
+        <span id="extApiTopLbl">API</span>
+      </button>
+
       <!-- 1-CLICK MCP HUB PILL (PC & Apps) -->
       <button class="tb-mcp-btn" id="btnDrawerMcp" title="Быстрое подключение MCP программ и всего ПК">
         <span class="tb-mcp-dot"></span>
@@ -3056,10 +3062,11 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     </div>
 
     <!-- CLOUD TABS -->
-    <div class="studio-tabs">
+    <div class="studio-tabs" style="flex-wrap:wrap">
       <button class="studio-tab active" data-cloud-tab="nodes">⚡ Пул (<span id="cloudNodesCnt">0</span>)</button>
+      <button class="studio-tab" data-cloud-tab="apis">🔌 Свой API</button>
       <button class="studio-tab" data-cloud-tab="boost">🚀 Разгон ПК</button>
-      <button class="studio-tab" data-cloud-tab="presets">➕ Серверы (<span id="cloudPresetsCnt">30</span>)</button>
+      <button class="studio-tab" data-cloud-tab="presets">➕ Серверы (<span id="cloudPresetsCnt">45</span>)</button>
       <button class="studio-tab" data-cloud-tab="log">📜 Лог</button>
     </div>
 
@@ -3071,6 +3078,159 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         <button class="btn btn-sm" id="btnCloudResetAll" title="Сбросить cooldown и ошибки у всех узлов">↻</button>
       </div>
       <div id="cloudNodesList" style="display:flex;flex-direction:column;gap:8px"></div>
+    </div>
+
+    <!-- PANE 1A: UNIVERSAL THIRD-PARTY API HUB (AI/LLM + EXTERNAL REST APIs) -->
+    <div class="studio-pane" id="cloudPaneApis">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px">
+        <button class="btn btn-sm btn-primary" id="btnApiSubAi" data-api-sub="ai">🤖 Сторонние AI API</button>
+        <button class="btn btn-sm" id="btnApiSubRest" data-api-sub="rest">🌐 REST / HTTP API (<span id="extRestCnt">0</span>)</button>
+      </div>
+
+      <!-- SUB-PANEL A: UNIVERSAL THIRD-PARTY AI / LLM API -->
+      <div id="apiSubPanelAi" style="display:flex;flex-direction:column;gap:8px">
+        <div class="cloud-node-card" style="gap:6px">
+          <div style="font-size:12px;font-weight:700">✨ Быстрый импорт из cURL, URL или API-ключа</div>
+          <div style="font-size:10.5px;color:var(--text-muted)">Вставьте команду <code>curl ...</code>, URL или ключ (<code>sk-ant-...</code>, <code>sk-...</code>, <code>gsk_...</code>, <code>AIza...</code>) — протокол и поля заполнятся сами.</div>
+          <textarea class="input" id="extAiSnippetInp" rows="2" placeholder="curl https://api.anthropic.com/v1/messages -H 'x-api-key: sk-ant-...' или просто sk-ant-..." style="font-size:11px;padding:6px 8px;font-family:var(--mono);resize:vertical"></textarea>
+          <div style="display:flex;gap:5px;flex-wrap:wrap">
+            <button class="btn btn-sm btn-primary" id="btnExtAiParseSnippet">✨ Распознать автоматически</button>
+            <button class="btn btn-sm" id="btnExtAiExport" title="Экспортировать настройки подключённых AI API в JSON">📤 Экспорт JSON</button>
+            <button class="btn btn-sm" id="btnExtAiImport" title="Импортировать сторонние AI API из JSON">📥 Импорт JSON</button>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;gap:4px" id="extAiQuickChips">
+          <button class="btn btn-sm" data-ai-tpl="openai_official">OpenAI</button>
+          <button class="btn btn-sm" data-ai-tpl="anthropic_claude">Claude</button>
+          <button class="btn btn-sm" data-ai-tpl="deepseek_official">DeepSeek</button>
+          <button class="btn btn-sm" data-ai-tpl="xai_grok">Grok</button>
+          <button class="btn btn-sm" data-ai-tpl="gemini_native_api">Gemini REST</button>
+          <button class="btn btn-sm" data-ai-tpl="proxyapi_ru">ProxyAPI.ru</button>
+          <button class="btn btn-sm" data-ai-tpl="vsegpt_ru">VseGPT.ru</button>
+          <button class="btn btn-sm" data-ai-tpl="bothub_ru">BotHub</button>
+          <button class="btn btn-sm" data-ai-tpl="remote_ollama">Удал. Ollama</button>
+          <button class="btn btn-sm" data-ai-tpl="lm_studio">LM Studio</button>
+          <button class="btn btn-sm" data-ai-tpl="vllm_llamacpp">vLLM/llama.cpp</button>
+          <button class="btn btn-sm" data-ai-tpl="azure_openai">Azure</button>
+        </div>
+
+        <div class="cloud-node-card" style="gap:6px">
+          <div style="font-size:12px;font-weight:700">🔌 Настройка стороннего AI / LLM API</div>
+          <input class="input" id="extAiNameInp" placeholder="Название (например: Мой Claude / ProxyAPI / Домашний GPU)" style="font-size:11.5px;padding:6px 8px" />
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px">
+            <label style="display:flex;flex-direction:column;gap:2px;font-size:10.5px;color:var(--text-soft)">Протокол API
+              <select class="select" id="extAiProtoSel" style="font-size:11px;padding:5px 6px">
+                <option value="openai">OpenAI (/chat/completions)</option>
+                <option value="anthropic">Anthropic Claude (/v1/messages)</option>
+                <option value="gemini_native">Google Gemini Native (/v1beta)</option>
+                <option value="ollama_remote">Удалённый Ollama (/api/chat)</option>
+                <option value="azure_openai">Azure OpenAI (api-version)</option>
+              </select>
+            </label>
+            <label style="display:flex;flex-direction:column;gap:2px;font-size:10.5px;color:var(--text-soft)">Авторизация
+              <select class="select" id="extAiAuthSel" style="font-size:11px;padding:5px 6px">
+                <option value="auto">Авто по протоколу</option>
+                <option value="bearer">Authorization: Bearer</option>
+                <option value="x-api-key">Заголовок x-api-key</option>
+                <option value="api-key">Заголовок api-key</option>
+                <option value="custom_header">Свой HTTP-заголовок</option>
+                <option value="query">Query-параметр (?key=...)</option>
+                <option value="none">Без ключа</option>
+              </select>
+            </label>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px" id="extAiAuthExtraRow">
+            <input class="input" id="extAiAuthParamInp" placeholder="Имя заголовка / query (напр. X-API-Key)" style="font-size:11px;padding:5px 7px" />
+            <input class="input" id="extAiApiVerInp" placeholder="api-version (для Azure: 2024-10-21)" style="font-size:11px;padding:5px 7px" />
+          </div>
+          <input class="input" id="extAiUrlInp" placeholder="Base URL (например: https://api.openai.com/v1 или http://192.168.1.50:11434)" style="font-size:11.5px;padding:6px 8px" />
+          <input class="input" id="extAiKeyInp" type="password" placeholder="API-ключ (можно несколько через запятую для ротации)" style="font-size:11.5px;padding:6px 8px" />
+          <div style="display:grid;grid-template-columns:1fr auto;gap:5px">
+            <input class="input" id="extAiModelInp" placeholder="ID модели (например: claude-sonnet-4-5, gpt-4.1-mini, deepseek-chat)" style="font-size:11.5px;padding:6px 8px" />
+            <button class="btn btn-sm" id="btnExtAiFetchModels" title="Загрузить список моделей напрямую с этого API">🔄 Модели</button>
+          </div>
+          <select class="select" id="extAiModelPick" style="display:none;font-size:11px;padding:5px 6px"></select>
+          <input class="input" id="extAiFallbackInp" placeholder="Запасные модели через запятую (опционально)" style="font-size:11px;padding:5px 7px" />
+          <details style="font-size:11px">
+            <summary style="cursor:pointer;color:var(--text-soft);font-weight:600">⚙️ Доп. заголовки (Headers) и параметры JSON тела</summary>
+            <div style="display:flex;flex-direction:column;gap:5px;margin-top:6px">
+              <textarea class="input" id="extAiHeadersInp" rows="2" placeholder="Доп. заголовки (Key: Value построчно или JSON)&#10;X-Title: OllamaCode" style="font-size:11px;padding:5px 7px;font-family:var(--mono)"></textarea>
+              <textarea class="input" id="extAiExtraBodyInp" rows="2" placeholder='Доп. поля JSON тела (опционально), напр.: {"reasoning_effort":"medium"}' style="font-size:11px;padding:5px 7px;font-family:var(--mono)"></textarea>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;color:var(--text-muted)">
+                <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" id="extAiToolsChk" checked /> Tools</label>
+                <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" id="extAiVisionChk" checked /> Vision</label>
+                <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" id="extAiThinkChk" checked /> Thinking</label>
+                <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" id="extAiActivateChk" checked /> Сразу переключиться на этот API</label>
+              </div>
+            </div>
+          </details>
+          <div style="display:grid;grid-template-columns:1fr auto;gap:5px">
+            <button class="btn btn-sm btn-primary" id="btnExtAiSave">💾 Подключить AI API</button>
+            <button class="btn btn-sm" id="btnExtAiTest">🧪 Проверить</button>
+          </div>
+          <div id="extAiMsg" style="display:none;font-size:11px;padding:6px 8px;border-radius:7px;background:var(--surface-2);white-space:pre-wrap;line-height:1.4"></div>
+        </div>
+      </div>
+
+      <!-- SUB-PANEL B: UNIVERSAL EXTERNAL REST / HTTP APIs FOR AGENT (http_api tool) -->
+      <div id="apiSubPanelRest" style="display:none;flex-direction:column;gap:8px">
+        <div style="font-size:11px;color:var(--text-muted);line-height:1.4">
+          Подключите любой сторонний REST API (Telegram, Discord, погода, Notion, CRM, свой бэкенд) — AI-агент сможет вызывать их по команде через инструмент <code>http_api</code>.
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;gap:4px" id="extRestTemplatesBar"></div>
+
+        <div class="cloud-node-card" style="gap:6px">
+          <div style="display:flex;gap:5px">
+            <input class="input" id="extRestCurlInp" placeholder="Вставьте curl ... для автозаполнения (опционально)" style="font-size:11px;padding:5px 7px;font-family:var(--mono)" />
+            <button class="btn btn-sm" id="btnExtRestParseCurl">✨ cURL</button>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px">
+            <input class="input" id="extRestNameInp" placeholder="Название (напр.: Telegram Bot)" style="font-size:11.5px;padding:5px 7px" />
+            <input class="input" id="extRestIdInp" placeholder="ID (латиница, напр.: telegram)" style="font-size:11.5px;padding:5px 7px" />
+          </div>
+          <input class="input" id="extRestUrlInp" placeholder="Base URL (напр.: https://api.telegram.org/bot{token})" style="font-size:11.5px;padding:5px 7px" />
+          <input class="input" id="extRestDescInp" placeholder="Описание для ИИ (что умеет этот API)" style="font-size:11px;padding:5px 7px" />
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px">
+            <select class="select" id="extRestAuthSel" style="font-size:11px;padding:5px 6px">
+              <option value="none">Без авторизации</option>
+              <option value="bearer">Bearer Token</option>
+              <option value="header">Свой заголовок (API Key)</option>
+              <option value="query">Query-параметр (?key=...)</option>
+              <option value="basic">Basic Auth (user:pass)</option>
+            </select>
+            <input class="input" id="extRestAuthNameInp" placeholder="Имя заголовка / query (X-API-Key)" style="font-size:11px;padding:5px 7px" />
+          </div>
+          <input class="input" id="extRestKeyInp" type="password" placeholder="API-ключ / Токен (сохраняется локально, маскируется)" style="font-size:11.5px;padding:5px 7px" />
+          <textarea class="input" id="extRestHeadersInp" rows="2" placeholder="Доп. заголовки (Key: Value построчно или JSON)" style="font-size:11px;padding:5px 7px;font-family:var(--mono)"></textarea>
+          <div style="display:grid;grid-template-columns:1fr auto;gap:5px">
+            <button class="btn btn-sm btn-primary" id="btnExtRestSave">💾 Сохранить сторонний API</button>
+            <button class="btn btn-sm" id="btnExtRestClear">Очистить</button>
+          </div>
+          <details style="font-size:11px;margin-top:2px">
+            <summary style="cursor:pointer;color:var(--accent);font-weight:600">🧪 Живой тест эндпоинта</summary>
+            <div style="display:flex;flex-direction:column;gap:5px;margin-top:6px">
+              <div style="display:grid;grid-template-columns:80px 1fr auto;gap:5px">
+                <select class="select" id="extRestTestMethod" style="font-size:11px;padding:4px 5px">
+                  <option value="GET">GET</option>
+                  <option value="POST">POST</option>
+                  <option value="PUT">PUT</option>
+                  <option value="PATCH">PATCH</option>
+                  <option value="DELETE">DELETE</option>
+                </select>
+                <input class="input" id="extRestTestPath" placeholder="/path?a=1 (относительно Base URL)" style="font-size:11px;padding:4px 6px" />
+                <button class="btn btn-sm btn-primary" id="btnExtRestTest">▶ Тест</button>
+              </div>
+              <textarea class="input" id="extRestTestBody" rows="2" placeholder='JSON тело для POST/PUT (опционально)' style="font-size:11px;padding:5px 7px;font-family:var(--mono)"></textarea>
+            </div>
+          </details>
+          <div id="extRestMsg" style="display:none;font-size:11px;padding:6px 8px;border-radius:7px;background:var(--surface-2);white-space:pre-wrap;line-height:1.4;max-height:190px;overflow:auto;font-family:var(--mono)"></div>
+        </div>
+
+        <div style="font-size:11.5px;font-weight:700">Подключённые внешние REST API:</div>
+        <div id="extRestList" style="display:flex;flex-direction:column;gap:6px"></div>
+      </div>
     </div>
 
     <!-- PANE 1B: LOCAL AI TURBO ACCELERATOR (8GB RAM / 10B BOOSTER) -->
@@ -3170,6 +3330,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         <button class="btn btn-sm btn-primary" data-cloud-cat="all">Все</button>
         <button class="btn btn-sm" data-cloud-cat="fast_free">⚡ Без карты</button>
         <button class="btn btn-sm" data-cloud-cat="keyless">🆓 Без ключа</button>
+        <button class="btn btn-sm" data-cloud-cat="third_party">🔌 Сторонние AI</button>
         <button class="btn btn-sm" data-cloud-cat="turbo_key">🚀 Свой ключ</button>
         <button class="btn btn-sm" data-cloud-cat="custom">⚙️ Свой URL</button>
       </div>
@@ -3664,6 +3825,8 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     document.getElementById('btnDrawerMonitor').classList.remove('active');
     document.getElementById('btnDrawerMcp').classList.remove('active');
     document.getElementById('btnDrawerCloud').classList.remove('active');
+    const apiBtn = document.getElementById('btnDrawerThirdPartyApi');
+    if (apiBtn) apiBtn.classList.remove('active');
     if (window.__stopMonitorPoll) window.__stopMonitorPoll();
   };
   document.getElementById('drawerBackdrop').addEventListener('click', closeDrawers);
@@ -5142,6 +5305,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     S.github = s.github || null;
     S.mcp = s.mcp || { servers: [], presets: [], connectedCount: 0, totalTools: 0 };
     S.cloud = s.cloud || { mode: 'local_only', strategy: 'fastest', active: false, readyCount: 0, healthyCount: 0, nodes: [], presets: [], events: [] };
+    if (s.externalApis) S.externalApis = s.externalApis;
     if (s.localTurbo) S.localTurbo = s.localTurbo;
     if (s.voice) S.voice = { ...S.voice, ...s.voice };
 
@@ -5149,6 +5313,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     if (window.__renderMcpChrome) window.__renderMcpChrome();
     if (window.__renderCloudChrome) window.__renderCloudChrome();
     if (window.__renderLocalTurboUi) window.__renderLocalTurboUi();
+    if (window.__renderExternalApisUi) window.__renderExternalApisUi();
     renderTabs();
     renderAllMessages();
     updateVisionBar();
@@ -5861,6 +6026,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 
   // --- Interactive / Commands & @ Context Popovers ---
   const SLASH_CMDS = [
+    { cmd: '/api', desc: '🔌 Подключить сторонний API (AI-модели, Claude/OpenAI/ProxyAPI/cURL и внешние REST API)', run: () => openCloudDrawer('apis') },
     { cmd: '/cloud', desc: '⚡ Бесперебойный Турбо-Кластер бесплатных серверов (Failover)', run: () => openCloudDrawer('nodes') },
     { cmd: '/turbo', desc: '🚀 Мгновенно включить/выключить ускорение через бесплатные серверы', run: () => quickToggleCloudTurbo() },
     { cmd: '/mcp', desc: '🔌 MCP Hub: подключить весь ПК и программы в 1 клик', run: () => openMcpDrawer('presets') },
@@ -8607,10 +8773,12 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     activeCloudTab = tab;
     document.querySelectorAll('[data-cloud-tab]').forEach((b) => b.classList.toggle('active', b.dataset.cloudTab === tab));
     document.getElementById('cloudPaneNodes').classList.toggle('active', tab === 'nodes');
+    document.getElementById('cloudPaneApis').classList.toggle('active', tab === 'apis');
     document.getElementById('cloudPaneBoost').classList.toggle('active', tab === 'boost');
     document.getElementById('cloudPanePresets').classList.toggle('active', tab === 'presets');
     document.getElementById('cloudPaneLog').classList.toggle('active', tab === 'log');
     if (tab === 'boost') refreshLocalTurboStatus();
+    if (tab === 'apis') refreshExternalApisStatus();
   }
   document.querySelectorAll('[data-cloud-tab]').forEach((b) => b.addEventListener('click', () => setCloudTab(b.dataset.cloudTab)));
 
@@ -8697,7 +8865,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
           (p.signupUrl ? '<a class="btn btn-sm" href="' + esc(p.signupUrl) + '" target="_blank" rel="noopener noreferrer">🔑 Получить ключ</a>' : '') +
         '</div>' +
         '<div style="font-size:11px;color:var(--text-muted);line-height:1.4">' + esc(p.freeLimits) + '</div>' +
-        (p.id === 'custom_openai'
+        ((p.id === 'custom_openai' || p.id === 'remote_ollama' || p.id === 'azure_openai' || p.id === 'lm_studio' || p.id === 'vllm_llamacpp')
           ? '<input class="input" data-p="baseUrl" value="' + esc(p.baseUrl) + '" placeholder="https://.../v1" style="font-size:11.5px;padding:5px 8px" />'
           : '') +
         (p.needsAccountId
@@ -8983,6 +9151,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   }
 
   document.getElementById('btnDrawerCloud').addEventListener('click', () => openCloudDrawer('nodes'));
+  document.getElementById('btnDrawerThirdPartyApi').addEventListener('click', () => openCloudDrawer('apis'));
   document.getElementById('dlCloud').addEventListener('click', () => { closeDrawers(); openCloudDrawer('nodes'); });
   document.getElementById('btnCloudQuickToggle').addEventListener('click', quickToggleCloudTurbo);
 
@@ -9317,6 +9486,361 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       );
     } catch (err) { showTurboMsg('✗ ' + err.message, true); }
     finally { btn.disabled = false; btn.textContent = '📊 Замер скорости'; }
+  });
+
+  // ===================== UNIVERSAL THIRD-PARTY API HUB CONTROLLER (v1.9.0) =====================
+  function setApiSubPanel(sub) {
+    document.getElementById('btnApiSubAi').classList.toggle('btn-primary', sub === 'ai');
+    document.getElementById('btnApiSubRest').classList.toggle('btn-primary', sub === 'rest');
+    document.getElementById('apiSubPanelAi').style.display = sub === 'ai' ? 'flex' : 'none';
+    document.getElementById('apiSubPanelRest').style.display = sub === 'rest' ? 'flex' : 'none';
+  }
+  document.getElementById('btnApiSubAi').addEventListener('click', () => setApiSubPanel('ai'));
+  document.getElementById('btnApiSubRest').addEventListener('click', () => { setApiSubPanel('rest'); refreshExternalApisStatus(); });
+
+  function showExtAiMsg(text, isErr = false) {
+    const el = document.getElementById('extAiMsg');
+    if (!el) return;
+    el.style.display = 'block';
+    el.style.color = isErr ? 'var(--danger)' : 'var(--text)';
+    el.textContent = text;
+  }
+
+  function showExtRestMsg(text, isErr = false) {
+    const el = document.getElementById('extRestMsg');
+    if (!el) return;
+    el.style.display = 'block';
+    el.style.color = isErr ? 'var(--danger)' : 'var(--text)';
+    el.textContent = text;
+  }
+
+  function collectExtAiForm() {
+    const authType = document.getElementById('extAiAuthSel').value;
+    const authParam = document.getElementById('extAiAuthParamInp').value.trim();
+    const rawExtra = document.getElementById('extAiExtraBodyInp').value.trim();
+    let extraBody = null;
+    if (rawExtra) {
+      try { extraBody = JSON.parse(rawExtra); }
+      catch { throw new Error('Некорректный JSON в поле доп. параметров тела.'); }
+    }
+    return {
+      presetId: document.getElementById('extAiUrlInp').dataset.presetId || 'custom_openai',
+      name: document.getElementById('extAiNameInp').value.trim() || 'Сторонний AI API',
+      apiProtocol: document.getElementById('extAiProtoSel').value,
+      authType,
+      authHeaderName: authType === 'custom_header' ? authParam : '',
+      authQueryParam: authType === 'query' ? authParam : '',
+      apiVersion: document.getElementById('extAiApiVerInp').value.trim(),
+      baseUrl: document.getElementById('extAiUrlInp').value.trim(),
+      apiKey: document.getElementById('extAiKeyInp').value.trim(),
+      model: document.getElementById('extAiModelInp').value.trim() || 'default',
+      fallbackModels: document.getElementById('extAiFallbackInp').value.trim(),
+      extraHeaders: document.getElementById('extAiHeadersInp').value.trim(),
+      extraBody,
+      supportsTools: document.getElementById('extAiToolsChk').checked,
+      supportsVision: document.getElementById('extAiVisionChk').checked,
+      supportsThinking: document.getElementById('extAiThinkChk').checked,
+      enabled: true,
+      priority: 5,
+    };
+  }
+
+  function fillExtAiForm(p) {
+    if (!p) return;
+    document.getElementById('extAiNameInp').value = p.name || '';
+    document.getElementById('extAiProtoSel').value = p.apiProtocol || 'openai';
+    document.getElementById('extAiAuthSel').value = p.authType || 'auto';
+    document.getElementById('extAiAuthParamInp').value = p.authHeaderName || p.authQueryParam || '';
+    document.getElementById('extAiApiVerInp').value = p.apiVersion || '';
+    const urlEl = document.getElementById('extAiUrlInp');
+    urlEl.value = p.baseUrl || '';
+    urlEl.dataset.presetId = p.presetId || p.id || 'custom_openai';
+    if (p.apiKey !== undefined && p.apiKey !== '') document.getElementById('extAiKeyInp').value = p.apiKey;
+    document.getElementById('extAiModelInp').value = p.model || p.defaultModel || '';
+    document.getElementById('extAiFallbackInp').value = Array.isArray(p.defaultFallbackModels) ? p.defaultFallbackModels.join(', ') : '';
+    if (p.extraHeaders && typeof p.extraHeaders === 'object') {
+      document.getElementById('extAiHeadersInp').value = Object.entries(p.extraHeaders).map(([k, v]) => k + ': ' + v).join('\\n');
+    }
+    if (typeof p.supportsTools === 'boolean') document.getElementById('extAiToolsChk').checked = p.supportsTools;
+    if (typeof p.supportsVision === 'boolean') document.getElementById('extAiVisionChk').checked = p.supportsVision;
+    if (typeof p.supportsThinking === 'boolean') document.getElementById('extAiThinkChk').checked = p.supportsThinking;
+  }
+
+  document.querySelectorAll('[data-ai-tpl]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.aiTpl;
+      const preset = (S.cloud?.presets || []).find((x) => x.id === id);
+      if (preset) {
+        fillExtAiForm(preset);
+        showExtAiMsg('✓ Выбран шаблон: ' + preset.name + ' (' + (preset.apiProtocol || 'openai') + '). Вставьте API-ключ и нажмите «Подключить AI API».');
+      }
+    });
+  });
+
+  document.getElementById('btnExtAiParseSnippet').addEventListener('click', async () => {
+    const raw = document.getElementById('extAiSnippetInp').value.trim();
+    if (!raw) { showExtAiMsg('Вставьте cURL, URL или API-ключ выше.', true); return; }
+    try {
+      const r = await api('/api/cloud/parse-snippet', { method: 'POST', body: { input: raw } });
+      fillExtAiForm(r.parsed);
+      showExtAiMsg('✨ Распознано (' + r.parsed.detectedFrom + '): ' + r.parsed.name + ' · протокол ' + r.parsed.apiProtocol + ' · URL ' + r.parsed.baseUrl);
+    } catch (err) { showExtAiMsg('✗ ' + err.message, true); }
+  });
+
+  document.getElementById('btnExtAiFetchModels').addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    try {
+      const f = collectExtAiForm();
+      const r = await api('/api/cloud/models', { method: 'POST', body: f });
+      const sel = document.getElementById('extAiModelPick');
+      const list = Array.isArray(r.models) ? r.models : [];
+      if (list.length > 0) {
+        sel.innerHTML = list.map((m) => '<option value="' + esc(m) + '">' + esc(m) + '</option>').join('');
+        sel.style.display = 'block';
+        if (!document.getElementById('extAiModelInp').value.trim() || document.getElementById('extAiModelInp').value.trim() === 'default') {
+          document.getElementById('extAiModelInp').value = list[0];
+        }
+        showExtAiMsg('✓ Загружено моделей: ' + list.length + (r.latencyMs ? ' (' + r.latencyMs + ' мс)' : '') + '. Выберите из списка ниже.');
+      } else {
+        showExtAiMsg('⚠️ Сервер ответил, но список моделей пуст — введите ID модели вручную.' + (r.error ? '\\n' + r.error : ''), true);
+      }
+    } catch (err) { showExtAiMsg('✗ ' + err.message, true); }
+    finally { btn.disabled = false; }
+  });
+
+  document.getElementById('extAiModelPick').addEventListener('change', (ev) => {
+    if (ev.target.value) document.getElementById('extAiModelInp').value = ev.target.value;
+  });
+
+  document.getElementById('btnExtAiTest').addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    showExtAiMsg('🧪 Проверяю соединение со сторонним AI API...');
+    try {
+      const f = collectExtAiForm();
+      const r = await api('/api/cloud/models', { method: 'POST', body: f });
+      if (r.ok) {
+        showExtAiMsg('✅ Соединение успешно! Задержка: ' + (r.latencyMs || '?') + ' мс · Моделей: ' + (r.models?.length || 0));
+      } else {
+        showExtAiMsg('⚠️ Ответ сервера: ' + (r.error || 'Не удалось получить /models (возможно, шлюз поддерживает только POST чат — попробуйте сохранить и написать в чат).'), true);
+      }
+    } catch (err) { showExtAiMsg('✗ ' + err.message, true); }
+    finally { btn.disabled = false; }
+  });
+
+  document.getElementById('btnExtAiSave').addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    try {
+      const f = collectExtAiForm();
+      const r = await api('/api/cloud/node/save', { method: 'POST', body: f });
+      if (r.cloud) S.cloud = r.cloud;
+      if (document.getElementById('extAiActivateChk').checked && S.cloud?.mode === 'local_only') {
+        const cfgR = await api('/api/cloud/config', { method: 'POST', body: { mode: 'turbo_failover' } });
+        if (cfgR.cloud) S.cloud = cfgR.cloud;
+        if (cfgR.activeModel !== undefined) S.activeModel = cfgR.activeModel;
+      }
+      renderCloudUi();
+      renderChrome();
+      showExtAiMsg('✅ Сторонний AI API «' + (r.node?.name || f.name) + '» подключён! [' + (r.node?.apiProtocol || f.apiProtocol) + '] · Модель: ' + (r.node?.model || f.model));
+    } catch (err) { showExtAiMsg('✗ ' + err.message, true); }
+    finally { btn.disabled = false; }
+  });
+
+  document.getElementById('btnExtAiExport').addEventListener('click', async () => {
+    try {
+      const r = await api('/api/cloud/export', { method: 'POST', body: { includeKeys: false } });
+      const txt = JSON.stringify(r.exported, null, 2);
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(txt).catch(() => {});
+      document.getElementById('extAiSnippetInp').value = txt;
+      showExtAiMsg('📤 Конфиг экспортирован в поле выше и скопирован в буфер (ключи скрыты для безопасности).');
+    } catch (err) { showExtAiMsg('✗ ' + err.message, true); }
+  });
+
+  document.getElementById('btnExtAiImport').addEventListener('click', async () => {
+    const raw = document.getElementById('extAiSnippetInp').value.trim();
+    if (!raw) { showExtAiMsg('Вставьте JSON со списком серверов в поле сверху и нажмите «Импорт JSON».', true); return; }
+    try {
+      const r = await api('/api/cloud/import', { method: 'POST', body: { json: raw } });
+      if (r.cloud) S.cloud = r.cloud;
+      renderCloudUi();
+      renderChrome();
+      showExtAiMsg('📥 Импортировано сторонних AI API: ' + (r.imported || 0));
+    } catch (err) { showExtAiMsg('✗ ' + err.message, true); }
+  });
+
+  // --- External REST / HTTP APIs for Agent ---
+  async function refreshExternalApisStatus() {
+    try {
+      const r = await api('/api/external-apis/status');
+      if (r.externalApis) {
+        S.externalApis = r.externalApis;
+        renderExternalApisUi();
+      }
+    } catch {}
+  }
+
+  function fillExtRestForm(a) {
+    if (!a) return;
+    document.getElementById('extRestNameInp').value = a.name || '';
+    document.getElementById('extRestIdInp').value = a.id && a.id !== 'custom_rest' ? a.id : '';
+    document.getElementById('extRestUrlInp').value = a.baseUrl || '';
+    document.getElementById('extRestDescInp').value = a.description || '';
+    document.getElementById('extRestAuthSel').value = a.authType || 'none';
+    document.getElementById('extRestAuthNameInp').value = a.authHeaderName || a.authQueryParam || '';
+    document.getElementById('extRestKeyInp').value = a.apiKeyMasked || '';
+    document.getElementById('extRestHeadersInp').value = a.headers
+      ? Object.entries(a.headers).map(([k, v]) => k + ': ' + v).join('\\n')
+      : '';
+    if (Array.isArray(a.endpoints) && a.endpoints[0]) {
+      document.getElementById('extRestTestMethod').value = a.endpoints[0].method || 'GET';
+      document.getElementById('extRestTestPath').value = a.endpoints[0].path || '';
+    }
+  }
+
+  function collectExtRestForm() {
+    const authType = document.getElementById('extRestAuthSel').value;
+    const authName = document.getElementById('extRestAuthNameInp').value.trim();
+    return {
+      id: document.getElementById('extRestIdInp').value.trim() || undefined,
+      name: document.getElementById('extRestNameInp').value.trim(),
+      baseUrl: document.getElementById('extRestUrlInp').value.trim(),
+      description: document.getElementById('extRestDescInp').value.trim(),
+      authType,
+      authHeaderName: authType === 'header' ? (authName || 'X-API-Key') : '',
+      authQueryParam: authType === 'query' ? (authName || 'api_key') : '',
+      apiKey: document.getElementById('extRestKeyInp').value.trim(),
+      headers: document.getElementById('extRestHeadersInp').value.trim(),
+      enabled: true,
+    };
+  }
+
+  function renderExternalApisUi() {
+    const st = S.externalApis || { apis: [], templates: [], enabledCount: 0 };
+    const cntEl = document.getElementById('extRestCnt');
+    if (cntEl) cntEl.textContent = String((st.apis || []).length);
+    const topLbl = document.getElementById('extApiTopLbl');
+    if (topLbl) topLbl.textContent = st.enabledCount > 0 ? 'API (' + st.enabledCount + ')' : 'API';
+
+    // Template chips
+    const bar = document.getElementById('extRestTemplatesBar');
+    if (bar && bar.childElementCount === 0 && Array.isArray(st.templates)) {
+      for (const tpl of st.templates) {
+        const b = document.createElement('button');
+        b.className = 'btn btn-sm';
+        b.textContent = (tpl.icon || '🔌') + ' ' + tpl.name.split(' ')[0];
+        b.title = tpl.name + ' — ' + tpl.description;
+        b.addEventListener('click', () => {
+          fillExtRestForm(tpl);
+          showExtRestMsg('✓ Шаблон «' + tpl.name + '» загружен. Укажите URL/токен и сохраните.');
+        });
+        bar.appendChild(b);
+      }
+    }
+
+    // Saved external REST APIs list
+    const list = document.getElementById('extRestList');
+    if (!list) return;
+    list.innerHTML = '';
+    if (!st.apis || st.apis.length === 0) {
+      list.innerHTML = '<div style="font-size:11px;color:var(--text-soft);padding:8px;text-align:center">Пока нет подключённых REST API. Выберите шаблон сверху (например CoinGecko или Telegram) и сохраните.</div>';
+      return;
+    }
+    for (const a of st.apis) {
+      const card = document.createElement('div');
+      card.className = 'cloud-node-card';
+      card.innerHTML =
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px">' +
+          '<div style="min-width:0">' +
+            '<div style="font-size:12px;font-weight:700">' + esc(a.name) + ' <span class="cloud-badge">' + esc(a.id) + '</span> ' +
+              (a.enabled ? '<span class="cloud-badge ok">ВКЛ</span>' : '<span class="cloud-badge">ВЫКЛ</span>') +
+            '</div>' +
+            '<div style="font-size:10.5px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(a.baseUrl) + ' · auth: ' + esc(a.authType) + (a.hasKey ? ' 🔑' : '') + '</div>' +
+          '</div>' +
+          '<div style="display:flex;gap:4px">' +
+            '<button class="btn btn-sm" data-ra="edit" title="Редактировать">✏️</button>' +
+            '<button class="btn btn-sm" data-ra="toggle" title="Вкл/Выкл">' + (a.enabled ? '⏸' : '▶') + '</button>' +
+            '<button class="btn btn-sm" data-ra="del" title="Удалить">🗑</button>' +
+          '</div>' +
+        '</div>' +
+        (a.description ? '<div style="font-size:10.5px;color:var(--text-soft)">' + esc(a.description) + '</div>' : '');
+
+      card.querySelector('[data-ra="edit"]').addEventListener('click', () => fillExtRestForm(a));
+      card.querySelector('[data-ra="toggle"]').addEventListener('click', async () => {
+        const r = await api('/api/external-apis/save', { method: 'POST', body: { id: a.id, enabled: !a.enabled } });
+        if (r.externalApis) { S.externalApis = r.externalApis; renderExternalApisUi(); }
+      });
+      card.querySelector('[data-ra="del"]').addEventListener('click', async () => {
+        const r = await api('/api/external-apis/delete', { method: 'POST', body: { id: a.id } });
+        if (r.externalApis) { S.externalApis = r.externalApis; renderExternalApisUi(); }
+      });
+      list.appendChild(card);
+    }
+  }
+  window.__renderExternalApisUi = renderExternalApisUi;
+
+  document.getElementById('btnExtRestParseCurl').addEventListener('click', async () => {
+    const raw = document.getElementById('extRestCurlInp').value.trim();
+    if (!raw) return;
+    try {
+      const r = await api('/api/external-apis/parse-curl', { method: 'POST', body: { curl: raw } });
+      const p = r.parsed;
+      fillExtRestForm({
+        name: p.name,
+        baseUrl: p.baseUrl,
+        authType: p.authType,
+        authHeaderName: p.authHeaderName,
+        authQueryParam: p.authQueryParam,
+        headers: p.headers,
+      });
+      if (p.apiKey) document.getElementById('extRestKeyInp').value = p.apiKey;
+      document.getElementById('extRestTestMethod').value = p.method || 'GET';
+      document.getElementById('extRestTestPath').value = p.path || '';
+      if (p.body) document.getElementById('extRestTestBody').value = p.body;
+      showExtRestMsg('✨ Распознан cURL: ' + p.method + ' ' + p.baseUrl + p.path);
+    } catch (err) { showExtRestMsg('✗ ' + err.message, true); }
+  });
+
+  document.getElementById('btnExtRestSave').addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    try {
+      const payload = collectExtRestForm();
+      const r = await api('/api/external-apis/save', { method: 'POST', body: payload });
+      if (r.externalApis) { S.externalApis = r.externalApis; renderExternalApisUi(); }
+      showExtRestMsg('✅ Сохранён сторонний API «' + r.api.name + '» (id: ' + r.api.id + '). Агент теперь может вызывать его в чате!');
+    } catch (err) { showExtRestMsg('✗ ' + err.message, true); }
+    finally { btn.disabled = false; }
+  });
+
+  document.getElementById('btnExtRestClear').addEventListener('click', () => {
+    ['extRestCurlInp', 'extRestNameInp', 'extRestIdInp', 'extRestUrlInp', 'extRestDescInp', 'extRestAuthNameInp', 'extRestKeyInp', 'extRestHeadersInp', 'extRestTestPath', 'extRestTestBody']
+      .forEach((id) => { const el = document.getElementById(id); if (el) el.value = ''; });
+    document.getElementById('extRestAuthSel').value = 'none';
+  });
+
+  document.getElementById('btnExtRestTest').addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    showExtRestMsg('🧪 Отправляю тестовый запрос...');
+    try {
+      const draft = collectExtRestForm();
+      const method = document.getElementById('extRestTestMethod').value;
+      const reqPath = document.getElementById('extRestTestPath').value.trim();
+      const bodyRaw = document.getElementById('extRestTestBody').value.trim();
+      const r = await api('/api/external-apis/test', {
+        method: 'POST',
+        body: { draft, method, path: reqPath, body: bodyRaw || undefined },
+      });
+      const res = r.result || {};
+      const bodyPreview = res.json ? JSON.stringify(res.json, null, 2) : (res.text || '(пустой ответ)');
+      showExtRestMsg(
+        (res.ok ? '✅' : '⚠️') + ' HTTP ' + res.statusCode + ' (' + res.latencyMs + ' мс) ' + res.requestMethod + ' ' + res.displayUrl + '\\n\\n' + bodyPreview.slice(0, 2200),
+        !res.ok
+      );
+    } catch (err) { showExtRestMsg('✗ ' + err.message, true); }
+    finally { btn.disabled = false; }
   });
 
   // Global keyboard shortcuts (Ctrl+K palette, Alt+V Jarvis HUD, Space inside Jarvis HUD)

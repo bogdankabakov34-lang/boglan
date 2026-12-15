@@ -6,6 +6,7 @@ import { BrowserController, normalizeBrowserAction, READ_ONLY_BROWSER_ACTIONS } 
 import { GitHubManager } from './github.js';
 import { AppStorage } from './storage.js';
 import { McpManager } from './mcp.js';
+import { ExternalApiManager } from './external-apis.js';
 
 const READ_ONLY_GITHUB_ACTIONS = new Set([
   'status',
@@ -429,13 +430,21 @@ export class UndoManager {
 }
 
 export class ToolExecutor {
-  constructor({ permissions, undoManager = new UndoManager(), browser = null, github = null, storage = null, mcp = null }) {
+  constructor({ permissions, undoManager = new UndoManager(), browser = null, github = null, storage = null, mcp = null, externalApis = null }) {
     this.permissions = permissions;
     this.undo = undoManager;
     this.browser = browser;
     this.github = github;
     this.storage = storage;
     this.mcp = mcp;
+    this.externalApis = externalApis;
+  }
+
+  getExternalApis() {
+    if (!this.externalApis) {
+      this.externalApis = new ExternalApiManager();
+    }
+    return this.externalApis;
   }
 
   getMcp() {
@@ -509,6 +518,13 @@ export class ToolExecutor {
         if (mgr && mgr.isToolReadOnly(args.server, args.tool)) return 'mcp_read';
         return 'mcp_act';
       }
+      case 'http_api': {
+        const apiRef = args.api || args.api_id || args.id || '';
+        const sub = String(args.action || ((apiRef || args.url) ? 'call' : 'list')).toLowerCase();
+        if (sub === 'list') return 'browser_read';
+        const m = String(args.method || 'GET').toUpperCase();
+        return m === 'GET' || m === 'HEAD' ? 'browser_read' : 'browser_act';
+      }
       default: return 'run';
     }
   }
@@ -566,6 +582,20 @@ export class ToolExecutor {
         displayPath: targetDesc || sub,
         url: args.url || this.browser?.currentUrl || '',
         summary: labelMap[sub] || `Браузер: ${sub}`,
+        diff: null,
+      };
+    }
+
+    if (toolName === 'http_api') {
+      const apiRef = args.api || args.api_id || args.id || '';
+      const sub = String(args.action || ((apiRef || args.url) ? 'call' : 'list')).toLowerCase();
+      const method = String(args.method || 'GET').toUpperCase();
+      const target = apiRef ? `${apiRef}${args.path ? ` ${args.path}` : ''}` : (args.url || 'список API');
+      return {
+        action,
+        targetPath: this.permissions.workspaceDir,
+        displayPath: target,
+        summary: sub === 'list' ? 'Сторонние API: список подключений' : `HTTP API ${method}: ${target}`,
         diff: null,
       };
     }
@@ -775,8 +805,42 @@ export class ToolExecutor {
       case 'github': return this._github(args);
       case 'memory': return this._memory(args);
       case 'mcp': return this._mcp(args);
+      case 'http_api': return this._httpApi(args);
       default:
         return { ok: false, output: `Неизвестный инструмент: ${toolName}` };
+    }
+  }
+
+  async _httpApi(args = {}) {
+    const mgr = this.getExternalApis();
+    const apiRef = args.api || args.api_id || args.id || '';
+    const sub = String(args.action || ((apiRef || args.url) ? 'call' : 'list')).toLowerCase();
+    if (sub === 'list') {
+      const st = mgr.getStatus();
+      if (st.apis.length === 0) {
+        return { ok: true, output: 'Нет подключённых сторонних REST API. Добавьте их в «☁ Облако → 🔌 Сторонние API».' };
+      }
+      const lines = st.apis.map((a) => `• ${a.id} (${a.name})${a.enabled ? '' : ' [выкл]'}: ${a.baseUrl}${a.description ? ` — ${a.description}` : ''}`);
+      return { ok: true, output: `Подключённые сторонние REST API (${st.apis.length}):\n${lines.join('\n')}` };
+    }
+    try {
+      const res = await mgr.callApi({
+        api: apiRef,
+        url: args.url || '',
+        method: args.method || 'GET',
+        reqPath: args.path || '',
+        query: args.query || null,
+        headers: args.headers || null,
+        body: args.body !== undefined ? args.body : null,
+      });
+      const bodyStr = res.json !== null ? JSON.stringify(res.json, null, 2) : String(res.text || '');
+      const clipped = bodyStr.length > 5000 ? `${bodyStr.slice(0, 5000)}\n...[обрезано ${bodyStr.length - 5000} симв.]` : bodyStr;
+      return {
+        ok: res.ok,
+        output: `HTTP ${res.statusCode} (${res.latencyMs} мс) ${res.requestMethod} ${res.displayUrl}\n${clipped || '(пустой ответ)'}`,
+      };
+    } catch (err) {
+      return { ok: false, output: `Ошибка запроса к стороннему API: ${err.message}` };
     }
   }
 

@@ -4820,7 +4820,7 @@ describe('v1.8.1 Instant First-Token, Dynamic Tool Subset, Zero-Reload & Live Di
     const gitTools = selectRelevantNativeTools('покажи git status и сделай коммит в github');
     assert.ok(gitTools.some((t) => t.function.name === 'github'));
     const cloudTools = selectRelevantNativeTools('создай файл app.js', undefined, { isCloudVirtual: true });
-    assert.equal(cloudTools.length, 14, 'Cloud models keep all 14 tools');
+    assert.equal(cloudTools.length, 15, 'Cloud models keep all 15 tools (including http_api)');
 
     // 3. AgentEngine KV-Cache-Aware Casual Fast-Path:
     //    - Fresh "привет." sends ZERO tools + tiny ~30-token system prompt + num_predict=384
@@ -5029,6 +5029,419 @@ describe('v1.8.1 Instant First-Token, Dynamic Tool Subset, Zero-Reload & Live Di
     }
   });
 });
+
+// =========================================================================
+// 27. v1.9.0 Universal Third-Party API Hub (5 AI Protocols + External REST)
+// =========================================================================
+describe('27. v1.9.0 Universal Third-Party API Hub (AI Protocols, Custom Auth, cURL & External REST)', () => {
+  it('ships 45 AI presets across 5 protocols, detects API keys/cURL/URLs & supports JSON export/import', async () => {
+    const cm = await import('../src/cloud-mesh.js');
+    assert.ok(cm.FREE_PROVIDER_PRESETS.length >= 45, `Expected >=45 presets, got ${cm.FREE_PROVIDER_PRESETS.length}`);
+    for (const id of [
+      'openai_official', 'anthropic_claude', 'deepseek_official', 'xai_grok',
+      'mistral_official', 'perplexity_api', 'gemini_native_api', 'azure_openai',
+      'proxyapi_ru', 'vsegpt_ru', 'bothub_ru', 'aitunnel_ru',
+      'remote_ollama', 'lm_studio', 'vllm_llamacpp',
+    ]) {
+      assert.ok(cm.FREE_PROVIDER_PRESETS.some((p) => p.id === id), `Missing third-party preset: ${id}`);
+    }
+
+    // Smart API key auto-detection
+    const ant = cm.parseAiApiSnippet('sk-ant-api03-secret-test-key-1234567890');
+    assert.equal(ant.apiProtocol, 'anthropic');
+    assert.equal(ant.authType, 'x-api-key');
+    assert.ok(ant.baseUrl.includes('api.anthropic.com'));
+
+    const gem = cm.parseAiApiSnippet('AIzaSyD-TestGeminiKey1234567890');
+    assert.equal(gem.apiProtocol, 'gemini_native');
+    assert.equal(gem.authType, 'custom_header');
+    assert.equal(gem.authHeaderName, 'x-goog-api-key');
+
+    const oai = cm.parseAiApiSnippet('sk-proj-TestOpenAIKey1234567890');
+    assert.equal(oai.apiProtocol, 'openai');
+    assert.ok(oai.baseUrl.includes('api.openai.com'));
+
+    // Smart cURL parsing for Anthropic & OpenAI gateways
+    const curlParsed = cm.parseAiApiSnippet(
+      `curl https://api.proxyapi.ru/openai/v1/chat/completions -H "Authorization: Bearer sk-px-999" -H "X-Org: team42" -d '{"model":"gpt-4.1-mini","messages":[{"role":"user","content":"hi"}]}'`
+    );
+    assert.equal(curlParsed.detectedFrom, 'curl');
+    assert.equal(curlParsed.apiProtocol, 'openai');
+    assert.equal(curlParsed.apiKey, 'sk-px-999');
+    assert.equal(curlParsed.model, 'gpt-4.1-mini');
+    assert.equal(curlParsed.extraHeaders['X-Org'], 'team42');
+
+    // JSON export (redacted) & import round-trip
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-api-export-'));
+    try {
+      const mgr = new cm.CloudMeshManager({ storageDir: tmp });
+      mgr.saveNode({
+        name: 'My Claude API',
+        presetId: 'anthropic_claude',
+        apiProtocol: 'anthropic',
+        authType: 'x-api-key',
+        baseUrl: 'https://api.anthropic.com/v1',
+        apiKey: 'sk-ant-super-secret-value',
+        model: 'claude-sonnet-4-5',
+        extraHeaders: { 'X-Team': 'alpha' },
+        extraBody: { top_k: 40 },
+      });
+      const exported = mgr.exportNodesJson({ includeKeys: false });
+      const claudeEntry = exported.nodes.find((n) => n.name === 'My Claude API');
+      assert.ok(claudeEntry);
+      assert.equal(claudeEntry.apiProtocol, 'anthropic');
+      assert.ok(!claudeEntry.apiKey, 'includeKeys=false must omit/redact API keys');
+      assert.equal(claudeEntry.extraHeaders['X-Team'], 'alpha');
+      assert.equal(claudeEntry.extraBody.top_k, 40);
+
+      const mgr2 = new cm.CloudMeshManager({ storageDir: path.join(tmp, 'imp') });
+      const imp = mgr2.importNodesJson(JSON.stringify(exported));
+      assert.ok(imp.imported >= 1);
+      const importedClaude = mgr2.config.nodes.find((n) => n.name === 'My Claude API');
+      assert.ok(importedClaude);
+      assert.equal(importedClaude.apiProtocol, 'anthropic');
+      assert.equal(importedClaude.extraBody.top_k, 40);
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('streams chat & lists models across all 5 AI protocols (OpenAI+custom auth/headers/body, Anthropic, Gemini Native, Remote Ollama, Azure)', async () => {
+    const cm = await import('../src/cloud-mesh.js');
+    const seen = [];
+
+    const mockServer = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        const parsed = body ? JSON.parse(body) : null;
+        seen.push({ method: req.method, url: req.url, headers: req.headers, body: parsed });
+
+        // 1. Custom OpenAI endpoint with custom header + extraBody
+        if (req.url === '/oai/v1/models') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ data: [{ id: 'custom-gpt-5' }] }));
+        }
+        if (req.url === '/oai/v1/chat/completions') {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'OAI-OK' } }] })}\n\n`);
+          res.write('data: [DONE]\n\n');
+          return res.end();
+        }
+
+        // 2. Anthropic Native /v1/messages + /v1/models
+        if (req.url === '/ant/v1/models') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ data: [{ id: 'claude-sonnet-4-5' }] }));
+        }
+        if (req.url === '/ant/v1/messages') {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(`event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'CLAUDE-OK' } })}\n\n`);
+          res.write(`event: content_block_start\ndata: ${JSON.stringify({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'tu_1', name: 'read_file' } })}\n\n`);
+          res.write(`event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"path":"a.txt"}' } })}\n\n`);
+          res.write(`event: message_delta\ndata: ${JSON.stringify({ type: 'message_delta', usage: { output_tokens: 11 } })}\n\n`);
+          return res.end();
+        }
+
+        // 3. Google Gemini Native
+        if (req.url.startsWith('/gem/v1beta/models?')) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ models: [{ name: 'models/gemini-2.5-pro' }] }));
+        }
+        if (req.url.startsWith('/gem/v1beta/models/gemini-2.5-pro:streamGenerateContent')) {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: 'GEMINI-OK' }, { functionCall: { name: 'list_dir', args: { path: '.' } } }] } }], usageMetadata: { candidatesTokenCount: 7 } })}\n\n`);
+          return res.end();
+        }
+
+        // 4. Remote Ollama (/api/tags + /api/chat)
+        if (req.url === '/oll/api/tags') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ models: [{ name: 'qwen3-coder:30b' }] }));
+        }
+        if (req.url === '/oll/api/chat') {
+          res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+          res.write(`${JSON.stringify({ message: { role: 'assistant', content: 'OLLAMA-REMOTE-OK' }, done: false })}\n`);
+          res.write(`${JSON.stringify({ message: { role: 'assistant', content: '' }, done: true, eval_count: 9 })}\n`);
+          return res.end();
+        }
+
+        // 5. Azure OpenAI
+        if (req.url.startsWith('/az/openai/deployments/gpt41/chat/completions?api-version=2024-10-21')) {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'AZURE-OK' } }] })}\n\n`);
+          res.write('data: [DONE]\n\n');
+          return res.end();
+        }
+
+        res.writeHead(404);
+        res.end('Not found: ' + req.url);
+      });
+    });
+
+    await new Promise((r) => mockServer.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${mockServer.address().port}`;
+    try {
+      // 1. OpenAI with custom_header auth + extraHeaders + extraBody
+      const oaiModels = await cm.fetchOpenAiModels({
+        baseUrl: `${base}/oai/v1`,
+        apiKey: 'secret-custom',
+        apiProtocol: 'openai',
+        authType: 'custom_header',
+        authHeaderName: 'X-Custom-Token',
+        extraHeaders: { 'X-App': 'OllamaCodeTest' },
+      });
+      assert.deepEqual(oaiModels.models, ['custom-gpt-5']);
+      const oaiRes = await cm.universalAiChatStream({
+        apiProtocol: 'openai',
+        authType: 'custom_header',
+        authHeaderName: 'X-Custom-Token',
+        baseUrl: `${base}/oai/v1`,
+        apiKey: 'secret-custom',
+        model: 'custom-gpt-5',
+        extraHeaders: { 'X-App': 'OllamaCodeTest' },
+        extraBody: { custom_flag: true },
+        messages: [{ role: 'user', content: 'hi' }],
+      });
+      assert.equal(oaiRes.content, 'OAI-OK');
+      const oaiReq = seen.find((s) => s.url === '/oai/v1/chat/completions');
+      assert.equal(oaiReq.headers['x-custom-token'], 'secret-custom');
+      assert.equal(oaiReq.headers['x-app'], 'OllamaCodeTest');
+      assert.equal(oaiReq.body.custom_flag, true);
+
+      // 2. Anthropic Native + tool_use parsing
+      const antModels = await cm.fetchOpenAiModels({
+        baseUrl: `${base}/ant/v1`,
+        apiKey: 'sk-ant-test',
+        apiProtocol: 'anthropic',
+        authType: 'x-api-key',
+      });
+      assert.deepEqual(antModels.models, ['claude-sonnet-4-5']);
+      const antRes = await cm.universalAiChatStream({
+        apiProtocol: 'anthropic',
+        authType: 'x-api-key',
+        baseUrl: `${base}/ant/v1`,
+        apiKey: 'sk-ant-test',
+        model: 'claude-sonnet-4-5',
+        messages: [{ role: 'system', content: 'Be helpful.' }, { role: 'user', content: 'read a.txt' }],
+      });
+      assert.equal(antRes.content, 'CLAUDE-OK');
+      assert.equal(antRes.toolCalls.length, 1);
+      assert.equal(antRes.toolCalls[0].function.name, 'read_file');
+      assert.equal(antRes.toolCalls[0].function.arguments.path, 'a.txt');
+      const antReq = seen.find((s) => s.url === '/ant/v1/messages');
+      assert.equal(antReq.headers['x-api-key'], 'sk-ant-test');
+      assert.equal(antReq.headers['anthropic-version'], '2023-06-01');
+      assert.equal(antReq.body.system, 'Be helpful.');
+
+      // 3. Gemini Native + query auth + functionCall
+      const gemModels = await cm.fetchOpenAiModels({
+        baseUrl: `${base}/gem/v1beta`,
+        apiKey: 'AIza-test',
+        apiProtocol: 'gemini_native',
+        authType: 'query',
+      });
+      assert.deepEqual(gemModels.models, ['gemini-2.5-pro']);
+      const gemRes = await cm.universalAiChatStream({
+        apiProtocol: 'gemini_native',
+        authType: 'query',
+        baseUrl: `${base}/gem/v1beta`,
+        apiKey: 'AIza-test',
+        model: 'gemini-2.5-pro',
+        messages: [{ role: 'user', content: 'list' }],
+      });
+      assert.equal(gemRes.content, 'GEMINI-OK');
+      assert.equal(gemRes.toolCalls.length, 1);
+      assert.equal(gemRes.toolCalls[0].function.name, 'list_dir');
+      assert.ok(seen.some((s) => s.url.includes('key=AIza-test')));
+
+      // 4. Remote Ollama (/api/tags + /api/chat)
+      const ollModels = await cm.fetchOpenAiModels({
+        baseUrl: `${base}/oll`,
+        apiProtocol: 'ollama_remote',
+      });
+      assert.deepEqual(ollModels.models, ['qwen3-coder:30b']);
+      const ollRes = await cm.universalAiChatStream({
+        apiProtocol: 'ollama_remote',
+        baseUrl: `${base}/oll`,
+        model: 'qwen3-coder:30b',
+        messages: [{ role: 'user', content: 'hi' }],
+      });
+      assert.equal(ollRes.content, 'OLLAMA-REMOTE-OK');
+
+      // 5. Azure OpenAI (api-key header + api-version query)
+      const azRes = await cm.universalAiChatStream({
+        apiProtocol: 'azure_openai',
+        authType: 'api-key',
+        apiVersion: '2024-10-21',
+        baseUrl: `${base}/az/openai/deployments/gpt41`,
+        apiKey: 'azure-secret-key',
+        model: 'gpt41',
+        messages: [{ role: 'user', content: 'hi azure' }],
+      });
+      assert.equal(azRes.content, 'AZURE-OK');
+      const azReq = seen.find((s) => s.url.includes('/az/openai/deployments/gpt41'));
+      assert.equal(azReq.headers['api-key'], 'azure-secret-key');
+    } finally {
+      mockServer.close();
+    }
+  });
+
+  it('manages external REST APIs, parses cURL, enforces http_api permissions, executes tool & exposes Web Server + UI v1.9.0 routes', async () => {
+    const ext = await import('../src/external-apis.js');
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-ext-rest-'));
+
+    // Mock external REST backend
+    const restHits = [];
+    const restSrv = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        restHits.push({ method: req.method, url: req.url, headers: req.headers, body });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, method: req.method, url: req.url, echo: body ? JSON.parse(body) : null }));
+      });
+    });
+    await new Promise((r) => restSrv.listen(0, '127.0.0.1', r));
+    const restBase = `http://127.0.0.1:${restSrv.address().port}`;
+
+    try {
+      // 1. cURL parser
+      const c = ext.parseCurlCommand(
+        `curl -X POST "${restBase}/v1/items?tag=new" -H "Authorization: Bearer tok-secret-77" -H "X-Custom: yes" -d '{"title":"hello"}'`
+      );
+      assert.equal(c.method, 'POST');
+      assert.equal(c.authType, 'bearer');
+      assert.equal(c.apiKey, 'tok-secret-77');
+      assert.equal(c.headers['X-Custom'], 'yes');
+      assert.ok(c.path.includes('/v1/items'));
+
+      // 2. ExternalApiManager + prompt block gating
+      const mgr = new ext.ExternalApiManager({ storageDir: tmp });
+      assert.equal(mgr.buildPromptBlock(), '', 'Zero prompt tokens when no external REST APIs are configured');
+
+      const saved = mgr.saveApi({
+        id: 'crm_api',
+        name: 'My CRM',
+        baseUrl: restBase,
+        authType: 'bearer',
+        apiKey: 'crm-secret-key-9999',
+        description: 'Demo CRM REST API',
+        headers: { 'X-Client': 'OllamaCode' },
+      });
+      assert.equal(saved.hasKey, true);
+      assert.ok(saved.apiKeyMasked.includes('••'));
+      assert.ok(mgr.buildPromptBlock().includes('crm_api'));
+
+      // 3. ToolExecutor http_api permission levels + live execution
+      const perms = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.FULL_COMPUTER });
+      const tools = new ToolExecutor({ permissions: perms, undo: new UndoManager(), externalApis: mgr });
+      assert.equal(tools.getPermissionAction('http_api', { action: 'list' }), 'browser_read');
+      assert.equal(tools.getPermissionAction('http_api', { api_id: 'crm_api', method: 'GET', path: '/users' }), 'browser_read');
+      assert.equal(tools.getPermissionAction('http_api', { api_id: 'crm_api', method: 'POST', path: '/users' }), 'browser_act');
+
+      const listOut = await tools.execute('http_api', { action: 'list' });
+      assert.ok(listOut.ok && listOut.output.includes('crm_api'));
+
+      const postOut = await tools.execute('http_api', {
+        api_id: 'crm_api',
+        method: 'POST',
+        path: '/orders',
+        query: { dry: '1' },
+        body: { amount: 42 },
+      });
+      assert.equal(postOut.ok, true);
+      assert.ok(postOut.output.includes('HTTP 200'));
+      assert.ok(postOut.output.includes('"amount": 42'));
+      assert.equal(restHits[0].headers.authorization, 'Bearer crm-secret-key-9999');
+      assert.equal(restHits[0].headers['x-client'], 'OllamaCode');
+      assert.ok(restHits[0].url.includes('/orders?dry=1'));
+
+      // Dynamic tool gating includes http_api on API prompts & keeps coding prompts at 10 tools
+      const apiTools = selectRelevantNativeTools('отправь POST запрос через http_api в telegram webhook');
+      assert.ok(apiTools.some((t) => t.function.name === 'http_api'));
+
+      // 4. Web Server REST routes for third-party AI + external REST APIs
+      const web = await startWebServer({
+        workspaceDir: tmp,
+        explicitHost: 'http://127.0.0.1:1',
+        permMode: PERMISSION_MODES.FULL_COMPUTER,
+        port: 0,
+        storageDir: path.join(tmp, 'ws'),
+      });
+      try {
+        const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+
+        const parsedRes = await (await fetch(`${web.url}/api/cloud/parse-snippet`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ input: 'sk-ant-api03-testkey1234567890' }),
+        })).json();
+        assert.equal(parsedRes.ok, true);
+        assert.equal(parsedRes.parsed.apiProtocol, 'anthropic');
+
+        const expRes = await (await fetch(`${web.url}/api/cloud/export`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ includeKeys: false }),
+        })).json();
+        assert.equal(expRes.ok, true);
+        assert.ok(Array.isArray(expRes.exported.nodes));
+
+        const curlRes = await (await fetch(`${web.url}/api/external-apis/parse-curl`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ curl: `curl -X GET "${restBase}/ping" -H "X-API-Key: k123"` }),
+        })).json();
+        assert.equal(curlRes.ok, true);
+        assert.equal(curlRes.parsed.authType, 'header');
+
+        const saveRes = await (await fetch(`${web.url}/api/external-apis/save`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ name: 'WebHook Test', baseUrl: restBase, authType: 'none' }),
+        })).json();
+        assert.equal(saveRes.ok, true);
+        assert.equal(saveRes.externalApis.enabledCount, 1);
+
+        const testRes = await (await fetch(`${web.url}/api/external-apis/test`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ id: saveRes.api.id, method: 'GET', path: '/health' }),
+        })).json();
+        assert.equal(testRes.ok, true);
+        assert.equal(testRes.result.statusCode, 200);
+
+        const delRes = await (await fetch(`${web.url}/api/external-apis/delete`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ id: saveRes.api.id }),
+        })).json();
+        assert.equal(delRes.ok, true);
+        assert.equal(delRes.externalApis.enabledCount, 0);
+      } finally {
+        await web.close();
+      }
+
+      // 5. Web UI v1.9.0 DOM + JS compile check
+      const html = buildWebUiHtml({ sessionToken: 't', version: '1.9.0' });
+      for (const id of [
+        'btnDrawerThirdPartyApi', 'cloudPaneApis', 'apiSubPanelAi', 'apiSubPanelRest',
+        'extAiProtoSel', 'extAiAuthSel', 'btnExtAiParseSnippet', 'btnExtAiSave',
+        'btnExtRestParseCurl', 'btnExtRestSave', 'btnExtRestTest',
+      ]) {
+        assert.ok(html.includes(`id="${id}"`), `Missing v1.9.0 DOM ID: ${id}`);
+      }
+      const m = html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(m);
+      assert.doesNotThrow(() => new Function(m[1]));
+    } finally {
+      restSrv.close();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
 
 
 

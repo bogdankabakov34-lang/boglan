@@ -20,8 +20,9 @@ import { VoiceManager } from './voice.js';
 import { AppStorage } from './storage.js';
 import { SystemTelemetry } from './telemetry.js';
 import { McpManager } from './mcp.js';
-import { CLOUD_MODES, FREE_PROVIDER_PRESETS, CloudMeshManager, ResilientClientRouter } from './cloud-mesh.js';
+import { CLOUD_MODES, FREE_PROVIDER_PRESETS, CloudMeshManager, ResilientClientRouter, parseAiApiSnippet } from './cloud-mesh.js';
 import { LocalTurboEngine, RECOMMENDED_8GB_10B_MODELS } from './local-turbo.js';
+import { ExternalApiManager } from './external-apis.js';
 import { openInBrowser, startWebServer } from './web-server.js';
 import {
   LinePrompt,
@@ -46,10 +47,11 @@ import {
   setTheme,
 } from './ui.js';
 
-const VERSION = '1.8.1';
+const VERSION = '1.9.0';
 
 const SLASH_COMMANDS = [
   '/help',
+  '/api',
   '/cloud',
   '/turbo',
   '/web',
@@ -777,7 +779,8 @@ export async function runCli(argv = process.argv.slice(2)) {
   const undoManager = new UndoManager();
   const mcpManager = new McpManager({ workspaceDir: opts.dir });
   mcpManager.autoConnectSaved().catch(() => {});
-  const tools = new ToolExecutor({ permissions, undoManager, mcp: mcpManager });
+  const externalApis = new ExternalApiManager();
+  const tools = new ToolExecutor({ permissions, undoManager, mcp: mcpManager, externalApis });
 
   const prompt = new LinePrompt({
     completer: buildCompleter(permissions),
@@ -938,6 +941,47 @@ export async function runCli(argv = process.argv.slice(2)) {
         if (cmd === '/exit' || cmd === '/quit' || cmd === '/q') {
           console.log(paint.gray('До встречи!'));
           break;
+        }
+
+        if (cmd === '/api') {
+          const parts = (argStr || '').trim().split(/\s+/).filter(Boolean);
+          const sub = (parts[0] || 'list').toLowerCase();
+          if (sub === 'add' && parts[1]) {
+            try {
+              const snippet = parts.slice(1).join(' ');
+              const draft = /^curl\b|^https?:\/\/|^sk-|^gsk_|^AIza|^xai-|^nvapi-|^pplx-/i.test(snippet)
+                ? parseAiApiSnippet(snippet)
+                : { baseUrl: parts[1], apiKey: parts[2] || '', model: parts[3] || 'default', apiProtocol: parts[4] || 'openai' };
+              const saved = cloudMesh.saveNode(draft);
+              console.log(paint.green(`  ✓ Подключён сторонний AI API: ${saved.node.name} [${saved.node.apiProtocol}] (${saved.node.model})`));
+            } catch (e) {
+              console.log(paint.red(`  ✗ ${e.message}`));
+            }
+            continue;
+          }
+          if (sub === 'rest' && parts[1] && parts[2]) {
+            try {
+              const saved = externalApis.saveApi({ name: parts[1], baseUrl: parts[2], apiKey: parts[3] || '', authType: parts[3] ? 'bearer' : 'none' });
+              agent.refreshWorkspacePrompt();
+              console.log(paint.green(`  ✓ Подключён сторонний REST API: ${saved.name} (${saved.id}) → ${saved.baseUrl}`));
+            } catch (e) {
+              console.log(paint.red(`  ✗ ${e.message}`));
+            }
+            continue;
+          }
+          const cs = cloudMesh.getStatus();
+          const es = externalApis.getStatus();
+          console.log(paint.cyan(`\n  🔌 Подключённые AI API (${cs.nodes.length}):`));
+          for (const n of cs.nodes) {
+            console.log(`    • ${n.name} [${n.apiProtocol || 'openai'}] — ${n.model} (${n.baseUrl})`);
+          }
+          console.log(paint.cyan(`\n  🌐 Сторонние REST API для Агента (${es.apis.length}):`));
+          if (es.apis.length === 0) console.log(paint.gray('    (пока нет — добавьте через /api rest <имя> <url> [ключ] или в UI)'));
+          for (const a of es.apis) {
+            console.log(`    • ${a.id} (${a.name}) — ${a.baseUrl} [${a.authType}]`);
+          }
+          console.log(paint.gray('\n  Команды: /api list | /api add <url|key|curl> | /api rest <имя> <url> [ключ]\n'));
+          continue;
         }
 
         if (cmd === '/boost' || (cmd === '/turbo' && ['8gb', '10b', 'env', 'unload', 'bench', 'models', 'boost', 'status'].includes((argStr || '').split(/\s+/)[0]))) {

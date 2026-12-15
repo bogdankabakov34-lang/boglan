@@ -291,6 +291,26 @@ export const NATIVE_TOOLS = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'http_api',
+      description: 'Call a connected third-party REST/HTTP API (Telegram, Discord, Notion, Weather, Webhook, custom backend) or list connected APIs',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['list', 'call'] },
+          api: { type: 'string', description: 'Connected API id or name' },
+          method: { type: 'string', enum: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] },
+          path: { type: 'string', description: 'Endpoint path (e.g. /sendMessage)' },
+          url: { type: 'string', description: 'Optional direct http(s) URL' },
+          body: { type: 'object', description: 'Optional JSON request body' },
+          headers: { type: 'object', description: 'Optional extra headers' },
+          query: { type: 'object', description: 'Optional query params' },
+        },
+      },
+    },
+  },
 ];
 
 const KNOWN_TOOL_NAMES = new Set(NATIVE_TOOLS.map((t) => t.function.name));
@@ -307,6 +327,7 @@ export function buildSystemPrompt({
   personaPrompt = '',
   memoryBlock = '',
   mcpBlock = '',
+  externalApiBlock = '',
 } = {}) {
   const sys = systemPaths || getSystemPaths(workspaceDir || process.cwd());
   const extras = [];
@@ -318,6 +339,9 @@ export function buildSystemPrompt({
   }
   if (mcpBlock && String(mcpBlock).trim()) {
     extras.push(String(mcpBlock).trim());
+  }
+  if (externalApiBlock && String(externalApiBlock).trim()) {
+    extras.push(String(externalApiBlock).trim());
   }
   const suffix = extras.length > 0 ? `\n\n${extras.join('\n\n')}` : '';
 
@@ -423,6 +447,8 @@ const HEAVY_DOMAIN_TOOL_PATTERNS = {
     /(запомни|памят|забудь|предпочтен|remember|memory|forget|recall)/i,
   mcp:
     /(mcp|obsidian|обсидиан|заметк|диски|разделы|процесс|железо|датчик|реестр|служб|pc-full|pc-fs|vault|note|plugin|server)/i,
+  http_api:
+    /(\bapi\b|апи|webhook|вебхук|endpoint|эндпоинт|\brest\b|telegram|телеграм|discord|дискорд|погод|weather|notion|ноушн|coingecko|крипт|биткоин|курс\s|crm|http_api|отправ\w+\s+(?:в|на)\s+(?:api|бот|канал|вебхук)|вызов\w*\s+api)/i,
 };
 
 /**
@@ -531,7 +557,7 @@ export function detectActionIntent(userInput) {
 }
 
 const EMPTY_TAGS = new Set(['read', 'ls', 'grep', 'delete', 'mkdir', 'move', 'copy']);
-const BLOCK_TAGS = new Set(['write', 'edit', 'run', 'browser', 'github', 'memory', 'mcp', 'tool', 'tool_call']);
+const BLOCK_TAGS = new Set(['write', 'edit', 'run', 'browser', 'github', 'memory', 'mcp', 'http_api', 'tool', 'tool_call']);
 const ALL_TAGS = [...EMPTY_TAGS, ...BLOCK_TAGS];
 
 /**
@@ -721,6 +747,26 @@ function buildToolCallFromTag(tagName, attrs, body = '') {
           server: args.server || args.id || '',
           tool: args.tool || args.name || '',
           args: parsedArgs,
+        },
+      };
+    }
+    case 'http_api': {
+      const args = { ...attrs };
+      const bodyClean = stripOuterSingleNewlines(body).trim();
+      if (!args.action) args.action = (args.api || args.url || args.path) ? 'call' : 'list';
+      let parsedBody = undefined;
+      if (bodyClean) {
+        try { parsedBody = JSON.parse(bodyClean); } catch { parsedBody = bodyClean; }
+      }
+      return {
+        name: 'http_api',
+        arguments: {
+          action: args.action,
+          api: args.api || args.id || '',
+          method: (args.method || (parsedBody ? 'POST' : 'GET')).toUpperCase(),
+          path: args.path || args.endpoint || '',
+          url: args.url || '',
+          ...(parsedBody !== undefined ? { body: parsedBody } : {}),
         },
       };
     }

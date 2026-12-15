@@ -5,6 +5,25 @@ import http from 'node:http';
 import https from 'node:https';
 import crypto from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
+import { parseCurlCommand, parseFlexibleHeaders } from './external-apis.js';
+
+export const API_PROTOCOLS = {
+  OPENAI: 'openai',               // OpenAI Chat Completions (/chat/completions)
+  ANTHROPIC: 'anthropic',         // Native Anthropic Claude Messages API (/v1/messages)
+  GEMINI_NATIVE: 'gemini_native', // Native Google Gemini REST API (/v1beta/models/{m}:streamGenerateContent)
+  OLLAMA_REMOTE: 'ollama_remote', // Remote Ollama REST API (/api/chat + /api/tags)
+  AZURE_OPENAI: 'azure_openai',   // Azure OpenAI Service (api-key header + ?api-version=...)
+};
+
+export const API_AUTH_TYPES = {
+  AUTO: 'auto',
+  BEARER: 'bearer',
+  X_API_KEY: 'x-api-key',
+  API_KEY: 'api-key',
+  CUSTOM_HEADER: 'custom_header',
+  QUERY: 'query',
+  NONE: 'none',
+};
 
 export const CLOUD_MODES = {
   LOCAL_ONLY: 'local_only',
@@ -793,12 +812,353 @@ export const FREE_PROVIDER_PRESETS = [
     extraHeaders: {},
   },
 
-  // ===================== 4. CUSTOM / SELF-HOSTED =====================
+  // ===================== 4. THIRD-PARTY AI APIs & GATEWAYS =====================
+  {
+    id: 'openai_official',
+    name: 'OpenAI Official API',
+    badge: 'GPT-5 / o4-mini · Свой ключ',
+    category: 'third_party',
+    apiProtocol: 'openai',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['OPENAI_API_KEY'],
+    baseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-5.2-mini',
+    defaultFallbackModels: ['gpt-4.1-mini', 'o4-mini'],
+    suggestedModels: ['gpt-5.4', 'gpt-5.2-mini', 'gpt-4.1', 'gpt-4.1-mini', 'o4-mini'],
+    speedHint: '80–180 ток/с',
+    speedScore: 340,
+    freeLimits: 'Официальный OpenAI API по вашему ключу (sk-...)',
+    signupUrl: 'https://platform.openai.com/api-keys',
+    supportsTools: true,
+    supportsVision: true,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'anthropic_claude',
+    name: 'Anthropic Claude API (Нативный)',
+    badge: 'Claude Sonnet / Opus / Haiku · /v1/messages',
+    category: 'third_party',
+    apiProtocol: 'anthropic',
+    authType: 'x-api-key',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['ANTHROPIC_API_KEY'],
+    baseUrl: 'https://api.anthropic.com',
+    defaultModel: 'claude-sonnet-4-5',
+    defaultFallbackModels: ['claude-haiku-4-5'],
+    suggestedModels: ['claude-sonnet-4-5', 'claude-opus-4-5', 'claude-haiku-4-5', 'claude-3-7-sonnet-latest'],
+    speedHint: '60–140 ток/с',
+    speedScore: 335,
+    freeLimits: 'Нативный Anthropic Messages API (x-api-key + tool_use + thinking)',
+    signupUrl: 'https://console.anthropic.com/settings/keys',
+    supportsTools: true,
+    supportsVision: true,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'deepseek_official',
+    name: 'DeepSeek Official API',
+    badge: 'DeepSeek V3 / R1 · Ультрадёшево',
+    category: 'third_party',
+    apiProtocol: 'openai',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['DEEPSEEK_API_KEY'],
+    baseUrl: 'https://api.deepseek.com/v1',
+    defaultModel: 'deepseek-chat',
+    defaultFallbackModels: ['deepseek-reasoner'],
+    suggestedModels: ['deepseek-chat', 'deepseek-reasoner'],
+    speedHint: '60–120 ток/с',
+    speedScore: 315,
+    freeLimits: 'Официальный API DeepSeek по вашему ключу',
+    signupUrl: 'https://platform.deepseek.com/api_keys',
+    supportsTools: true,
+    supportsVision: false,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'xai_grok',
+    name: 'xAI Grok API',
+    badge: 'Grok 4 / Grok 3 Mini · OpenAI-совм.',
+    category: 'third_party',
+    apiProtocol: 'openai',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['XAI_API_KEY'],
+    baseUrl: 'https://api.x.ai/v1',
+    defaultModel: 'grok-3-mini',
+    defaultFallbackModels: ['grok-4'],
+    suggestedModels: ['grok-4', 'grok-3', 'grok-3-mini'],
+    speedHint: '90–200 ток/с',
+    speedScore: 325,
+    freeLimits: 'Официальный API xAI Grok (xai-...)',
+    signupUrl: 'https://console.x.ai/',
+    supportsTools: true,
+    supportsVision: true,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'mistral_official',
+    name: 'Mistral AI Official',
+    badge: 'Mistral Large / Codestral · EU API',
+    category: 'third_party',
+    apiProtocol: 'openai',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['MISTRAL_API_KEY'],
+    baseUrl: 'https://api.mistral.ai/v1',
+    defaultModel: 'codestral-latest',
+    defaultFallbackModels: ['mistral-large-latest', 'mistral-small-latest'],
+    suggestedModels: ['codestral-latest', 'mistral-large-latest', 'mistral-small-latest'],
+    speedHint: '90–180 ток/с',
+    speedScore: 315,
+    freeLimits: 'Официальный Mistral API (включая Codestral для кода)',
+    signupUrl: 'https://console.mistral.ai/api-keys/',
+    supportsTools: true,
+    supportsVision: true,
+    supportsThinking: false,
+    extraHeaders: {},
+  },
+  {
+    id: 'perplexity_api',
+    name: 'Perplexity Sonar API',
+    badge: 'Веб-поиск в реальном времени',
+    category: 'third_party',
+    apiProtocol: 'openai',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['PERPLEXITY_API_KEY'],
+    baseUrl: 'https://api.perplexity.ai',
+    defaultModel: 'sonar',
+    defaultFallbackModels: ['sonar-pro'],
+    suggestedModels: ['sonar', 'sonar-pro', 'sonar-reasoning-pro'],
+    speedHint: '70–140 ток/с',
+    speedScore: 300,
+    freeLimits: 'API Perplexity с живым поиском в интернете (pplx-...)',
+    signupUrl: 'https://www.perplexity.ai/settings/api',
+    supportsTools: false,
+    supportsVision: false,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'gemini_native_api',
+    name: 'Google Gemini Native REST API',
+    badge: 'Нативный /v1beta · x-goog-api-key',
+    category: 'third_party',
+    apiProtocol: 'gemini_native',
+    authType: 'custom_header',
+    authHeaderName: 'x-goog-api-key',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
+    baseUrl: 'https://generativelanguage.googleapis.com',
+    defaultModel: 'gemini-3.6-flash',
+    defaultFallbackModels: ['gemini-3.5-flash-lite', 'gemini-2.5-flash'],
+    suggestedModels: ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'],
+    speedHint: '150–300 ток/с',
+    speedScore: 350,
+    freeLimits: 'Прямой нативный Google Gemini REST API (streamGenerateContent + functionCall)',
+    signupUrl: 'https://aistudio.google.com/apikey',
+    supportsTools: true,
+    supportsVision: true,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'azure_openai',
+    name: 'Azure OpenAI Service',
+    badge: 'api-key + api-version · Enterprise',
+    category: 'third_party',
+    apiProtocol: 'azure_openai',
+    authType: 'api-key',
+    apiVersion: '2024-10-21',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['AZURE_OPENAI_API_KEY'],
+    baseUrl: 'https://YOUR-RESOURCE.openai.azure.com/openai/deployments/YOUR-DEPLOYMENT',
+    defaultModel: 'gpt-4o',
+    defaultFallbackModels: [],
+    suggestedModels: ['gpt-4o', 'gpt-4o-mini', 'o3-mini'],
+    speedHint: '80–160 ток/с',
+    speedScore: 310,
+    freeLimits: 'Корпоративный Azure OpenAI (заголовок api-key + ?api-version=2024-10-21)',
+    signupUrl: 'https://portal.azure.com/',
+    supportsTools: true,
+    supportsVision: true,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'proxyapi_ru',
+    name: 'ProxyAPI.ru (Без VPN из РФ)',
+    badge: 'OpenAI / Claude / Gemini · Рубли · Без VPN',
+    category: 'third_party',
+    apiProtocol: 'openai',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['PROXYAPI_KEY'],
+    baseUrl: 'https://api.proxyapi.ru/openai/v1',
+    defaultModel: 'gpt-4.1-mini',
+    defaultFallbackModels: ['gpt-4o-mini'],
+    suggestedModels: ['gpt-5.2-mini', 'gpt-4.1', 'gpt-4.1-mini', 'o4-mini'],
+    speedHint: '80–180 ток/с',
+    speedScore: 330,
+    freeLimits: 'Работает напрямую из РФ без VPN, оплата в рублях',
+    signupUrl: 'https://console.proxyapi.ru/',
+    supportsTools: true,
+    supportsVision: true,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'vsegpt_ru',
+    name: 'VseGPT.ru (Единый API из РФ)',
+    badge: 'GPT / Claude / DeepSeek / Gemini · Без VPN',
+    category: 'third_party',
+    apiProtocol: 'openai',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['VSEGPT_API_KEY'],
+    baseUrl: 'https://api.vsegpt.ru/v1',
+    defaultModel: 'openai/gpt-4.1-mini',
+    defaultFallbackModels: ['deepseek/deepseek-chat'],
+    suggestedModels: ['openai/gpt-4.1-mini', 'anthropic/claude-sonnet-4-5', 'deepseek/deepseek-chat', 'google/gemini-2.5-flash'],
+    speedHint: '70–160 ток/с',
+    speedScore: 320,
+    freeLimits: 'Единый OpenAI-совместимый шлюз к десяткам моделей из РФ без VPN',
+    signupUrl: 'https://vsegpt.ru/Docs/API',
+    supportsTools: true,
+    supportsVision: true,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'bothub_ru',
+    name: 'BotHub API (Без VPN из РФ)',
+    badge: 'GPT / Claude / Gemini · OpenAI-совм.',
+    category: 'third_party',
+    apiProtocol: 'openai',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['BOTHUB_API_KEY'],
+    baseUrl: 'https://bothub.chat/api/v2/openai/v1',
+    defaultModel: 'gpt-4.1-mini',
+    defaultFallbackModels: ['claude-haiku-4-5'],
+    suggestedModels: ['gpt-4.1-mini', 'gpt-4o', 'claude-sonnet-4-5', 'deepseek-chat'],
+    speedHint: '70–150 ток/с',
+    speedScore: 310,
+    freeLimits: 'Агрегатор OpenAI/Claude/Gemini из РФ без VPN',
+    signupUrl: 'https://bothub.chat/',
+    supportsTools: true,
+    supportsVision: true,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'aitunnel_ru',
+    name: 'AITunnel.ru (Без VPN из РФ)',
+    badge: 'OpenAI / Claude / DeepSeek · Без VPN',
+    category: 'third_party',
+    apiProtocol: 'openai',
+    requiresKey: true,
+    defaultApiKey: '',
+    envKeys: ['AITUNNEL_API_KEY'],
+    baseUrl: 'https://api.aitunnel.ru/v1',
+    defaultModel: 'gpt-4.1-mini',
+    defaultFallbackModels: ['deepseek-chat'],
+    suggestedModels: ['gpt-4.1-mini', 'claude-sonnet-4-5', 'deepseek-chat', 'gemini-2.5-flash'],
+    speedHint: '70–150 ток/с',
+    speedScore: 310,
+    freeLimits: 'OpenAI-совместимый шлюз для РФ без VPN',
+    signupUrl: 'https://aitunnel.ru/',
+    supportsTools: true,
+    supportsVision: true,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'remote_ollama',
+    name: 'Удалённый Ollama (VPS / LAN / Colab)',
+    badge: 'Нативный /api/chat · Свой GPU-сервер',
+    category: 'custom',
+    apiProtocol: 'ollama_remote',
+    authType: 'bearer',
+    requiresKey: false,
+    defaultApiKey: '',
+    envKeys: [],
+    baseUrl: 'http://192.168.1.50:11434',
+    defaultModel: 'qwen2.5-coder:7b',
+    defaultFallbackModels: [],
+    suggestedModels: ['qwen2.5-coder:7b', 'qwen2.5-coder:14b', 'mistral-nemo:12b'],
+    speedHint: 'Зависит от GPU сервера',
+    speedScore: 320,
+    freeLimits: 'Подключение к удалённому Ollama (Kaggle/Colab туннель, VPS или 2-й ПК в LAN)',
+    signupUrl: '',
+    supportsTools: true,
+    supportsVision: true,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'lm_studio',
+    name: 'LM Studio (Локально / LAN)',
+    badge: 'localhost:1234 · GGUF / MLX',
+    category: 'custom',
+    apiProtocol: 'openai',
+    authType: 'none',
+    requiresKey: false,
+    defaultApiKey: '',
+    envKeys: [],
+    baseUrl: 'http://127.0.0.1:1234/v1',
+    defaultModel: 'local-model',
+    defaultFallbackModels: [],
+    suggestedModels: [],
+    speedHint: 'Зависит от ПК',
+    speedScore: 280,
+    freeLimits: 'Локальный или сетевой сервер LM Studio OpenAI API',
+    signupUrl: 'https://lmstudio.ai/',
+    supportsTools: true,
+    supportsVision: true,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+  {
+    id: 'vllm_llamacpp',
+    name: 'vLLM / llama.cpp Server (llama-server)',
+    badge: 'localhost:8080 · RPC / MTP / Speculative',
+    category: 'custom',
+    apiProtocol: 'openai',
+    authType: 'none',
+    requiresKey: false,
+    defaultApiKey: '',
+    envKeys: [],
+    baseUrl: 'http://127.0.0.1:8080/v1',
+    defaultModel: 'default',
+    defaultFallbackModels: [],
+    suggestedModels: [],
+    speedHint: 'Зависит от сервера',
+    speedScore: 290,
+    freeLimits: 'Сервер llama-server (включая --rpc и --spec-type draft-mtp) или vLLM',
+    signupUrl: '',
+    supportsTools: true,
+    supportsVision: true,
+    supportsThinking: true,
+    extraHeaders: {},
+  },
+
+  // ===================== 5. CUSTOM / SELF-HOSTED =====================
   {
     id: 'custom_openai',
     name: 'Свой OpenAI-совместимый сервер',
-    badge: 'vLLM / LM Studio / VPS / LAN',
+    badge: 'Любой URL · Свои заголовки и авторизация',
     category: 'custom',
+    apiProtocol: 'openai',
     requiresKey: false,
     defaultApiKey: '',
     envKeys: [],
@@ -808,7 +1168,7 @@ export const FREE_PROVIDER_PRESETS = [
     suggestedModels: [],
     speedHint: 'Зависит от сервера',
     speedScore: 260,
-    freeLimits: 'Любой OpenAI-совместимый URL (/v1/chat/completions) или Ollama LAN (/v1)',
+    freeLimits: 'Любой сторонний OpenAI / Anthropic / Gemini / Ollama / Azure API URL',
     signupUrl: '',
     supportsTools: true,
     supportsVision: true,
@@ -895,6 +1255,207 @@ export function resolveOpenAiEndpoint(baseUrl, suffix = '/chat/completions', acc
     return `${clean}/chat/completions`;
   }
   return `${clean}${suffix}`;
+}
+
+/**
+ * Apply flexible authentication (Bearer, x-api-key, api-key, custom header, query param, or none)
+ * to a URL object + headers map for any third-party AI API protocol.
+ */
+export function applyNodeAuth(
+  urlObj,
+  headers,
+  { apiKey = '', authType = 'auto', authHeaderName = '', authQueryParam = '', apiProtocol = 'openai' } = {}
+) {
+  const key = String(apiKey || '').trim();
+  if (!key || authType === 'none') return;
+
+  let eff = authType || 'auto';
+  if (eff === 'auto') {
+    if (apiProtocol === API_PROTOCOLS.ANTHROPIC) eff = 'x-api-key';
+    else if (apiProtocol === API_PROTOCOLS.GEMINI_NATIVE) eff = 'custom_header';
+    else if (apiProtocol === API_PROTOCOLS.AZURE_OPENAI) eff = 'api-key';
+    else eff = 'bearer';
+  }
+
+  if (eff === 'bearer') {
+    headers.Authorization = `Bearer ${key}`;
+  } else if (eff === 'x-api-key') {
+    headers['x-api-key'] = key;
+  } else if (eff === 'api-key') {
+    headers['api-key'] = key;
+  } else if (eff === 'custom_header') {
+    const hName = String(authHeaderName || (apiProtocol === API_PROTOCOLS.GEMINI_NATIVE ? 'x-goog-api-key' : 'X-API-Key')).trim();
+    if (hName) headers[hName] = key;
+  } else if (eff === 'query') {
+    const qName = String(authQueryParam || 'key').trim();
+    if (qName && urlObj && !urlObj.searchParams.has(qName)) {
+      urlObj.searchParams.set(qName, key);
+    }
+  }
+}
+
+/**
+ * Auto-detect a known third-party AI API provider from an API key prefix.
+ */
+export function detectApiKeyProvider(rawKey) {
+  const k = String(rawKey || '').trim();
+  if (!k || /\s/.test(k)) return null;
+  if (/^sk-ant-/i.test(k)) return { presetId: 'anthropic_claude', apiProtocol: 'anthropic', authType: 'x-api-key' };
+  if (/^sk-or-v1-/i.test(k)) return { presetId: 'openrouter', apiProtocol: 'openai', authType: 'bearer' };
+  if (/^gsk_/i.test(k)) return { presetId: 'groq', apiProtocol: 'openai', authType: 'bearer' };
+  if (/^AIza[0-9A-Za-z_-]{20,}$/.test(k)) return { presetId: 'gemini_native_api', apiProtocol: 'gemini_native', authType: 'custom_header', authHeaderName: 'x-goog-api-key' };
+  if (/^xai-/i.test(k)) return { presetId: 'xai_grok', apiProtocol: 'openai', authType: 'bearer' };
+  if (/^nvapi-/i.test(k)) return { presetId: 'nvidia_nim', apiProtocol: 'openai', authType: 'bearer' };
+  if (/^pplx-/i.test(k)) return { presetId: 'perplexity_api', apiProtocol: 'openai', authType: 'bearer' };
+  if (/^sk-proj-/i.test(k)) return { presetId: 'openai_official', apiProtocol: 'openai', authType: 'bearer' };
+  if (/^sk-[a-zA-Z0-9]{20,}$/.test(k)) return { presetId: 'openai_official', apiProtocol: 'openai', authType: 'bearer' };
+  return null;
+}
+
+/**
+ * Smart parser: accepts a pasted `curl ...` command, an API key, or a raw URL,
+ * and returns a ready-to-save third-party AI API node draft!
+ */
+export function parseAiApiSnippet(rawInput) {
+  const txt = String(rawInput || '').trim();
+  if (!txt) throw new Error('Вставьте команду cURL, URL сервера или API-ключ.');
+
+  // 1. Pasted cURL command
+  if (/^curl\b/i.test(txt) || /\s-H\s/i.test(txt)) {
+    const parsed = parseCurlCommand(txt);
+    if (!parsed) throw new Error('Не удалось разобрать команду cURL. Проверьте URL.');
+    const fullUrl = parsed.url;
+    let apiProtocol = API_PROTOCOLS.OPENAI;
+    let baseUrl = fullUrl;
+    let model = '';
+    let apiVersion = '';
+
+    let parsedBody = null;
+    if (parsed.body) {
+      try { parsedBody = JSON.parse(parsed.body); } catch {}
+    }
+    if (parsedBody?.model) model = String(parsedBody.model);
+
+    if (/\/v1\/messages\b/i.test(fullUrl) || /anthropic\.com/i.test(fullUrl)) {
+      apiProtocol = API_PROTOCOLS.ANTHROPIC;
+      baseUrl = fullUrl.replace(/\/v1\/messages.*$/i, '');
+      model = model || 'claude-sonnet-4-5';
+    } else if (/generativelanguage\.googleapis\.com/i.test(fullUrl) && !/\/openai/i.test(fullUrl)) {
+      apiProtocol = API_PROTOCOLS.GEMINI_NATIVE;
+      const mm = fullUrl.match(/\/models\/([^:/?]+)/i);
+      if (mm) model = mm[1];
+      baseUrl = 'https://generativelanguage.googleapis.com';
+      model = model || 'gemini-3.6-flash';
+    } else if (/\.openai\.azure\.com/i.test(fullUrl)) {
+      apiProtocol = API_PROTOCOLS.AZURE_OPENAI;
+      const u = new URL(fullUrl);
+      apiVersion = u.searchParams.get('api-version') || '2024-10-21';
+      baseUrl = `${u.origin}${u.pathname.replace(/\/chat\/completions$/i, '')}`;
+    } else if (/\/api\/chat\b/i.test(fullUrl) || /:11434\b/.test(fullUrl)) {
+      apiProtocol = API_PROTOCOLS.OLLAMA_REMOTE;
+      baseUrl = fullUrl.replace(/\/api\/(chat|generate|tags).*$/i, '');
+    } else {
+      baseUrl = fullUrl.replace(/\/chat\/completions.*$/i, '').replace(/\/models.*$/i, '');
+    }
+
+    let authType = 'auto';
+    if (parsed.authType === 'bearer') authType = 'bearer';
+    else if (parsed.authType === 'header') {
+      const hl = (parsed.authHeaderName || '').toLowerCase();
+      authType = hl === 'x-api-key' ? 'x-api-key' : hl === 'api-key' ? 'api-key' : 'custom_header';
+    } else if (parsed.authType === 'query') authType = 'query';
+    else if (parsed.authType === 'none') authType = 'none';
+
+    const cleanHeaders = { ...(parsed.headers || {}) };
+    delete cleanHeaders['Content-Type'];
+    delete cleanHeaders['content-type'];
+    delete cleanHeaders['Accept'];
+
+    return {
+      detectedFrom: 'curl',
+      presetId: apiProtocol === 'anthropic' ? 'anthropic_claude' : apiProtocol === 'gemini_native' ? 'gemini_native_api' : apiProtocol === 'ollama_remote' ? 'remote_ollama' : apiProtocol === 'azure_openai' ? 'azure_openai' : 'custom_openai',
+      name: parsed.name || 'Сторонний API',
+      apiProtocol,
+      baseUrl,
+      authType,
+      authHeaderName: parsed.authHeaderName || '',
+      authQueryParam: parsed.authQueryParam || '',
+      apiVersion,
+      apiKey: parsed.apiKey || '',
+      model: model || 'default',
+      extraHeaders: cleanHeaders,
+    };
+  }
+
+  // 2. Pasted raw URL
+  if (/^https?:\/\//i.test(txt) && !/\s/.test(txt)) {
+    const u = new URL(txt);
+    let apiProtocol = API_PROTOCOLS.OPENAI;
+    let baseUrl = txt.replace(/\/+$/, '');
+    let presetId = 'custom_openai';
+    let model = 'default';
+    let apiVersion = '';
+    if (/anthropic\.com/i.test(u.hostname) || /\/v1\/messages/i.test(u.pathname)) {
+      apiProtocol = API_PROTOCOLS.ANTHROPIC;
+      presetId = 'anthropic_claude';
+      baseUrl = `${u.origin}`;
+      model = 'claude-sonnet-4-5';
+    } else if (/generativelanguage\.googleapis\.com/i.test(u.hostname) && !/\/openai/i.test(u.pathname)) {
+      apiProtocol = API_PROTOCOLS.GEMINI_NATIVE;
+      presetId = 'gemini_native_api';
+      baseUrl = `${u.origin}`;
+      model = 'gemini-3.6-flash';
+    } else if (/\.openai\.azure\.com/i.test(u.hostname)) {
+      apiProtocol = API_PROTOCOLS.AZURE_OPENAI;
+      presetId = 'azure_openai';
+      apiVersion = u.searchParams.get('api-version') || '2024-10-21';
+      baseUrl = `${u.origin}${u.pathname.replace(/\/chat\/completions$/i, '')}`;
+      model = 'gpt-4o';
+    } else if (u.port === '11434' || /\/api\/chat/i.test(u.pathname)) {
+      apiProtocol = API_PROTOCOLS.OLLAMA_REMOTE;
+      presetId = 'remote_ollama';
+      baseUrl = `${u.origin}`;
+      model = 'qwen2.5-coder:7b';
+    } else {
+      baseUrl = baseUrl.replace(/\/chat\/completions$/i, '');
+    }
+    return {
+      detectedFrom: 'url',
+      presetId,
+      name: u.hostname.replace(/^api\./i, ''),
+      apiProtocol,
+      baseUrl,
+      authType: 'auto',
+      authHeaderName: '',
+      authQueryParam: '',
+      apiVersion,
+      apiKey: '',
+      model,
+      extraHeaders: {},
+    };
+  }
+
+  // 3. Pasted API key
+  const byKey = detectApiKeyProvider(txt);
+  if (byKey) {
+    const preset = getProviderPreset(byKey.presetId);
+    return {
+      detectedFrom: 'api_key',
+      presetId: preset?.id || byKey.presetId,
+      name: preset?.name || 'Сторонний API',
+      apiProtocol: byKey.apiProtocol || preset?.apiProtocol || 'openai',
+      baseUrl: preset?.baseUrl || '',
+      authType: byKey.authType || preset?.authType || 'auto',
+      authHeaderName: byKey.authHeaderName || preset?.authHeaderName || '',
+      authQueryParam: '',
+      apiVersion: preset?.apiVersion || '',
+      apiKey: txt,
+      model: preset?.defaultModel || 'default',
+      extraHeaders: { ...(preset?.extraHeaders || {}) },
+    };
+  }
+
+  throw new Error('Формат не распознан. Вставьте команду cURL, URL (https://...) или API-ключ (sk-..., sk-ant-..., gsk_..., AIza...).');
 }
 
 /**
@@ -1092,11 +1653,17 @@ export function openaiChatStream({
   baseUrl,
   accountId = '',
   apiKey = '',
+  apiProtocol = 'openai',
+  authType = 'auto',
+  authHeaderName = '',
+  authQueryParam = '',
+  apiVersion = '',
   model,
   messages,
   tools = undefined,
   options = {},
   extraHeaders = {},
+  extraBody = null,
   includeUsage = true,
   allowVision = true,
   firstTokenTimeoutMs = 14000,
@@ -1110,6 +1677,12 @@ export function openaiChatStream({
     let endpointUrl;
     try {
       endpointUrl = new URL(resolveOpenAiEndpoint(baseUrl, '/chat/completions', accountId));
+      if (apiProtocol === API_PROTOCOLS.AZURE_OPENAI) {
+        const ver = String(apiVersion || '2024-10-21').trim();
+        if (ver && !endpointUrl.searchParams.has('api-version')) {
+          endpointUrl.searchParams.set('api-version', ver);
+        }
+      }
     } catch (err) {
       reject(err);
       return;
@@ -1143,20 +1716,28 @@ export function openaiChatStream({
       body.tool_choice = 'auto';
     }
 
-    const payload = Buffer.from(JSON.stringify(body), 'utf8');
-    const isHttps = endpointUrl.protocol === 'https:';
-    const transport = isHttps ? https : http;
+    if (extraBody && typeof extraBody === 'object' && !Array.isArray(extraBody)) {
+      Object.assign(body, extraBody);
+    }
 
     const headers = {
       'Content-Type': 'application/json',
-      'Content-Length': payload.length,
       Accept: 'text/event-stream, application/json',
-      'User-Agent': 'OllamaCode/1.7',
+      'User-Agent': 'OllamaCode/1.9',
       ...(extraHeaders || {}),
     };
-    if (apiKey && String(apiKey).trim()) {
-      headers.Authorization = `Bearer ${String(apiKey).trim()}`;
-    }
+    applyNodeAuth(endpointUrl, headers, {
+      apiKey,
+      authType,
+      authHeaderName,
+      authQueryParam,
+      apiProtocol,
+    });
+
+    const payload = Buffer.from(JSON.stringify(body), 'utf8');
+    headers['Content-Length'] = payload.length;
+    const isHttps = endpointUrl.protocol === 'https:';
+    const transport = isHttps ? https : http;
 
     const tStart = performance.now();
     let tFirstToken = null;
@@ -1550,10 +2131,875 @@ export function openaiChatStream({
 }
 
 /**
- * Fetch available models from an OpenAI-compatible /models endpoint.
+ * Native Anthropic Claude Messages API streaming client (POST /v1/messages).
+ * Supports x-api-key, anthropic-version, text/thinking SSE deltas, vision images & native tool_use!
  */
-export async function fetchOpenAiModels({ baseUrl, accountId = '', apiKey = '', extraHeaders = {}, timeoutMs = 8000, signal = null }) {
-  const urlStr = resolveOpenAiEndpoint(baseUrl, '/models', accountId);
+export function anthropicChatStream({
+  baseUrl,
+  apiKey = '',
+  authType = 'auto',
+  authHeaderName = '',
+  authQueryParam = '',
+  model,
+  messages,
+  tools = undefined,
+  options = {},
+  extraHeaders = {},
+  extraBody = null,
+  allowVision = true,
+  firstTokenTimeoutMs = 14000,
+  idleTimeoutMs = 25000,
+  signal = null,
+  onToken = null,
+  onThinking = null,
+  onProgress = null,
+}) {
+  return new Promise((resolve, reject) => {
+    let endpointUrl;
+    try {
+      let clean = String(baseUrl || 'https://api.anthropic.com').trim().replace(/\/+$/, '');
+      if (!/^https?:\/\//i.test(clean)) clean = `https://${clean}`;
+      if (!/\/v1\/messages$/i.test(clean)) {
+        clean = clean.endsWith('/v1') ? `${clean}/messages` : `${clean}/v1/messages`;
+      }
+      endpointUrl = new URL(clean);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+
+    const systemParts = [];
+    const mappedMsgs = [];
+    for (const m of messages || []) {
+      if (!m) continue;
+      if (m.role === 'system') {
+        if (m.content) systemParts.push(String(m.content));
+        continue;
+      }
+      if (m.role === 'tool') {
+        mappedMsgs.push({
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: m.tool_call_id || 'tool_1',
+              content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content || ''),
+            },
+          ],
+        });
+        continue;
+      }
+      const role = m.role === 'assistant' ? 'assistant' : 'user';
+      const blocks = [];
+      if (allowVision && Array.isArray(m.images) && m.images.length > 0 && role === 'user') {
+        for (const img of m.images) {
+          const b64 = String(img || '').replace(/^data:image\/[^;]+;base64,/i, '').trim();
+          if (b64) {
+            blocks.push({
+              type: 'image',
+              source: { type: 'base64', media_type: 'image/png', data: b64 },
+            });
+          }
+        }
+      }
+      if (m.content) {
+        blocks.push({ type: 'text', text: String(m.content) });
+      }
+      if (role === 'assistant' && Array.isArray(m.tool_calls)) {
+        for (const tc of m.tool_calls) {
+          const fn = tc?.function || tc;
+          let inputObj = fn?.arguments || {};
+          if (typeof inputObj === 'string') {
+            try { inputObj = JSON.parse(inputObj); } catch { inputObj = { raw: inputObj }; }
+          }
+          blocks.push({
+            type: 'tool_use',
+            id: tc.id || `toolu_${crypto.randomBytes(4).toString('hex')}`,
+            name: fn?.name || 'tool',
+            input: inputObj && typeof inputObj === 'object' ? inputObj : {},
+          });
+        }
+      }
+      if (blocks.length > 0) {
+        mappedMsgs.push({ role, content: blocks.length === 1 && blocks[0].type === 'text' ? blocks[0].text : blocks });
+      }
+    }
+
+    const body = {
+      model: String(model || 'claude-sonnet-4-5'),
+      max_tokens: Number.isFinite(options?.num_predict) && options.num_predict > 0 ? Math.round(options.num_predict) : 4096,
+      messages: mappedMsgs.length > 0 ? mappedMsgs : [{ role: 'user', content: 'Hello' }],
+      stream: true,
+    };
+    if (systemParts.length > 0) body.system = systemParts.join('\n\n');
+    if (Number.isFinite(options?.temperature)) body.temperature = Math.min(1, Math.max(0, options.temperature));
+    if (Number.isFinite(options?.top_p)) body.top_p = options.top_p;
+
+    const mappedTools = convertOllamaToolsToOpenAi(tools);
+    if (mappedTools && mappedTools.length > 0) {
+      body.tools = mappedTools.map((t) => ({
+        name: t.function.name,
+        description: t.function.description || '',
+        input_schema: t.function.parameters || { type: 'object', properties: {} },
+      }));
+    }
+    if (extraBody && typeof extraBody === 'object' && !Array.isArray(extraBody)) {
+      Object.assign(body, extraBody);
+    }
+
+    const headers = {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream, application/json',
+      'anthropic-version': '2023-06-01',
+      'User-Agent': 'OllamaCode/1.9',
+      ...(extraHeaders || {}),
+    };
+    applyNodeAuth(endpointUrl, headers, {
+      apiKey,
+      authType,
+      authHeaderName,
+      authQueryParam,
+      apiProtocol: API_PROTOCOLS.ANTHROPIC,
+    });
+
+    const payload = Buffer.from(JSON.stringify(body), 'utf8');
+    headers['Content-Length'] = payload.length;
+    const isHttps = endpointUrl.protocol === 'https:';
+    const transport = isHttps ? https : http;
+
+    const tStart = performance.now();
+    let tFirstToken = null;
+    let ttftMs = null;
+    let streamedTokens = 0;
+    let content = '';
+    let thinking = '';
+    let usageIn = 0;
+    let usageOut = 0;
+    const toolBlocks = new Map();
+    let settled = false;
+    let ttftTimer = null;
+    let idleTimer = null;
+
+    const clearTimers = () => {
+      if (ttftTimer) { clearTimeout(ttftTimer); ttftTimer = null; }
+      if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+    };
+    const finish = (err, resObj) => {
+      if (settled) return;
+      settled = true;
+      clearTimers();
+      if (signal) signal.removeEventListener('abort', onAbort);
+      if (err) reject(err);
+      else resolve(resObj);
+    };
+    const markFirst = () => {
+      if (tFirstToken === null) {
+        tFirstToken = performance.now();
+        ttftMs = Math.max(1, Math.round(tFirstToken - tStart));
+        if (ttftTimer) { clearTimeout(ttftTimer); ttftTimer = null; }
+      }
+    };
+
+    const req = transport.request(
+      {
+        protocol: endpointUrl.protocol,
+        hostname: endpointUrl.hostname,
+        port: endpointUrl.port || (isHttps ? 443 : 80),
+        path: `${endpointUrl.pathname}${endpointUrl.search}`,
+        method: 'POST',
+        headers,
+      },
+      (res) => {
+        const status = res.statusCode || 0;
+        if (status < 200 || status >= 300) {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => {
+            const rawErr = Buffer.concat(chunks).toString('utf8');
+            let msg = `HTTP ${status}`;
+            try {
+              const j = JSON.parse(rawErr);
+              msg = j?.error?.message || j?.message || msg;
+            } catch {
+              if (rawErr) msg = rawErr.slice(0, 260);
+            }
+            const err = new Error(msg);
+            err.statusCode = status;
+            err.retryAfter = res.headers['retry-after'] || null;
+            finish(err);
+          });
+          return;
+        }
+
+        const decoder = new StringDecoder('utf8');
+        let lineBuf = '';
+        const processLine = (line) => {
+          const t = line.trim();
+          if (!t.startsWith('data:')) return;
+          const ds = t.slice(5).trim();
+          if (!ds || ds === '[DONE]') return;
+          let ev;
+          try { ev = JSON.parse(ds); } catch { return; }
+
+          if (ev.type === 'message_start' && ev.message?.usage) {
+            usageIn = ev.message.usage.input_tokens || 0;
+          } else if (ev.type === 'message_delta' && ev.usage) {
+            usageOut = ev.usage.output_tokens || usageOut;
+          } else if (ev.type === 'content_block_start' && ev.content_block?.type === 'tool_use') {
+            markFirst();
+            toolBlocks.set(ev.index ?? 0, {
+              id: ev.content_block.id || `toolu_${ev.index ?? 0}`,
+              name: ev.content_block.name || '',
+              jsonStr: '',
+            });
+          } else if (ev.type === 'content_block_delta' && ev.delta) {
+            if (ev.delta.type === 'text_delta' && ev.delta.text) {
+              markFirst();
+              streamedTokens++;
+              content += ev.delta.text;
+              if (onToken) onToken(ev.delta.text);
+              if (onProgress) {
+                const elapsedMs = Math.max(1, Math.round(performance.now() - tStart));
+                onProgress({ tokens: streamedTokens, tokPerSec: Number((streamedTokens / (elapsedMs / 1000)).toFixed(1)), ttftMs, elapsedMs, phase: 'generating' });
+              }
+            } else if (ev.delta.type === 'thinking_delta' && ev.delta.thinking) {
+              markFirst();
+              streamedTokens++;
+              thinking += ev.delta.thinking;
+              if (onThinking) onThinking(ev.delta.thinking);
+            } else if (ev.delta.type === 'input_json_delta' && ev.delta.partial_json) {
+              const tb = toolBlocks.get(ev.index ?? 0);
+              if (tb) tb.jsonStr += ev.delta.partial_json;
+            }
+          } else if (ev.type === 'error' && ev.error) {
+            const err = new Error(ev.error.message || 'Anthropic stream error');
+            err.statusCode = 500;
+            finish(err);
+          }
+        };
+
+        res.on('data', (chunk) => {
+          if (idleTimer) clearTimeout(idleTimer);
+          idleTimer = setTimeout(() => {
+            const e = new Error(`Таймаут Anthropic API (${idleTimeoutMs}мс)`);
+            e.code = 'IDLE_TIMEOUT';
+            req.destroy(e);
+            finish(e);
+          }, idleTimeoutMs);
+          lineBuf += decoder.write(chunk);
+          let nl;
+          while ((nl = lineBuf.indexOf('\n')) !== -1) {
+            processLine(lineBuf.slice(0, nl));
+            lineBuf = lineBuf.slice(nl + 1);
+          }
+        });
+
+        res.on('end', () => {
+          lineBuf += decoder.end();
+          if (lineBuf.trim()) processLine(lineBuf);
+          const toolCalls = Array.from(toolBlocks.values()).map((tb) => {
+            let args = {};
+            try { args = JSON.parse(tb.jsonStr || '{}'); } catch { args = {}; }
+            return { id: tb.id, function: { name: tb.name, arguments: args } };
+          });
+          if (!content && !thinking && toolCalls.length === 0) {
+            const emptyErr = new Error('Anthropic API вернул пустой ответ.');
+            emptyErr.statusCode = 502;
+            finish(emptyErr);
+            return;
+          }
+          const totalMs = Math.max(1, Math.round(performance.now() - tStart));
+          const evalMs = tFirstToken !== null ? Math.max(1, Math.round(performance.now() - tFirstToken)) : totalMs;
+          const evalCount = usageOut || streamedTokens || Math.max(1, Math.ceil((content.length + thinking.length) / 4));
+          const tokPerSec = evalCount > 0 ? Number((evalCount / Math.max(0.05, evalMs / 1000)).toFixed(1)) : 0;
+          finish(null, {
+            content,
+            thinking,
+            toolCalls,
+            doneReason: 'stop',
+            metrics: {
+              evalCount,
+              promptEvalCount: usageIn,
+              tokPerSec,
+              ttftMs: ttftMs ?? totalMs,
+              totalMs,
+              provider: 'anthropic',
+            },
+          });
+        });
+      }
+    );
+
+    ttftTimer = setTimeout(() => {
+      if (tFirstToken === null) {
+        const e = new Error(`Anthropic API не начал ответ за ${Math.round(firstTokenTimeoutMs / 1000)}с`);
+        e.code = 'TTFT_TIMEOUT';
+        req.destroy(e);
+        finish(e);
+      }
+    }, firstTokenTimeoutMs);
+
+    const onAbort = () => {
+      const abortErr = new Error('Генерация прервана пользователем');
+      abortErr.name = 'AbortError';
+      abortErr.userAborted = true;
+      req.destroy(abortErr);
+      finish(abortErr);
+    };
+    if (signal) {
+      if (signal.aborted) { onAbort(); return; }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    req.on('error', (err) => finish(err));
+    req.write(payload);
+    req.end();
+  });
+}
+
+/**
+ * Native Google Gemini REST API streaming client
+ * (POST /v1beta/models/{model}:streamGenerateContent?alt=sse).
+ */
+export function geminiNativeChatStream({
+  baseUrl,
+  apiKey = '',
+  authType = 'auto',
+  authHeaderName = '',
+  authQueryParam = '',
+  model,
+  messages,
+  tools = undefined,
+  options = {},
+  extraHeaders = {},
+  extraBody = null,
+  allowVision = true,
+  firstTokenTimeoutMs = 14000,
+  idleTimeoutMs = 25000,
+  signal = null,
+  onToken = null,
+  onThinking = null,
+  onProgress = null,
+}) {
+  return new Promise((resolve, reject) => {
+    let endpointUrl;
+    try {
+      let clean = String(baseUrl || 'https://generativelanguage.googleapis.com').trim().replace(/\/+$/, '');
+      if (!/^https?:\/\//i.test(clean)) clean = `https://${clean}`;
+      const cleanModel = String(model || 'gemini-3.6-flash').replace(/^models\//i, '');
+      if (!/:streamGenerateContent/i.test(clean)) {
+        clean = clean.includes('/v1beta')
+          ? `${clean}/models/${encodeURIComponent(cleanModel)}:streamGenerateContent?alt=sse`
+          : `${clean}/v1beta/models/${encodeURIComponent(cleanModel)}:streamGenerateContent?alt=sse`;
+      }
+      endpointUrl = new URL(clean);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+
+    const sysParts = [];
+    const contents = [];
+    for (const m of messages || []) {
+      if (!m) continue;
+      if (m.role === 'system') {
+        if (m.content) sysParts.push({ text: String(m.content) });
+        continue;
+      }
+      if (m.role === 'tool') {
+        contents.push({
+          role: 'user',
+          parts: [
+            {
+              functionResponse: {
+                name: m.name || 'tool',
+                response: { result: typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '') },
+              },
+            },
+          ],
+        });
+        continue;
+      }
+      const role = m.role === 'assistant' ? 'model' : 'user';
+      const parts = [];
+      if (allowVision && Array.isArray(m.images) && role === 'user') {
+        for (const img of m.images) {
+          const b64 = String(img || '').replace(/^data:image\/[^;]+;base64,/i, '').trim();
+          if (b64) parts.push({ inline_data: { mime_type: 'image/png', data: b64 } });
+        }
+      }
+      if (m.content) parts.push({ text: String(m.content) });
+      if (parts.length > 0) contents.push({ role, parts });
+    }
+
+    const body = {
+      contents: contents.length > 0 ? contents : [{ role: 'user', parts: [{ text: 'Hello' }] }],
+      generationConfig: {},
+    };
+    if (sysParts.length > 0) body.systemInstruction = { parts: sysParts };
+    if (Number.isFinite(options?.temperature)) body.generationConfig.temperature = options.temperature;
+    if (Number.isFinite(options?.top_p)) body.generationConfig.topP = options.top_p;
+    if (Number.isFinite(options?.num_predict) && options.num_predict > 0) {
+      body.generationConfig.maxOutputTokens = Math.round(options.num_predict);
+    }
+    const mappedTools = convertOllamaToolsToOpenAi(tools);
+    if (mappedTools && mappedTools.length > 0) {
+      body.tools = [
+        {
+          functionDeclarations: mappedTools.map((t) => ({
+            name: t.function.name,
+            description: t.function.description || '',
+            parameters: t.function.parameters || { type: 'object', properties: {} },
+          })),
+        },
+      ];
+    }
+    if (extraBody && typeof extraBody === 'object' && !Array.isArray(extraBody)) {
+      Object.assign(body, extraBody);
+    }
+
+    const headers = {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream, application/json',
+      'User-Agent': 'OllamaCode/1.9',
+      ...(extraHeaders || {}),
+    };
+    applyNodeAuth(endpointUrl, headers, {
+      apiKey,
+      authType,
+      authHeaderName: authHeaderName || 'x-goog-api-key',
+      authQueryParam: authQueryParam || 'key',
+      apiProtocol: API_PROTOCOLS.GEMINI_NATIVE,
+    });
+
+    const payload = Buffer.from(JSON.stringify(body), 'utf8');
+    headers['Content-Length'] = payload.length;
+    const isHttps = endpointUrl.protocol === 'https:';
+    const transport = isHttps ? https : http;
+
+    const tStart = performance.now();
+    let tFirstToken = null;
+    let ttftMs = null;
+    let streamedTokens = 0;
+    let content = '';
+    let thinking = '';
+    const toolCalls = [];
+    let usagePrompt = 0;
+    let usageEval = 0;
+    let settled = false;
+    let ttftTimer = null;
+    let idleTimer = null;
+
+    const clearTimers = () => {
+      if (ttftTimer) { clearTimeout(ttftTimer); ttftTimer = null; }
+      if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+    };
+    const finish = (err, resObj) => {
+      if (settled) return;
+      settled = true;
+      clearTimers();
+      if (signal) signal.removeEventListener('abort', onAbort);
+      if (err) reject(err);
+      else resolve(resObj);
+    };
+    const markFirst = () => {
+      if (tFirstToken === null) {
+        tFirstToken = performance.now();
+        ttftMs = Math.max(1, Math.round(tFirstToken - tStart));
+        if (ttftTimer) { clearTimeout(ttftTimer); ttftTimer = null; }
+      }
+    };
+
+    const req = transport.request(
+      {
+        protocol: endpointUrl.protocol,
+        hostname: endpointUrl.hostname,
+        port: endpointUrl.port || (isHttps ? 443 : 80),
+        path: `${endpointUrl.pathname}${endpointUrl.search}`,
+        method: 'POST',
+        headers,
+      },
+      (res) => {
+        const status = res.statusCode || 0;
+        if (status < 200 || status >= 300) {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => {
+            const rawErr = Buffer.concat(chunks).toString('utf8');
+            let msg = `HTTP ${status}`;
+            try { msg = JSON.parse(rawErr)?.error?.message || msg; } catch { if (rawErr) msg = rawErr.slice(0, 260); }
+            const err = new Error(msg);
+            err.statusCode = status;
+            finish(err);
+          });
+          return;
+        }
+        const decoder = new StringDecoder('utf8');
+        let lineBuf = '';
+        const processLine = (line) => {
+          const t = line.trim();
+          if (!t.startsWith('data:')) return;
+          const ds = t.slice(5).trim();
+          if (!ds || ds === '[DONE]') return;
+          let obj;
+          try { obj = JSON.parse(ds); } catch { return; }
+          if (obj.usageMetadata) {
+            usagePrompt = obj.usageMetadata.promptTokenCount || usagePrompt;
+            usageEval = obj.usageMetadata.candidatesTokenCount || usageEval;
+          }
+          const parts = obj.candidates?.[0]?.content?.parts || [];
+          for (const p of parts) {
+            if (p.thought && p.text) {
+              markFirst();
+              thinking += p.text;
+              if (onThinking) onThinking(p.text);
+            } else if (typeof p.text === 'string' && p.text.length > 0) {
+              markFirst();
+              streamedTokens++;
+              content += p.text;
+              if (onToken) onToken(p.text);
+              if (onProgress) {
+                const elapsedMs = Math.max(1, Math.round(performance.now() - tStart));
+                onProgress({ tokens: streamedTokens, tokPerSec: Number((streamedTokens / (elapsedMs / 1000)).toFixed(1)), ttftMs, elapsedMs, phase: 'generating' });
+              }
+            } else if (p.functionCall?.name) {
+              markFirst();
+              toolCalls.push({
+                id: `gem_${toolCalls.length + 1}`,
+                function: { name: p.functionCall.name, arguments: p.functionCall.args || {} },
+              });
+            }
+          }
+        };
+        res.on('data', (chunk) => {
+          if (idleTimer) clearTimeout(idleTimer);
+          idleTimer = setTimeout(() => {
+            const e = new Error(`Таймаут Gemini API (${idleTimeoutMs}мс)`);
+            e.code = 'IDLE_TIMEOUT';
+            req.destroy(e);
+            finish(e);
+          }, idleTimeoutMs);
+          lineBuf += decoder.write(chunk);
+          let nl;
+          while ((nl = lineBuf.indexOf('\n')) !== -1) {
+            processLine(lineBuf.slice(0, nl));
+            lineBuf = lineBuf.slice(nl + 1);
+          }
+        });
+        res.on('end', () => {
+          lineBuf += decoder.end();
+          if (lineBuf.trim()) processLine(lineBuf);
+          if (!content && !thinking && toolCalls.length === 0) {
+            const emptyErr = new Error('Gemini Native API вернул пустой ответ.');
+            emptyErr.statusCode = 502;
+            finish(emptyErr);
+            return;
+          }
+          const totalMs = Math.max(1, Math.round(performance.now() - tStart));
+          const evalMs = tFirstToken !== null ? Math.max(1, Math.round(performance.now() - tFirstToken)) : totalMs;
+          const evalCount = usageEval || streamedTokens || Math.max(1, Math.ceil((content.length + thinking.length) / 4));
+          const tokPerSec = evalCount > 0 ? Number((evalCount / Math.max(0.05, evalMs / 1000)).toFixed(1)) : 0;
+          finish(null, {
+            content,
+            thinking,
+            toolCalls,
+            doneReason: 'stop',
+            metrics: { evalCount, promptEvalCount: usagePrompt, tokPerSec, ttftMs: ttftMs ?? totalMs, totalMs, provider: 'gemini_native' },
+          });
+        });
+      }
+    );
+
+    ttftTimer = setTimeout(() => {
+      if (tFirstToken === null) {
+        const e = new Error(`Gemini Native API не ответил за ${Math.round(firstTokenTimeoutMs / 1000)}с`);
+        e.code = 'TTFT_TIMEOUT';
+        req.destroy(e);
+        finish(e);
+      }
+    }, firstTokenTimeoutMs);
+
+    const onAbort = () => {
+      const abortErr = new Error('Генерация прервана пользователем');
+      abortErr.name = 'AbortError';
+      abortErr.userAborted = true;
+      req.destroy(abortErr);
+      finish(abortErr);
+    };
+    if (signal) {
+      if (signal.aborted) { onAbort(); return; }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    req.on('error', (err) => finish(err));
+    req.write(payload);
+    req.end();
+  });
+}
+
+/**
+ * Remote Ollama REST API streaming client (POST /api/chat NDJSON with optional auth/headers).
+ */
+export function remoteOllamaChatStream({
+  baseUrl,
+  apiKey = '',
+  authType = 'auto',
+  authHeaderName = '',
+  authQueryParam = '',
+  model,
+  messages,
+  tools = undefined,
+  options = {},
+  extraHeaders = {},
+  extraBody = null,
+  firstTokenTimeoutMs = 20000,
+  idleTimeoutMs = 30000,
+  signal = null,
+  onToken = null,
+  onThinking = null,
+  onProgress = null,
+}) {
+  return new Promise((resolve, reject) => {
+    let endpointUrl;
+    try {
+      let clean = String(baseUrl || '').trim().replace(/\/+$/, '');
+      if (!/^https?:\/\//i.test(clean)) clean = `http://${clean}`;
+      if (!/\/api\/chat$/i.test(clean)) clean = `${clean}/api/chat`;
+      endpointUrl = new URL(clean);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+
+    const body = {
+      model: String(model || 'qwen2.5-coder:7b'),
+      messages: Array.isArray(messages) ? messages : [],
+      stream: true,
+      options: options || {},
+    };
+    if (Array.isArray(tools) && tools.length > 0) body.tools = tools;
+    if (extraBody && typeof extraBody === 'object' && !Array.isArray(extraBody)) {
+      Object.assign(body, extraBody);
+    }
+
+    const headers = {
+      'Content-Type': 'application/json',
+      Accept: 'application/x-ndjson, application/json',
+      'User-Agent': 'OllamaCode/1.9',
+      ...(extraHeaders || {}),
+    };
+    applyNodeAuth(endpointUrl, headers, {
+      apiKey,
+      authType,
+      authHeaderName,
+      authQueryParam,
+      apiProtocol: API_PROTOCOLS.OLLAMA_REMOTE,
+    });
+
+    const payload = Buffer.from(JSON.stringify(body), 'utf8');
+    headers['Content-Length'] = payload.length;
+    const isHttps = endpointUrl.protocol === 'https:';
+    const transport = isHttps ? https : http;
+
+    const tStart = performance.now();
+    let tFirstToken = null;
+    let ttftMs = null;
+    let streamedTokens = 0;
+    let content = '';
+    let thinking = '';
+    let toolCalls = [];
+    let evalCount = 0;
+    let promptEvalCount = 0;
+    let settled = false;
+    let ttftTimer = null;
+    let idleTimer = null;
+
+    const clearTimers = () => {
+      if (ttftTimer) { clearTimeout(ttftTimer); ttftTimer = null; }
+      if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+    };
+    const finish = (err, resObj) => {
+      if (settled) return;
+      settled = true;
+      clearTimers();
+      if (signal) signal.removeEventListener('abort', onAbort);
+      if (err) reject(err);
+      else resolve(resObj);
+    };
+    const markFirst = () => {
+      if (tFirstToken === null) {
+        tFirstToken = performance.now();
+        ttftMs = Math.max(1, Math.round(tFirstToken - tStart));
+        if (ttftTimer) { clearTimeout(ttftTimer); ttftTimer = null; }
+      }
+    };
+
+    const req = transport.request(
+      {
+        protocol: endpointUrl.protocol,
+        hostname: endpointUrl.hostname,
+        port: endpointUrl.port || (isHttps ? 443 : 80),
+        path: `${endpointUrl.pathname}${endpointUrl.search}`,
+        method: 'POST',
+        headers,
+      },
+      (res) => {
+        const status = res.statusCode || 0;
+        if (status < 200 || status >= 300) {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => {
+            const rawErr = Buffer.concat(chunks).toString('utf8');
+            const err = new Error(rawErr.slice(0, 240) || `HTTP ${status}`);
+            err.statusCode = status;
+            finish(err);
+          });
+          return;
+        }
+        const decoder = new StringDecoder('utf8');
+        let lineBuf = '';
+        const processLine = (line) => {
+          const t = line.trim();
+          if (!t) return;
+          let obj;
+          try { obj = JSON.parse(t); } catch { return; }
+          if (obj.error) {
+            const err = new Error(String(obj.error));
+            err.statusCode = 500;
+            finish(err);
+            return;
+          }
+          const msg = obj.message || {};
+          if (msg.thinking) {
+            markFirst();
+            thinking += msg.thinking;
+            if (onThinking) onThinking(msg.thinking);
+          }
+          if (msg.content) {
+            markFirst();
+            streamedTokens++;
+            content += msg.content;
+            if (onToken) onToken(msg.content);
+            if (onProgress) {
+              const elapsedMs = Math.max(1, Math.round(performance.now() - tStart));
+              onProgress({ tokens: streamedTokens, tokPerSec: Number((streamedTokens / (elapsedMs / 1000)).toFixed(1)), ttftMs, elapsedMs, phase: 'generating' });
+            }
+          }
+          if (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
+            markFirst();
+            toolCalls = toolCalls.concat(msg.tool_calls);
+          }
+          if (obj.done) {
+            evalCount = obj.eval_count || evalCount;
+            promptEvalCount = obj.prompt_eval_count || promptEvalCount;
+          }
+        };
+        res.on('data', (chunk) => {
+          if (idleTimer) clearTimeout(idleTimer);
+          idleTimer = setTimeout(() => {
+            const e = new Error(`Таймаут удалённого Ollama (${idleTimeoutMs}мс)`);
+            e.code = 'IDLE_TIMEOUT';
+            req.destroy(e);
+            finish(e);
+          }, idleTimeoutMs);
+          lineBuf += decoder.write(chunk);
+          let nl;
+          while ((nl = lineBuf.indexOf('\n')) !== -1) {
+            processLine(lineBuf.slice(0, nl));
+            lineBuf = lineBuf.slice(nl + 1);
+          }
+        });
+        res.on('end', () => {
+          lineBuf += decoder.end();
+          if (lineBuf.trim()) processLine(lineBuf);
+          const totalMs = Math.max(1, Math.round(performance.now() - tStart));
+          const evalMs = tFirstToken !== null ? Math.max(1, Math.round(performance.now() - tFirstToken)) : totalMs;
+          const finalEval = evalCount || streamedTokens || Math.max(1, Math.ceil((content.length + thinking.length) / 4));
+          const tokPerSec = finalEval > 0 ? Number((finalEval / Math.max(0.05, evalMs / 1000)).toFixed(1)) : 0;
+          finish(null, {
+            content,
+            thinking,
+            toolCalls,
+            doneReason: 'stop',
+            metrics: { evalCount: finalEval, promptEvalCount, tokPerSec, ttftMs: ttftMs ?? totalMs, totalMs, provider: 'ollama_remote' },
+          });
+        });
+      }
+    );
+
+    ttftTimer = setTimeout(() => {
+      if (tFirstToken === null) {
+        const e = new Error(`Удалённый Ollama не ответил за ${Math.round(firstTokenTimeoutMs / 1000)}с`);
+        e.code = 'TTFT_TIMEOUT';
+        req.destroy(e);
+        finish(e);
+      }
+    }, firstTokenTimeoutMs);
+
+    const onAbort = () => {
+      const abortErr = new Error('Генерация прервана пользователем');
+      abortErr.name = 'AbortError';
+      abortErr.userAborted = true;
+      req.destroy(abortErr);
+      finish(abortErr);
+    };
+    if (signal) {
+      if (signal.aborted) { onAbort(); return; }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    req.on('error', (err) => finish(err));
+    req.write(payload);
+    req.end();
+  });
+}
+
+/**
+ * Unified AI API dispatcher across all 5 supported protocols
+ * (openai, anthropic, gemini_native, ollama_remote, azure_openai).
+ */
+export function universalAiChatStream(params) {
+  const proto = params?.apiProtocol || API_PROTOCOLS.OPENAI;
+  if (proto === API_PROTOCOLS.ANTHROPIC) return anthropicChatStream(params);
+  if (proto === API_PROTOCOLS.GEMINI_NATIVE) return geminiNativeChatStream(params);
+  if (proto === API_PROTOCOLS.OLLAMA_REMOTE) return remoteOllamaChatStream(params);
+  return openaiChatStream(params);
+}
+
+/**
+ * Fetch available models from OpenAI / Anthropic / Gemini Native / Remote Ollama / Azure endpoints.
+ */
+export async function fetchOpenAiModels({
+  baseUrl,
+  accountId = '',
+  apiKey = '',
+  apiProtocol = 'openai',
+  authType = 'auto',
+  authHeaderName = '',
+  authQueryParam = '',
+  apiVersion = '',
+  extraHeaders = {},
+  timeoutMs = 8000,
+  signal = null,
+}) {
+  let targetUrl;
+  let cleanBase = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(cleanBase)) cleanBase = `https://${cleanBase}`;
+
+  if (apiProtocol === API_PROTOCOLS.ANTHROPIC) {
+    const u = cleanBase.endsWith('/v1') ? `${cleanBase}/models` : `${cleanBase.replace(/\/v1\/messages$/i, '')}/v1/models`;
+    targetUrl = new URL(u);
+  } else if (apiProtocol === API_PROTOCOLS.GEMINI_NATIVE) {
+    const u = cleanBase.includes('/v1beta') ? `${cleanBase}/models` : `${cleanBase}/v1beta/models`;
+    targetUrl = new URL(u);
+  } else if (apiProtocol === API_PROTOCOLS.OLLAMA_REMOTE) {
+    const u = `${cleanBase.replace(/\/api\/chat$/i, '')}/api/tags`;
+    targetUrl = new URL(u);
+  } else {
+    targetUrl = new URL(resolveOpenAiEndpoint(baseUrl, '/models', accountId));
+    if (apiProtocol === API_PROTOCOLS.AZURE_OPENAI) {
+      const ver = String(apiVersion || '2024-10-21').trim();
+      if (ver && !targetUrl.searchParams.has('api-version')) targetUrl.searchParams.set('api-version', ver);
+    }
+  }
+
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   const onExtAbort = () => ctrl.abort();
@@ -1565,13 +3011,18 @@ export async function fetchOpenAiModels({ baseUrl, accountId = '', apiKey = '', 
   try {
     const headers = {
       Accept: 'application/json',
-      'User-Agent': 'OllamaCode/1.7',
+      'User-Agent': 'OllamaCode/1.9',
+      ...(apiProtocol === API_PROTOCOLS.ANTHROPIC ? { 'anthropic-version': '2023-06-01' } : {}),
       ...(extraHeaders || {}),
     };
-    if (apiKey && String(apiKey).trim()) {
-      headers.Authorization = `Bearer ${String(apiKey).trim()}`;
-    }
-    const res = await fetch(urlStr, { method: 'GET', headers, signal: ctrl.signal });
+    applyNodeAuth(targetUrl, headers, {
+      apiKey,
+      authType,
+      authHeaderName,
+      authQueryParam,
+      apiProtocol,
+    });
+    const res = await fetch(targetUrl.toString(), { method: 'GET', headers, signal: ctrl.signal });
     const latencyMs = Math.round(performance.now() - t0);
     if (!res.ok) {
       const text = await res.text().catch(() => '');
@@ -1590,7 +3041,8 @@ export async function fetchOpenAiModels({ baseUrl, accountId = '', apiKey = '', 
           : [];
     let ids = rawList
       .map((m) => (typeof m === 'string' ? m : m?.id || m?.name || m?.model))
-      .filter((id) => typeof id === 'string' && id.trim().length > 0);
+      .filter((id) => typeof id === 'string' && id.trim().length > 0)
+      .map((id) => (apiProtocol === API_PROTOCOLS.GEMINI_NATIVE ? id.replace(/^models\//i, '') : id));
     ids = Array.from(new Set(ids));
 
     // For OpenRouter, prioritize :free models so user stays strictly on $0 models
@@ -1808,10 +3260,35 @@ export class CloudMeshManager {
       : (preset?.defaultFallbackModels ? [...preset.defaultFallbackModels] : []);
     const fallbackModels = fbRaw.filter((m) => m && m !== model).slice(0, 6);
 
+    const validProtos = Object.values(API_PROTOCOLS);
+    const validAuth = Object.values(API_AUTH_TYPES);
+    const apiProtocol = validProtos.includes(raw?.apiProtocol)
+      ? raw.apiProtocol
+      : (preset?.apiProtocol && validProtos.includes(preset.apiProtocol) ? preset.apiProtocol : API_PROTOCOLS.OPENAI);
+    const authType = validAuth.includes(raw?.authType)
+      ? raw.authType
+      : (preset?.authType && validAuth.includes(preset.authType) ? preset.authType : API_AUTH_TYPES.AUTO);
+    let extraBody = null;
+    if (raw?.extraBody) {
+      if (typeof raw.extraBody === 'string') {
+        try {
+          const pb = JSON.parse(raw.extraBody);
+          if (pb && typeof pb === 'object' && !Array.isArray(pb)) extraBody = pb;
+        } catch {}
+      } else if (typeof raw.extraBody === 'object' && !Array.isArray(raw.extraBody)) {
+        extraBody = { ...raw.extraBody };
+      }
+    }
+
     return {
       id,
       presetId: preset ? preset.id : String(raw?.presetId || 'custom_openai'),
       name: String(raw?.name || preset?.name || 'OpenAI Сервер').trim().slice(0, 80),
+      apiProtocol,
+      authType,
+      authHeaderName: String(raw?.authHeaderName ?? preset?.authHeaderName ?? '').trim().slice(0, 80),
+      authQueryParam: String(raw?.authQueryParam ?? preset?.authQueryParam ?? '').trim().slice(0, 60),
+      apiVersion: String(raw?.apiVersion ?? preset?.apiVersion ?? '').trim().slice(0, 40),
       baseUrl: String(raw?.baseUrl || preset?.baseUrl || '').trim(),
       apiKey: typeof raw?.apiKey === 'string' ? raw.apiKey.trim() : (preset?.defaultApiKey || ''),
       accountId: typeof raw?.accountId === 'string' ? raw.accountId.trim() : '',
@@ -1822,9 +3299,11 @@ export class CloudMeshManager {
       supportsTools: typeof raw?.supportsTools === 'boolean' ? raw.supportsTools : Boolean(preset?.supportsTools ?? true),
       supportsVision: typeof raw?.supportsVision === 'boolean' ? raw.supportsVision : Boolean(preset?.supportsVision ?? false),
       supportsThinking: typeof raw?.supportsThinking === 'boolean' ? raw.supportsThinking : Boolean(preset?.supportsThinking ?? false),
-      extraHeaders: raw?.extraHeaders && typeof raw.extraHeaders === 'object'
-        ? { ...raw.extraHeaders }
-        : { ...(preset?.extraHeaders || {}) },
+      extraHeaders:
+        raw?.extraHeaders !== undefined
+          ? parseFlexibleHeaders(raw.extraHeaders)
+          : { ...(preset?.extraHeaders || {}) },
+      extraBody,
     };
   }
 
@@ -2337,6 +3816,11 @@ export class CloudMeshManager {
         baseUrl: node.baseUrl,
         accountId: node.accountId,
         apiKey: keys[0] || '',
+        apiProtocol: node.apiProtocol || 'openai',
+        authType: node.authType || 'auto',
+        authHeaderName: node.authHeaderName || '',
+        authQueryParam: node.authQueryParam || '',
+        apiVersion: node.apiVersion || '',
         extraHeaders: node.extraHeaders,
         timeoutMs,
         signal,
@@ -2495,20 +3979,44 @@ export class CloudMeshManager {
     return { aliveIds, deadIds, results };
   }
 
-  async fetchModelsForNode({ nodeId = null, baseUrl = '', apiKey = '', accountId = '', presetId = '' } = {}) {
+  async fetchModelsForNode({
+    nodeId = null,
+    baseUrl = '',
+    apiKey = '',
+    accountId = '',
+    presetId = '',
+    apiProtocol = '',
+    authType = '',
+    authHeaderName = '',
+    authQueryParam = '',
+    apiVersion = '',
+    extraHeaders = null,
+  } = {}) {
     const existing = nodeId ? this.config.nodes.find((n) => n.id === nodeId) : null;
     const preset = getProviderPreset(presetId || existing?.presetId);
     const effectiveBase = baseUrl || existing?.baseUrl || preset?.baseUrl || '';
     const effectiveKey = parseKeyPool(apiKey || existing?.apiKey || preset?.defaultApiKey || '')[0] || '';
     const effectiveAcc = accountId || existing?.accountId || '';
-    const extraHeaders = existing?.extraHeaders || preset?.extraHeaders || {};
+    const effectiveProto = apiProtocol || existing?.apiProtocol || preset?.apiProtocol || 'openai';
+    const effectiveAuth = authType || existing?.authType || preset?.authType || 'auto';
+    const effectiveAuthHeader = authHeaderName || existing?.authHeaderName || preset?.authHeaderName || '';
+    const effectiveAuthQuery = authQueryParam || existing?.authQueryParam || preset?.authQueryParam || '';
+    const effectiveApiVer = apiVersion || existing?.apiVersion || preset?.apiVersion || '';
+    const effHeaders = extraHeaders !== null
+      ? parseFlexibleHeaders(extraHeaders)
+      : (existing?.extraHeaders || preset?.extraHeaders || {});
 
     try {
       const res = await fetchOpenAiModels({
         baseUrl: effectiveBase,
         accountId: effectiveAcc,
         apiKey: effectiveKey,
-        extraHeaders,
+        apiProtocol: effectiveProto,
+        authType: effectiveAuth,
+        authHeaderName: effectiveAuthHeader,
+        authQueryParam: effectiveAuthQuery,
+        apiVersion: effectiveApiVer,
+        extraHeaders: effHeaders,
         timeoutMs: 8000,
       });
       if (existing) {
@@ -2674,15 +4182,21 @@ export class CloudMeshManager {
       let usedModel = target.model;
 
       const runCloudAttempt = async ({ modelId, allowTools, allowVision, includeUsage }) => {
-        return await openaiChatStream({
+        return await universalAiChatStream({
           baseUrl: node.baseUrl,
           accountId: node.accountId,
           apiKey: target.apiKey,
+          apiProtocol: node.apiProtocol || 'openai',
+          authType: node.authType || 'auto',
+          authHeaderName: node.authHeaderName || '',
+          authQueryParam: node.authQueryParam || '',
+          apiVersion: node.apiVersion || '',
           model: modelId,
           messages: attemptMessages,
           tools: allowTools && node.supportsTools ? tools : undefined,
           options,
           extraHeaders: node.extraHeaders,
+          extraBody: node.extraBody,
           includeUsage,
           allowVision: allowVision && node.supportsVision,
           firstTokenTimeoutMs: this.config.firstTokenTimeoutMs,
@@ -2906,6 +4420,11 @@ export class CloudMeshManager {
       id: node.id,
       presetId: node.presetId,
       name: node.name,
+      apiProtocol: node.apiProtocol || 'openai',
+      authType: node.authType || 'auto',
+      authHeaderName: node.authHeaderName || '',
+      authQueryParam: node.authQueryParam || '',
+      apiVersion: node.apiVersion || '',
       baseUrl: node.baseUrl,
       accountId: node.accountId || '',
       model: node.model,
@@ -2915,6 +4434,8 @@ export class CloudMeshManager {
       supportsTools: node.supportsTools,
       supportsVision: node.supportsVision,
       supportsThinking: node.supportsThinking,
+      extraHeaders: { ...(node.extraHeaders || {}) },
+      extraBody: node.extraBody || null,
       requiresKey: Boolean(preset?.requiresKey),
       needsAccountId: Boolean(preset?.needsAccountId),
       hasKey: keys.length > 0,
@@ -2947,6 +4468,53 @@ export class CloudMeshManager {
         lastCheckedAt: h.lastCheckedAt,
       },
     };
+  }
+
+  exportNodesJson({ includeKeys = false } = {}) {
+    return {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      nodes: this.config.nodes.map((n) => ({
+        id: n.id,
+        presetId: n.presetId,
+        name: n.name,
+        apiProtocol: n.apiProtocol || 'openai',
+        authType: n.authType || 'auto',
+        authHeaderName: n.authHeaderName || '',
+        authQueryParam: n.authQueryParam || '',
+        apiVersion: n.apiVersion || '',
+        baseUrl: n.baseUrl,
+        accountId: n.accountId || '',
+        model: n.model,
+        fallbackModels: [...(n.fallbackModels || [])],
+        enabled: n.enabled,
+        priority: n.priority,
+        supportsTools: n.supportsTools,
+        supportsVision: n.supportsVision,
+        supportsThinking: n.supportsThinking,
+        extraHeaders: { ...(n.extraHeaders || {}) },
+        extraBody: n.extraBody || null,
+        ...(includeKeys && n.apiKey ? { apiKey: n.apiKey } : {}),
+      })),
+    };
+  }
+
+  importNodesJson(rawInput) {
+    let obj = rawInput;
+    if (typeof rawInput === 'string') {
+      obj = JSON.parse(rawInput);
+    }
+    const list = Array.isArray(obj) ? obj : Array.isArray(obj?.nodes) ? obj.nodes : (obj && obj.baseUrl ? [obj] : []);
+    if (list.length === 0) {
+      throw new Error('JSON не содержит серверов (ожидается массив nodes с полем baseUrl).');
+    }
+    let imported = 0;
+    for (const item of list.slice(0, 40)) {
+      if (!item || !item.baseUrl) continue;
+      this.saveNode(item);
+      imported++;
+    }
+    return { ok: true, imported, status: this.getStatus() };
   }
 
   getStatus() {

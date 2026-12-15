@@ -232,9 +232,18 @@
             <option value="mistral">Mistral EU</option>
             <option value="deepseek">DeepSeek Direct</option>
             <option value="together">Together AI</option>
+            <option value="openai_official">OpenAI Official (GPT-5 / o4)</option>
+            <option value="xai_grok">xAI Grok API</option>
+            <option value="perplexity_api">Perplexity Sonar API</option>
+            <option value="proxyapi_ru">ProxyAPI.ru (Без VPN из РФ)</option>
+            <option value="vsegpt_ru">VseGPT.ru (Без VPN из РФ)</option>
+            <option value="bothub_ru">BotHub API (Без VPN из РФ)</option>
+            <option value="aitunnel_ru">AITunnel.ru (Без VPN из РФ)</option>
+            <option value="custom_api">🔌 Свой сторонний API URL...</option>
           </select>
           <input class="input" id="mobPresetKey" type="password" placeholder="API-ключ (или пусто)" />
         </div>
+        <input class="input" id="mobCustomUrl" style="display:none" placeholder="Свой URL (напр. https://my-api.com/v1/chat/completions)" />
         <div style="display:flex;gap:6px">
           <input class="input" id="mobPresetModel" value="nvidia/nemotron-3.5-lightning" placeholder="ID модели" />
           <button class="btn" id="btnMobAddCloud" style="white-space:nowrap">➕ Добавить</button>
@@ -290,6 +299,14 @@
     mistral: { name: 'Mistral EU', url: 'https://api.mistral.ai/v1/chat/completions', model: 'mistral-small-latest', reqKey: true },
     deepseek: { name: 'DeepSeek Direct', url: 'https://api.deepseek.com/v1/chat/completions', model: 'deepseek-chat', reqKey: true },
     together: { name: 'Together AI', url: 'https://api.together.xyz/v1/chat/completions', model: 'Prism-ML/Ternary-Bonsai-27B', reqKey: true },
+    openai_official: { name: 'OpenAI Official', url: 'https://api.openai.com/v1/chat/completions', model: 'gpt-5.2-mini', reqKey: true },
+    xai_grok: { name: 'xAI Grok', url: 'https://api.x.ai/v1/chat/completions', model: 'grok-3-mini', reqKey: true },
+    perplexity_api: { name: 'Perplexity Sonar', url: 'https://api.perplexity.ai/chat/completions', model: 'sonar', reqKey: true },
+    proxyapi_ru: { name: 'ProxyAPI.ru', url: 'https://api.proxyapi.ru/openai/v1/chat/completions', model: 'gpt-4.1-mini', reqKey: true },
+    vsegpt_ru: { name: 'VseGPT.ru', url: 'https://api.vsegpt.ru/v1/chat/completions', model: 'openai/gpt-4.1-mini', reqKey: true },
+    bothub_ru: { name: 'BotHub API', url: 'https://bothub.chat/api/v2/openai/v1/chat/completions', model: 'gpt-4.1-mini', reqKey: true },
+    aitunnel_ru: { name: 'AITunnel.ru', url: 'https://api.aitunnel.ru/v1/chat/completions', model: 'gpt-4.1-mini', reqKey: true },
+    custom_api: { name: 'Свой сторонний API', url: 'https://api.example.com/v1/chat/completions', model: 'default', reqKey: false },
   };
 
   const state = {
@@ -863,6 +880,8 @@
   document.getElementById('mobPresetSel').addEventListener('change', (e) => {
     const p = MOB_PRESETS[e.target.value];
     if (p) document.getElementById('mobPresetModel').value = p.model;
+    const cu = document.getElementById('mobCustomUrl');
+    if (cu) cu.style.display = e.target.value === 'custom_api' ? 'block' : 'none';
   });
   document.getElementById('btnMobAddCloud').addEventListener('click', () => {
     const pid = document.getElementById('mobPresetSel').value;
@@ -870,11 +889,19 @@
     if (!p) return;
     const key = document.getElementById('mobPresetKey').value.trim() || p.defaultKey || '';
     const model = document.getElementById('mobPresetModel').value.trim() || p.model;
+    let url = p.url;
+    let name = p.name;
+    if (pid === 'custom_api') {
+      const rawUrl = (document.getElementById('mobCustomUrl')?.value || '').trim();
+      if (!rawUrl) { alert('Укажите URL стороннего API'); return; }
+      url = /\/chat\/completions$/i.test(rawUrl) ? rawUrl : rawUrl.replace(/\/+$/, '') + '/chat/completions';
+      try { name = new URL(url).hostname; } catch {}
+    }
     state.cloudNodes.unshift({
       id: 'c_' + Date.now().toString(36),
       preset: pid,
-      name: p.name,
-      url: p.url,
+      name,
+      url,
       model,
       key,
       cooldownUntil: 0,

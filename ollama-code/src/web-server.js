@@ -36,8 +36,9 @@ import { VoiceManager } from './voice.js';
 import { AppStorage, exportSessionContent } from './storage.js';
 import { SystemTelemetry } from './telemetry.js';
 import { McpManager, discoverExternalMcpConfigs } from './mcp.js';
-import { CloudMeshManager, ResilientClientRouter } from './cloud-mesh.js';
+import { CloudMeshManager, ResilientClientRouter, parseAiApiSnippet } from './cloud-mesh.js';
 import { LocalTurboEngine } from './local-turbo.js';
+import { ExternalApiManager, parseCurlCommand } from './external-apis.js';
 import { buildWebUiHtml } from './web-ui.js';
 
 const MAX_JSON_BODY = 75 * 1024 * 1024; // 75 MB (~50 MB file in base64)
@@ -282,7 +283,18 @@ export async function startWebServer({
     cloudMgr.startHealthMonitor({ immediate: cloudMgr.isCloudActive() });
   }
   const ghMgr = github || new GitHubManager();
-  const tools = new ToolExecutor({ permissions, undoManager: undo, browser, github: ghMgr, storage: store, mcp: mcpMgr });
+  const extApiMgr = new ExternalApiManager({
+    storageDir: storageDir || null,
+  });
+  const tools = new ToolExecutor({
+    permissions,
+    undoManager: undo,
+    browser,
+    github: ghMgr,
+    storage: store,
+    mcp: mcpMgr,
+    externalApis: extApiMgr,
+  });
   const imgGen = imageGen || new ImageGenManager({ ...(storageDir ? { baseDir: storageDir } : {}), telemetry });
   const voiceMgr = voice || new VoiceManager();
 
@@ -722,6 +734,108 @@ export async function startWebServer({
         const body = await readJsonBody(req);
         const out = await cloudMgr.fetchModelsForNode(body || {});
         sendJson(res, 200, out);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/parse-snippet') {
+        const body = await readJsonBody(req);
+        try {
+          const parsed = parseAiApiSnippet(body.input || body.snippet || '');
+          sendJson(res, 200, { ok: true, parsed });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/export') {
+        const body = await readJsonBody(req);
+        const exported = cloudMgr.exportNodesJson({ includeKeys: body.includeKeys === true });
+        sendJson(res, 200, { ok: true, exported });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/import') {
+        const body = await readJsonBody(req);
+        try {
+          const out = cloudMgr.importNodesJson(body.json ?? body.nodes ?? body);
+          syncEffectiveModel();
+          sendJson(res, 200, { ok: true, imported: out.imported, cloud: out.status });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      // ===================== THIRD-PARTY EXTERNAL REST / HTTP APIs =====================
+      if (req.method === 'GET' && pathname === '/api/external-apis/status') {
+        sendJson(res, 200, { ok: true, externalApis: extApiMgr.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/external-apis/save') {
+        const body = await readJsonBody(req);
+        try {
+          const saved = extApiMgr.saveApi(body || {});
+          agent.refreshWorkspacePrompt();
+          sendJson(res, 200, { ok: true, api: saved, externalApis: extApiMgr.getStatus() });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/external-apis/delete') {
+        const body = await readJsonBody(req);
+        extApiMgr.deleteApi(String(body.id || ''));
+        agent.refreshWorkspacePrompt();
+        sendJson(res, 200, { ok: true, externalApis: extApiMgr.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/external-apis/parse-curl') {
+        const body = await readJsonBody(req);
+        const parsed = parseCurlCommand(body.curl || body.input || '');
+        if (!parsed) {
+          sendJson(res, 400, { error: 'Не удалось разобрать команду cURL. Убедитесь, что в ней есть http(s) URL.' });
+          return;
+        }
+        sendJson(res, 200, { ok: true, parsed });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/external-apis/test') {
+        const body = await readJsonBody(req);
+        try {
+          const result = await extApiMgr.callApi({
+            api: body.id || body.api || '',
+            draft: body.draft || null,
+            url: body.url || '',
+            method: body.method || 'GET',
+            reqPath: body.path || '',
+            query: body.query || null,
+            headers: body.headers || null,
+            body: body.body !== undefined ? body.body : null,
+            timeoutMs: body.timeoutMs || 15000,
+          });
+          sendJson(res, 200, {
+            ok: true,
+            result: {
+              ok: result.ok,
+              statusCode: result.statusCode,
+              statusMessage: result.statusMessage,
+              latencyMs: result.latencyMs,
+              displayUrl: result.displayUrl,
+              requestMethod: result.requestMethod,
+              text: String(result.text || '').slice(0, 12000),
+              json: result.json,
+              truncated: result.truncated,
+            },
+            externalApis: extApiMgr.getStatus(),
+          });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
         return;
       }
 
@@ -1620,6 +1734,7 @@ export async function startWebServer({
           voice: voiceMgr.config,
           mcp: mcpMgr.getStatus(),
           cloud: cloudMgr.getStatus(),
+          externalApis: extApiMgr.getStatus(),
           localTurbo: turboMgr.getStatus({
             currentModelName: activeModel?.name || '',
             currentModelSizeBytes: activeModel?.size || 0,

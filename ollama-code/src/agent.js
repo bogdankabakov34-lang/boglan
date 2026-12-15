@@ -219,6 +219,7 @@ export class AgentEngine {
     });
     const memoryBlock = this.storage ? this.storage.buildMemoryPromptBlock() : '';
     const mcpBlock = this.tools?.mcp ? this.tools.mcp.buildPromptBlock() : '';
+    const externalApiBlock = this.tools?.externalApis ? this.tools.externalApis.buildPromptBlock() : '';
     const prompt = buildSystemPrompt({
       protocol: this.activeProtocol,
       mode: this.mode,
@@ -227,6 +228,7 @@ export class AgentEngine {
       personaPrompt: this.persona?.prompt || '',
       memoryBlock,
       mcpBlock,
+      externalApiBlock,
     });
     this.context.setSystemPrompt(prompt);
     this.context.setNumCtx(this.numCtx);
@@ -434,7 +436,7 @@ export class AgentEngine {
           (Array.isArray(m.tool_calls) && m.tool_calls.length > 0) ||
           (m.role === 'assistant' &&
             typeof m.content === 'string' &&
-            /<(?:write_file|edit_file|read_file|run_command|browser|github|mcp|memory|create_folder)\b/.test(m.content))
+            /<(?:write_file|edit_file|read_file|run_command|browser|github|mcp|memory|http_api|create_folder)\b/.test(m.content))
       );
       const rawMessages = this.context.buildMessages();
       // KV-Cache-Aware Casual Fast-Path:
