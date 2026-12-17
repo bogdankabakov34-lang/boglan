@@ -39,6 +39,7 @@ import { McpManager, discoverExternalMcpConfigs } from './mcp.js';
 import { CloudMeshManager, ResilientClientRouter, parseAiApiSnippet } from './cloud-mesh.js';
 import { LocalTurboEngine } from './local-turbo.js';
 import { ExternalApiManager, parseCurlCommand } from './external-apis.js';
+import { ResourceAllocator } from './resource-allocator.js';
 import { buildWebUiHtml } from './web-ui.js';
 
 const MAX_JSON_BODY = 75 * 1024 * 1024; // 75 MB (~50 MB file in base64)
@@ -233,10 +234,11 @@ export async function startWebServer({
   port = 3456,
   lan = false,
   bindHost = null,
-  version = '1.8.0',
+  version = '1.10.0',
   turbo = false,
   cloudMesh = null,
   localTurbo = null,
+  resourceAllocator = null,
   enableHealthMonitor = null,
   browser = null,
   imageGen = null,
@@ -275,6 +277,13 @@ export async function startWebServer({
     new LocalTurboEngine({
       configPath: storageDir ? path.join(storageDir, 'local-turbo.json') : null,
     });
+  const resourceAlloc =
+    resourceAllocator ||
+    new ResourceAllocator({
+      storageDir: storageDir || null,
+      telemetry,
+    });
+  turboMgr.setResourceAllocator(resourceAlloc);
   if (turbo) {
     cloudMgr.quickEnableTurbo();
   }
@@ -322,6 +331,10 @@ export async function startWebServer({
   const effectiveInitialModel = activeModel || cloudMgr.getVirtualModelInfo(null);
   const computeOptimalCtx = (modelObj) => {
     if (!modelObj || modelObj.isCloudVirtual) return 32768;
+    if (resourceAlloc.config.enabled) {
+      const cap = modelObj.maxContext > 0 ? Math.min(131072, modelObj.maxContext) : 131072;
+      return Math.max(1024, Math.min(cap, Number(resourceAlloc.config.targetNumCtx) || 4096));
+    }
     const baseCtx = calculateOptimalNumCtx(modelObj, explicitCtx);
     if (turboMgr.isEnabled()) {
       const opt = turboMgr.getOptimalOllamaOptions(
@@ -337,6 +350,12 @@ export async function startWebServer({
     (turboMgr.isEnabled() && Number(turboMgr.config.maxLocalCtx || 0) <= 2048);
   const buildWarmupOptions = (modelObj, numCtx) => {
     if (!modelObj || modelObj.isCloudVirtual) return { num_ctx: numCtx };
+    if (resourceAlloc.config.enabled) {
+      return resourceAlloc.applyToOllamaOptions(
+        { num_ctx: numCtx },
+        { modelName: modelObj.name, modelSizeBytes: modelObj.size || 0, modelMaxContext: modelObj.maxContext || 0 }
+      );
+    }
     if (turboMgr.isEnabled()) {
       return turboMgr.getOptimalOllamaOptions(
         { num_ctx: numCtx },
@@ -348,7 +367,11 @@ export async function startWebServer({
   const warmupModelConsistent = (modelObj, numCtx) => {
     if (!client || !modelObj || modelObj.isCloudVirtual) return null;
     const opts = buildWarmupOptions(modelObj, numCtx);
-    const keepAlive = turboMgr.isEnabled() ? turboMgr.config.keepAlive : '30m';
+    const keepAlive = resourceAlloc.config.enabled
+      ? resourceAlloc.config.keepAlive
+      : turboMgr.isEnabled()
+        ? turboMgr.config.keepAlive
+        : '30m';
     return client.warmupModel(modelObj.name, opts, keepAlive).catch(() => {});
   };
   const initialNumCtx = computeOptimalCtx(effectiveInitialModel);
@@ -360,7 +383,7 @@ export async function startWebServer({
   const createSession = (title = null, { id = null, createdAt = null, messages = [], history = [], personaId = null } = {}) => {
     const sid = id || `s_${crypto.randomBytes(5).toString('hex')}`;
     const num = sessionSeq++;
-    const ctx = new ContextManager({ numCtx: initialNumCtx });
+    const ctx = new ContextManager({ numCtx: initialNumCtx, ssdTier: resourceAlloc.ssdTier, sessionId: sid });
     if (Array.isArray(history) && history.length > 0) {
       ctx.importHistory(history);
     }
@@ -1052,6 +1075,173 @@ export async function startWebServer({
         return;
       }
 
+      // ===================== 3-TIER RESOURCE ALLOCATOR (VRAM / RAM / SSD + CONTEXT EXPANDER) =====================
+      if (req.method === 'GET' && pathname === '/api/resources/status') {
+        const status = await resourceAlloc.getStatus({
+          modelName: activeModel?.name || '',
+          modelSizeBytes: activeModel?.size || 0,
+          modelMaxContext: activeModel?.maxContext || 0,
+          sessionId: activeSession?.id || 'default',
+        });
+        sendJson(res, 200, { ok: true, resources: status, numCtx: agent.numCtx });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/resources/plan') {
+        const body = await readJsonBody(req);
+        const plan = await resourceAlloc.computePlan({
+          configPatch: body.config || body || {},
+          modelName: body.modelName || activeModel?.name || '',
+          modelSizeBytes: Number(body.modelSizeBytes) || activeModel?.size || 0,
+          modelMaxContext: Number(body.modelMaxContext) || activeModel?.maxContext || 0,
+        });
+        sendJson(res, 200, { ok: true, plan });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/resources/config') {
+        const body = await readJsonBody(req);
+        resourceAlloc.updateConfig(body || {});
+        // Sync KV/batch/Vulkan back to LocalTurbo so both drawers stay unified
+        turboMgr.updateConfig({
+          kvCacheType: resourceAlloc.config.kvCacheType,
+          maxLocalCtx: resourceAlloc.config.targetNumCtx,
+          numBatch: resourceAlloc.config.numBatch,
+          numThread: resourceAlloc.config.numThread,
+          numParallel: resourceAlloc.config.numParallel,
+          maxLoadedModels: resourceAlloc.config.maxLoadedModels,
+          keepAlive: resourceAlloc.config.keepAlive,
+          enableVulkan: resourceAlloc.config.enableVulkan,
+        });
+        if (activeModel && !agent.model?.isCloudVirtual) {
+          const nextCtx = computeOptimalCtx(activeModel);
+          agent.setNumCtx(nextCtx);
+          for (const s of sessions.values()) s.context.setNumCtx(nextCtx);
+        }
+        const status = await resourceAlloc.getStatus({
+          modelName: activeModel?.name || '',
+          modelSizeBytes: activeModel?.size || 0,
+          modelMaxContext: activeModel?.maxContext || 0,
+          sessionId: activeSession?.id || 'default',
+        });
+        sendJson(res, 200, {
+          ok: true,
+          resources: status,
+          numCtx: agent.numCtx,
+          contextUsage: activeSession.context.getUsageStats(),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/resources/preset') {
+        const body = await readJsonBody(req);
+        const status = await resourceAlloc.applyPreset(body.presetId || 'balanced', {
+          modelName: activeModel?.name || '',
+          modelSizeBytes: activeModel?.size || 0,
+          modelMaxContext: activeModel?.maxContext || 0,
+        });
+        turboMgr.updateConfig({
+          kvCacheType: resourceAlloc.config.kvCacheType,
+          maxLocalCtx: resourceAlloc.config.targetNumCtx,
+          numBatch: resourceAlloc.config.numBatch,
+          numThread: resourceAlloc.config.numThread,
+          numParallel: resourceAlloc.config.numParallel,
+          maxLoadedModels: resourceAlloc.config.maxLoadedModels,
+          keepAlive: resourceAlloc.config.keepAlive,
+          enableVulkan: resourceAlloc.config.enableVulkan,
+        });
+        if (activeModel && !agent.model?.isCloudVirtual) {
+          const nextCtx = computeOptimalCtx(activeModel);
+          agent.setNumCtx(nextCtx);
+          for (const s of sessions.values()) s.context.setNumCtx(nextCtx);
+        }
+        sendJson(res, 200, {
+          ok: true,
+          resources: status,
+          numCtx: agent.numCtx,
+          contextUsage: activeSession.context.getUsageStats(),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/resources/apply') {
+        const body = await readJsonBody(req);
+        try {
+          if (body.config && typeof body.config === 'object') {
+            resourceAlloc.updateConfig({ ...body.config, enabled: true });
+          } else if (!resourceAlloc.config.enabled) {
+            resourceAlloc.updateConfig({ enabled: true });
+          }
+          if (activeModel && !agent.model?.isCloudVirtual) {
+            const nextCtx = computeOptimalCtx(activeModel);
+            agent.setNumCtx(nextCtx);
+            for (const s of sessions.values()) s.context.setNumCtx(nextCtx);
+          }
+          let unloaded = null;
+          if (client && discovery.connected) {
+            unloaded = await turboMgr.unloadAllLocalModels(client).catch(() => null);
+          }
+          const applied = turboMgr.applyOllamaEnvVars({
+            persistToOs: body.persistToOs !== false,
+            scriptDir: storageDir || null,
+          });
+          let restart = null;
+          if (body.restartOllama === true) {
+            restart = await turboMgr.restartOllamaWithTurboEnv(client);
+            if (restart.online) {
+              await refreshDiscovery({ autoStart: false }).catch(() => {});
+            }
+          }
+          const status = await resourceAlloc.getStatus({
+            modelName: activeModel?.name || '',
+            modelSizeBytes: activeModel?.size || 0,
+            modelMaxContext: activeModel?.maxContext || 0,
+            sessionId: activeSession?.id || 'default',
+          });
+          sendJson(res, 200, {
+            ok: true,
+            applied,
+            unloaded,
+            restart,
+            resources: status,
+            numCtx: agent.numCtx,
+            contextUsage: activeSession.context.getUsageStats(),
+          });
+        } catch (err) {
+          sendJson(res, 500, { error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/resources/ssd-benchmark') {
+        const body = await readJsonBody(req);
+        try {
+          const bench = resourceAlloc.runSsdBenchmark({ sizeMb: Number(body.sizeMb) || 16 });
+          const status = await resourceAlloc.getStatus({
+            modelName: activeModel?.name || '',
+            modelSizeBytes: activeModel?.size || 0,
+            modelMaxContext: activeModel?.maxContext || 0,
+            sessionId: activeSession?.id || 'default',
+          });
+          sendJson(res, 200, { ok: true, benchmark: bench, resources: status });
+        } catch (err) {
+          sendJson(res, 500, { error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/resources/ssd-clear') {
+        const cleared = resourceAlloc.ssdTier.clearAll();
+        const status = await resourceAlloc.getStatus({
+          modelName: activeModel?.name || '',
+          modelSizeBytes: activeModel?.size || 0,
+          modelMaxContext: activeModel?.maxContext || 0,
+          sessionId: activeSession?.id || 'default',
+        });
+        sendJson(res, 200, { ok: true, cleared, resources: status, contextUsage: activeSession.context.getUsageStats() });
+        return;
+      }
+
       // GET /api/imagegen/file/:id — serve generated PNG safely
       if (req.method === 'GET' && pathname.startsWith('/api/imagegen/file/')) {
         const imgId = decodeURIComponent(pathname.slice('/api/imagegen/file/'.length));
@@ -1735,6 +1925,12 @@ export async function startWebServer({
           mcp: mcpMgr.getStatus(),
           cloud: cloudMgr.getStatus(),
           externalApis: extApiMgr.getStatus(),
+          resources: await resourceAlloc.getStatus({
+            modelName: activeModel?.name || '',
+            modelSizeBytes: activeModel?.size || 0,
+            modelMaxContext: activeModel?.maxContext || 0,
+            sessionId: activeSession?.id || 'default',
+          }),
           localTurbo: turboMgr.getStatus({
             currentModelName: activeModel?.name || '',
             currentModelSizeBytes: activeModel?.size || 0,

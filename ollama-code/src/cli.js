@@ -23,6 +23,7 @@ import { McpManager } from './mcp.js';
 import { CLOUD_MODES, FREE_PROVIDER_PRESETS, CloudMeshManager, ResilientClientRouter, parseAiApiSnippet } from './cloud-mesh.js';
 import { LocalTurboEngine, RECOMMENDED_8GB_10B_MODELS } from './local-turbo.js';
 import { ExternalApiManager } from './external-apis.js';
+import { ResourceAllocator } from './resource-allocator.js';
 import { openInBrowser, startWebServer } from './web-server.js';
 import {
   LinePrompt,
@@ -47,7 +48,7 @@ import {
   setTheme,
 } from './ui.js';
 
-const VERSION = '1.9.0';
+const VERSION = '1.10.0';
 
 const SLASH_COMMANDS = [
   '/help',
@@ -846,6 +847,9 @@ export async function runCli(argv = process.argv.slice(2)) {
   let activeModel = initialModel;
   const cloudMesh = new CloudMeshManager();
   const localTurbo = new LocalTurboEngine();
+  const sysTelemetry = new SystemTelemetry();
+  const resourceAlloc = new ResourceAllocator({ telemetry: sysTelemetry });
+  localTurbo.setResourceAllocator(resourceAlloc);
   if (opts.turbo) cloudMesh.quickEnableTurbo();
   const routerClient = new ResilientClientRouter({
     cloudMesh,
@@ -859,9 +863,11 @@ export async function runCli(argv = process.argv.slice(2)) {
     },
   });
 
-  const context = new ContextManager({ numCtx: initialCtx });
+  const effectiveInitialCtx = resourceAlloc.config.enabled
+    ? resourceAlloc.config.targetNumCtx
+    : initialCtx;
+  const context = new ContextManager({ numCtx: effectiveInitialCtx, ssdTier: resourceAlloc.ssdTier, sessionId: 'cli' });
   const appStorage = new AppStorage();
-  const sysTelemetry = new SystemTelemetry();
   tools.storage = appStorage;
   const effectiveModel = activeModel || cloudMesh.getVirtualModelInfo(null);
   const agent = new AgentEngine({
@@ -941,6 +947,63 @@ export async function runCli(argv = process.argv.slice(2)) {
         if (cmd === '/exit' || cmd === '/quit' || cmd === '/q') {
           console.log(paint.gray('До встречи!'));
           break;
+        }
+
+        if (cmd === '/resources' || cmd === '/ram' || cmd === '/vram') {
+          const parts = (argStr || '').trim().split(/\s+/).filter(Boolean);
+          const sub = (parts[0] || 'status').toLowerCase();
+          if (sub === 'preset' && parts[1]) {
+            const st = await resourceAlloc.applyPreset(parts[1], {
+              modelName: activeModel?.name || '',
+              modelSizeBytes: activeModel?.size || 0,
+            });
+            agent.setNumCtx(st.config.targetNumCtx);
+            console.log(paint.green(`  ✓ Пресет «${parts[1]}» применён! Контекст: ${st.config.targetNumCtx} ток. (${st.plan.performance.modeSummary})`));
+            continue;
+          }
+          if (sub === 'ctx' && parts[1]) {
+            const val = Number(parts[1]);
+            if (Number.isFinite(val) && val >= 1024) {
+              resourceAlloc.updateConfig({ targetNumCtx: val, enabled: true });
+              agent.setNumCtx(resourceAlloc.config.targetNumCtx);
+              console.log(paint.green(`  ✓ Контекст обновлён: num_ctx = ${resourceAlloc.config.targetNumCtx} ток.`));
+            }
+            continue;
+          }
+          if (sub === 'vram' && parts[1]) {
+            resourceAlloc.updateConfig({ vramBudgetPct: Number(parts[1]), enabled: true });
+            console.log(paint.green(`  ✓ Бюджет VRAM установлен: ${resourceAlloc.config.vramBudgetPct}%`));
+            continue;
+          }
+          if (sub === 'ram' && parts[1]) {
+            resourceAlloc.updateConfig({ ramBudgetPct: Number(parts[1]), enabled: true });
+            console.log(paint.green(`  ✓ Бюджет RAM установлен: ${resourceAlloc.config.ramBudgetPct}%`));
+            continue;
+          }
+          if (sub === 'ssd' && parts[1]) {
+            resourceAlloc.updateConfig({ ssdBudgetGb: Number(parts[1]), enabled: true });
+            console.log(paint.green(`  ✓ Бюджет SSD установлен: ${resourceAlloc.config.ssdBudgetGb} ГБ`));
+            continue;
+          }
+          if (sub === 'bench') {
+            const b = resourceAlloc.runSsdBenchmark({ sizeMb: 16 });
+            console.log(paint.green(`  💿 SSD (${b.tier}): чтение ${b.readMbSec} МБ/с · запись ${b.writeMbSec} МБ/с`));
+            continue;
+          }
+          const st = await resourceAlloc.getStatus({
+            modelName: activeModel?.name || '',
+            modelSizeBytes: activeModel?.size || 0,
+            sessionId: 'cli',
+          });
+          const p = st.plan;
+          console.log(paint.cyan(`\n  🎛️ Распределение VRAM / RAM / SSD (${p.model.name} · ${p.model.weightsGb} ГБ):`));
+          console.log(`    • Режим: ${p.performance.modeSummary} (~${p.performance.estimatedTokPerSec} ток/с)`);
+          console.log(`    • 🟣 VRAM: ${p.tiers.vram.layers}/${p.model.totalLayers} слоёв (${p.tiers.vram.usedGb}/${p.tiers.vram.budgetGb} ГБ)`);
+          console.log(`    • 🟢 RAM:  ${p.tiers.ram.layers}/${p.model.totalLayers} слоёв (${p.tiers.ram.usedGb}/${p.tiers.ram.budgetGb} ГБ)`);
+          console.log(`    • 🟠 SSD:  ${p.tiers.ssd.layers} слоёв mmap (${p.tiers.ssd.weightsSpillGb} ГБ) · архив контекста ${st.ssdContext.session.chunks} фрагм. (${st.ssdContext.session.tokens} ток.)`);
+          console.log(`    • 📏 Контекст: ${p.context.targetNumCtx} ток. (макс. безопасно: ${p.context.maxSafeNumCtx}, с SSD: ${p.context.effectiveContextTokens} ток., KV=${p.context.kvCacheType})`);
+          console.log(paint.gray('\n  Команды: /resources preset <balanced|max_speed|max_context|eco_background|giant_model_overflow> | /resources ctx <N> | /resources vram <%> | /resources ram <%> | /resources ssd <GB> | /resources bench\n'));
+          continue;
         }
 
         if (cmd === '/api') {

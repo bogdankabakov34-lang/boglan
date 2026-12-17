@@ -4596,7 +4596,19 @@ export class ResilientClientRouter {
           onFailover: (ev) => this._emitFailover(ev),
         });
       }
-      const res = await localClient.chatStream(params);
+      const alloc = this.localTurbo?.resourceAllocator;
+      const effectiveParams =
+        alloc && alloc.config?.enabled
+          ? {
+              ...params,
+              options: alloc.applyToOllamaOptions(params.options || {}, {
+                modelName: params.model,
+                modelSizeBytes: localModelSize,
+              }),
+              keepAlive: alloc.config.keepAlive || params.keepAlive,
+            }
+          : params;
+      const res = await localClient.chatStream(effectiveParams);
       if (res?.metrics) {
         res.metrics.provider = 'ollama';
         res.metrics.nodeName = 'Локальная Ollama';

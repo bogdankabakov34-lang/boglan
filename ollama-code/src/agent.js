@@ -373,7 +373,16 @@ export class AgentEngine {
       onCompacted(compactRes);
     }
 
-    this.context.appendUser(finalUserText, shouldSendImages ? payload.images : null);
+    // Recall relevant long-range turns from SSD Context Offload Tier (<2 ms) without breaking KV prefix
+    let ssdRecallBlock = '';
+    if (!isCasualTurn && typeof this.context.recallFromSsd === 'function') {
+      ssdRecallBlock = this.context.recallFromSsd(userInput, {
+        topK: 3,
+        maxChars: this.lowRam ? 900 : 1600,
+      });
+    }
+    const enrichedUserText = ssdRecallBlock ? `${finalUserText}\n\n${ssdRecallBlock}` : finalUserText;
+    this.context.appendUser(enrichedUserText, shouldSendImages ? payload.images : null);
 
     const lastCallSignatures = new Set();
     let totalEvalCount = 0;

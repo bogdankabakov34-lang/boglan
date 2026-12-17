@@ -487,9 +487,10 @@ export function getDistributedAccelerationGuides() {
 }
 
 export class LocalTurboEngine {
-  constructor({ configPath = null, hwOverride = null } = {}) {
+  constructor({ configPath = null, hwOverride = null, resourceAllocator = null } = {}) {
     this.configPath = configPath || path.join(os.homedir(), '.ollamacode', 'local-turbo.json');
     this._hwOverride = hwOverride || null;
+    this.resourceAllocator = resourceAllocator || null;
     this.hw = detectHardwareProfile(this._hwOverride);
     this.config = this._loadConfig();
     this.stats = {
@@ -505,6 +506,10 @@ export class LocalTurboEngine {
       lastEnvAppliedAt: null,
     };
     this._lastLoadedModelName = null;
+  }
+
+  setResourceAllocator(alloc) {
+    this.resourceAllocator = alloc || null;
   }
 
   refreshHardware() {
@@ -681,7 +686,16 @@ export class LocalTurboEngine {
   /**
    * Compute optimal Ollama runtime options merged into every local /api/chat request.
    */
-  getOptimalOllamaOptions(baseOptions = {}, { modelName = '', modelSizeBytes = 0 } = {}) {
+  getOptimalOllamaOptions(baseOptions = {}, { modelName = '', modelSizeBytes = 0, modelMaxContext = 0 } = {}) {
+    // If user explicitly enabled the 3-tier VRAM/RAM/SSD Resource Allocator, honour its exact GPU layers,
+    // expanded context window, mmap/mlock, and batch/thread split!
+    if (this.resourceAllocator && this.resourceAllocator.config?.enabled) {
+      return this.resourceAllocator.applyToOllamaOptions(baseOptions, {
+        modelName,
+        modelSizeBytes,
+        modelMaxContext,
+      });
+    }
     if (!this.config.enabled) return { ...(baseOptions || {}) };
     const out = { ...(baseOptions || {}) };
     const requestedCtx = Number(out.num_ctx) || 8192;
@@ -710,6 +724,9 @@ export class LocalTurboEngine {
   }
 
   getRecommendedEnv() {
+    if (this.resourceAllocator && this.resourceAllocator.config?.enabled) {
+      return this.resourceAllocator.getRecommendedEnv();
+    }
     return buildOllamaTurboEnv({
       hw: this.hw,
       kvCacheType: this.config.kvCacheType,

@@ -5442,6 +5442,272 @@ describe('27. v1.9.0 Universal Third-Party API Hub (AI Protocols, Custom Auth, c
   });
 });
 
+// =========================================================================
+// 28. v1.10.0 3-Tier Resource Allocator (VRAM / RAM / SSD) & Context Expander
+// =========================================================================
+describe('28. v1.10.0 3-Tier Resource Allocator (VRAM / RAM / SSD) & Context Expander', () => {
+  it('computes accurate VRAM/RAM/SSD layer splits, q4_0 context expansion, AMD Vulkan unified guard & manual num_gpu', async () => {
+    const ra = await import('../src/resource-allocator.js');
+    const { detectHardwareProfile } = await import('../src/local-turbo.js');
+
+    const nvmeDrive = [{ mount: 'C:\\', label: 'Диск C:', kind: 'NVMe SSD', totalGb: 512, freeGb: 180, estReadMbSec: 3400 }];
+
+    // 1. 8 GB NVIDIA RTX + 16 GB RAM + 7B Q4 (~4.2 GB): 100% fits in VRAM!
+    const hwGpu = detectHardwareProfile({
+      platform: 'win32',
+      cpuModel: 'AMD Ryzen 5 5600X',
+      logicalCores: 12,
+      physicalCores: 6,
+      totalRamBytes: 16 * 1024 ** 3,
+      freeRamBytes: 11 * 1024 ** 3,
+      gpuName: 'NVIDIA GeForce RTX 4060',
+      gpuVendor: 'nvidia',
+      vramGb: 8,
+    });
+    const planQ4 = ra.computeAllocationPlan({
+      hw: hwGpu,
+      gpus: [{ index: 0, name: 'NVIDIA GeForce RTX 4060', vendor: 'nvidia', integrated: false, vramTotalMb: 8192 }],
+      drives: nvmeDrive,
+      config: { vramBudgetPct: 85, ramBudgetPct: 75, kvCacheType: 'q4_0', numParallel: 1, targetNumCtx: 16384, ssdBudgetGb: 10 },
+      modelName: 'qwen2.5-coder:7b',
+      modelSizeBytes: Math.round(4.2 * 1024 ** 3),
+    });
+    assert.equal(planQ4.tiers.vram.layers, 32);
+    assert.equal(planQ4.tiers.ssd.layers, 0);
+    assert.equal(planQ4.ollamaOptions.num_gpu, 999);
+    assert.equal(planQ4.ollamaEnv.OLLAMA_KV_CACHE_TYPE, 'q4_0');
+    assert.equal(planQ4.ollamaEnv.OLLAMA_FLASH_ATTENTION, '1');
+    assert.ok(planQ4.context.effectiveContextTokens > 100000, 'SSD context tier expands effective context beyond 100K tokens');
+
+    const planF16 = ra.computeAllocationPlan({
+      hw: hwGpu,
+      gpus: [{ index: 0, name: 'NVIDIA GeForce RTX 4060', vendor: 'nvidia', integrated: false, vramTotalMb: 8192 }],
+      drives: nvmeDrive,
+      config: { vramBudgetPct: 85, ramBudgetPct: 75, kvCacheType: 'f16', numParallel: 1, targetNumCtx: 16384, ssdBudgetGb: 10 },
+      modelName: 'qwen2.5-coder:7b',
+      modelSizeBytes: Math.round(4.2 * 1024 ** 3),
+    });
+    assert.ok(
+      planQ4.context.kvCacheGb < planF16.context.kvCacheGb * 0.35,
+      `q4_0 KV cache (${planQ4.context.kvCacheGb} GB) must be >3x smaller than f16 (${planF16.context.kvCacheGb} GB)`
+    );
+
+    // 2. Hybrid 4 GB VRAM + 16 GB RAM + 12B model (7.2 GB) -> exact partial GPU layer split + RAM!
+    const planHybrid = ra.computeAllocationPlan({
+      hw: hwGpu,
+      gpus: [{ index: 0, name: 'NVIDIA GTX 1650', vendor: 'nvidia', integrated: false, vramTotalMb: 4096 }],
+      drives: nvmeDrive,
+      config: { vramBudgetPct: 85, ramBudgetPct: 75, kvCacheType: 'q4_0', targetNumCtx: 8192 },
+      modelName: 'mistral-nemo:12b',
+      modelSizeBytes: Math.round(7.2 * 1024 ** 3),
+    });
+    assert.ok(planHybrid.tiers.vram.layers > 0 && planHybrid.tiers.vram.layers < 40);
+    assert.ok(planHybrid.tiers.ram.layers > 0);
+    assert.equal(planHybrid.tiers.ssd.layers, 0);
+    assert.equal(planHybrid.ollamaOptions.num_gpu, planHybrid.tiers.vram.layers);
+
+    // 3. Manual GPU layers override
+    const planManual = ra.computeAllocationPlan({
+      hw: hwGpu,
+      gpus: [{ index: 0, name: 'NVIDIA RTX 4060', vendor: 'nvidia', integrated: false, vramTotalMb: 8192 }],
+      drives: nvmeDrive,
+      config: { vramBudgetPct: 85, gpuLayersMode: 'manual', manualGpuLayers: 18, kvCacheType: 'q4_0', targetNumCtx: 8192 },
+      modelName: 'qwen2.5-coder:7b',
+      modelSizeBytes: Math.round(4.2 * 1024 ** 3),
+    });
+    assert.equal(planManual.tiers.vram.layers, 18);
+    assert.equal(planManual.ollamaOptions.num_gpu, 18);
+
+    // 4. 8 GB RAM Ryzen 5 7430U + Giant 27B model (14 GB) -> 3-tier overflow to SSD mmap (no mlock freeze!)
+    const hw8gb = detectHardwareProfile({
+      platform: 'win32',
+      cpuModel: 'AMD Ryzen 5 7430U with Radeon Graphics',
+      logicalCores: 12,
+      physicalCores: 6,
+      totalRamBytes: 8 * 1024 ** 3,
+      freeRamBytes: 4.5 * 1024 ** 3,
+    });
+    const planGiant = ra.computeAllocationPlan({
+      hw: hw8gb,
+      gpus: [],
+      drives: nvmeDrive,
+      config: { enableVulkan: true, vramBudgetPct: 80, ramBudgetPct: 85, useMmap: true, useMlock: true, kvCacheType: 'q4_0', targetNumCtx: 4096 },
+      modelName: 'gemma3:27b-q3_K_M',
+      modelSizeBytes: Math.round(14 * 1024 ** 3),
+    });
+    assert.ok(planGiant.tiers.ssd.layers > 0 && planGiant.tiers.ssd.weightsSpillGb > 5);
+    assert.equal(planGiant.ollamaOptions.use_mmap, true);
+    assert.equal(planGiant.ollamaOptions.use_mlock, false, 'Must automatically disable mlock when model spills to SSD');
+    assert.equal(planGiant.ollamaEnv.OLLAMA_VULKAN, '1');
+    assert.ok(planGiant.tiers.vram.isUnified, 'AMD APU Vulkan must track unified memory so VRAM+RAM is not double-counted');
+    assert.ok(planGiant.tiers.vram.budgetGb + planGiant.tiers.ram.budgetGb <= hw8gb.totalRamGb);
+  });
+
+  it('archives evicted turns to SsdContextTier on compaction & recalls them inside AgentEngine without breaking KV prefix', async () => {
+    const { SsdContextTier } = await import('../src/resource-allocator.js');
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-ssd-ctx-'));
+    try {
+      const ssdTier = new SsdContextTier({ baseDir: path.join(tmp, 'ctx-tier'), maxBudgetGb: 1 });
+      const ctx = new ContextManager({ numCtx: 2048, ssdTier, sessionId: 'sess_long' });
+
+      // Populate early turns referencing a specific secret module name, then push newer turns so compaction evicts them
+      ctx.appendUser('Проверь файл src/quantum_hyper_router.ts — там порт 9443 и алгоритм HyperWave.');
+      ctx.appendAssistant('Я проверил src/quantum_hyper_router.ts: сервер слушает порт 9443 и использует протокол HyperWave v2.');
+      for (let i = 0; i < 8; i++) {
+        ctx.appendUser(`Обычный промежуточный вопрос номер ${i} про оформление кнопок интерфейса.`);
+        ctx.appendAssistant(`Ответ по кнопкам интерфейса номер ${i}: цвета и отступы настроены.`);
+      }
+
+      const comp = ctx.compact(4);
+      assert.equal(comp.compacted, true);
+      assert.ok(comp.ssdArchived >= 2, `Expected evicted turns archived to SSD, got ${comp.ssdArchived}`);
+
+      const stats = ctx.getUsageStats();
+      assert.ok(stats.ssdArchivedChunks >= 2);
+      assert.ok(stats.ssdArchivedTokens > 20);
+      assert.ok(stats.effectiveTokens > stats.estimated);
+
+      // AgentEngine automatically recalls relevant SSD chunk on follow-up question, keeping system prompt static
+      const captured = [];
+      const fakeClient = {
+        async chatStream(params) {
+          captured.push(params.messages);
+          params.onToken?.('Порт 9443.');
+          return { content: 'Порт 9443.', thinking: '', toolCalls: [], metrics: { evalCount: 4, tokPerSec: 20, ttftMs: 50 } };
+        },
+      };
+      const perms = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.FULL_COMPUTER });
+      const tools = new ToolExecutor({ permissions: perms, undo: new UndoManager() });
+      const agent = new AgentEngine({
+        client: fakeClient,
+        permissions: perms,
+        tools,
+        context: ctx,
+        model: { name: 'qwen2.5-coder:7b', paramsB: 7, supportsTools: true },
+        mode: 'agent',
+        requestedProtocol: 'tag',
+        numCtx: 2048,
+      });
+
+      await agent.runTurn('Какой порт был в quantum_hyper_router.ts и что за алгоритм HyperWave?', { onText: () => {} });
+      const lastUserMsg = captured[0][captured[0].length - 1];
+      assert.ok(lastUserMsg.content.includes('[Из SSD-архива предыдущего контекста'), 'Should inject recalled SSD archive snippet');
+      assert.ok(lastUserMsg.content.includes('9443'), 'Recalled SSD snippet must restore evicted port 9443 fact');
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('integrates with LocalTurboEngine, runs SSD speed benchmark, serves /api/resources/* routes & passes Web UI v1.10.0 audit', async () => {
+    const { ResourceAllocator } = await import('../src/resource-allocator.js');
+    const { LocalTurboEngine } = await import('../src/local-turbo.js');
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-res-web-'));
+    try {
+      const alloc = new ResourceAllocator({
+        storageDir: tmp,
+        hwOverride: {
+          platform: 'win32',
+          cpuModel: 'AMD Ryzen 5 7430U with Radeon Graphics',
+          logicalCores: 12,
+          physicalCores: 6,
+          totalRamBytes: 16 * 1024 ** 3,
+          freeRamBytes: 10 * 1024 ** 3,
+          gpuName: 'NVIDIA RTX 4060',
+          gpuVendor: 'nvidia',
+          vramGb: 8,
+        },
+        gpusOverride: [{ index: 0, name: 'NVIDIA RTX 4060', vendor: 'nvidia', integrated: false, vramTotalMb: 8192 }],
+      });
+      const turbo = new LocalTurboEngine({ configPath: path.join(tmp, 'turbo.json'), resourceAllocator: alloc });
+
+      // When enabled, LocalTurboEngine delegates Ollama options & env to ResourceAllocator
+      alloc.updateConfig({ enabled: true, targetNumCtx: 16384, kvCacheType: 'q4_0', gpuLayersMode: 'manual', manualGpuLayers: 24 });
+      const opts = turbo.getOptimalOllamaOptions({}, { modelName: 'qwen2.5-coder:7b', modelSizeBytes: Math.round(4.2 * 1024 ** 3) });
+      assert.equal(opts.num_ctx, 16384);
+      assert.equal(opts.num_gpu, 24);
+      assert.equal(opts.use_mmap, true);
+      assert.equal(turbo.getRecommendedEnv().OLLAMA_KV_CACHE_TYPE, 'q4_0');
+      assert.ok(Number(turbo.getRecommendedEnv().OLLAMA_GPU_OVERHEAD) > 0);
+
+      // Web Server /api/resources/* full route verification
+      const web = await startWebServer({
+        workspaceDir: tmp,
+        explicitHost: 'http://127.0.0.1:1',
+        permMode: PERMISSION_MODES.FULL_COMPUTER,
+        port: 0,
+        localTurbo: turbo,
+        resourceAllocator: alloc,
+        storageDir: path.join(tmp, 'ws'),
+      });
+      try {
+        const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+
+        const stRes = await (await fetch(`${web.url}/api/resources/status`, { headers })).json();
+        assert.equal(stRes.ok, true);
+        assert.equal(stRes.resources.presets.length, 5);
+        assert.ok(stRes.resources.plan.tiers.vram.availableGb === 8);
+
+        const planRes = await (await fetch(`${web.url}/api/resources/plan`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ config: { targetNumCtx: 32768, kvCacheType: 'q4_0', vramBudgetPct: 90 } }),
+        })).json();
+        assert.equal(planRes.ok, true);
+        assert.equal(planRes.plan.context.targetNumCtx, 32768);
+
+        const presetRes = await (await fetch(`${web.url}/api/resources/preset`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ presetId: 'max_context' }),
+        })).json();
+        assert.equal(presetRes.ok, true);
+        assert.equal(presetRes.resources.config.presetId, 'max_context');
+        assert.ok(presetRes.resources.config.targetNumCtx >= 16384);
+
+        const benchRes = await (await fetch(`${web.url}/api/resources/ssd-benchmark`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ sizeMb: 4 }),
+        })).json();
+        assert.equal(benchRes.ok, true);
+        assert.ok(benchRes.benchmark.readMbSec > 0 && benchRes.benchmark.writeMbSec > 0);
+
+        const applyRes = await (await fetch(`${web.url}/api/resources/apply`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ persistToOs: false, restartOllama: false }),
+        })).json();
+        assert.equal(applyRes.ok, true);
+        assert.equal(applyRes.applied.env.OLLAMA_FLASH_ATTENTION, '1');
+
+        const clearRes = await (await fetch(`${web.url}/api/resources/ssd-clear`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({}),
+        })).json();
+        assert.equal(clearRes.ok, true);
+      } finally {
+        await web.close();
+      }
+
+      // Web UI v1.10.0 DOM + JS compile check
+      const html = buildWebUiHtml({ sessionToken: 't', version: '1.10.0' });
+      for (const id of [
+        'btnDrawerResources', 'drawerResources', 'resTierBar', 'resCtxSlider', 'btnResMaxSafeCtx',
+        'resVramSlider', 'resRamSlider', 'resSsdSlider', 'resKvSel', 'btnResSsdBench', 'btnResSave', 'btnResApplyRestart',
+      ]) {
+        assert.ok(html.includes(`id="${id}"`), `Missing v1.10.0 DOM ID: ${id}`);
+      }
+      const m = html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(m);
+      assert.doesNotThrow(() => new Function(m[1]));
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+
 
 
 

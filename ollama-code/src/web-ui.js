@@ -1548,6 +1548,12 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
         <span id="extApiTopLbl">API</span>
       </button>
 
+      <!-- 1-CLICK 3-TIER MEMORY ALLOCATOR (VRAM / RAM / SSD + CONTEXT EXPANDER) -->
+      <button class="tb-mcp-btn" id="btnDrawerResources" title="Распределение памяти между VRAM, RAM и SSD для ускорения ИИ и увеличения контекста">
+        <span>🎛️</span>
+        <span id="resTopLbl">Память</span>
+      </button>
+
       <!-- 1-CLICK MCP HUB PILL (PC & Apps) -->
       <button class="tb-mcp-btn" id="btnDrawerMcp" title="Быстрое подключение MCP программ и всего ПК">
         <span class="tb-mcp-dot"></span>
@@ -1829,6 +1835,10 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     <button class="btn" id="dlMonitor">
       <svg class="menu-ico" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
       <span>Монитор ПК: CPU, RAM, GPU, VRAM</span>
+    </button>
+    <button class="btn" id="dlResources">
+      <svg class="menu-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><rect x="3" y="10" width="18" height="4" rx="1"/><rect x="3" y="16" width="18" height="4" rx="1"/></svg>
+      <span>🎛️ Распределение VRAM / RAM / SSD &amp; Контекст</span>
     </button>
     <button class="btn" id="dlPull">
       <svg class="menu-ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -2898,6 +2908,195 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     <div style="font-size:11px;color:var(--text-soft)">
       Нажмите «⏏ Выгрузить», чтобы мгновенно освободить видеопамять для игр или генерации картинок.
     </div>
+    <button class="btn btn-primary" id="monOpenResourcesBtn" style="margin-top:6px;width:100%">
+      🎛️ Настроить распределение VRAM / RAM / SSD и контекст →
+    </button>
+  </div>
+</aside>
+
+<!-- RIGHT DRAWER: 3-TIER RESOURCE ALLOCATOR (VRAM / RAM / SSD + CONTEXT EXPANDER, v1.10.0) -->
+<aside class="drawer right" id="drawerResources" style="width:470px">
+  <div class="drawer-head">
+    <span style="display:inline-flex;align-items:center;gap:7px">🎛️ Память: VRAM / RAM / SSD &amp; Контекст</span>
+    <div style="display:flex;align-items:center;gap:4px">
+      <button class="btn btn-sm" id="resRefreshBtn" title="Обновить железо">↻</button>
+      <button class="tb-icon" id="closeResources">✕</button>
+    </div>
+  </div>
+  <div class="drawer-body" style="display:flex;flex-direction:column;gap:10px">
+    <!-- HERO SUMMARY + 3-COLOR LAYER/MEMORY BAR -->
+    <div class="hw-card" style="display:flex;flex-direction:column;gap:7px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+        <span style="font-size:12.5px;font-weight:700" id="resModelTitle">Распределение для модели</span>
+        <span class="pill" id="resSpeedBadge">~0 ток/с</span>
+      </div>
+      <div style="font-size:11px;color:var(--text-muted)" id="resModeSummary">Определение VRAM, RAM и SSD...</div>
+      <div style="display:flex;height:12px;border-radius:99px;overflow:hidden;background:var(--bg-soft);border:1px solid var(--border)" id="resTierBar">
+        <div id="resBarVram" style="width:0%;background:#8b5cf6;transition:width 0.2s" title="VRAM (GPU)"></div>
+        <div id="resBarRam" style="width:0%;background:#10b981;transition:width 0.2s" title="RAM (ОЗУ)"></div>
+        <div id="resBarSsd" style="width:0%;background:#f59e0b;transition:width 0.2s" title="SSD (mmap)"></div>
+      </div>
+      <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--text-muted);flex-wrap:wrap;gap:4px">
+        <span>🟣 VRAM: <strong id="resStatVram">0 слоёв</strong></span>
+        <span>🟢 RAM: <strong id="resStatRam">0 слоёв</strong></span>
+        <span>🟠 SSD: <strong id="resStatSsd">0 слоёв</strong></span>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:2px">
+        <div style="background:var(--bg-soft);border:1px solid var(--border);border-radius:8px;padding:6px 8px">
+          <div style="font-size:10px;color:var(--text-soft)">Активный контекст (num_ctx)</div>
+          <div style="font-size:13px;font-weight:700" id="resActiveCtxLbl">4 096 ток.</div>
+          <div style="font-size:10px;color:var(--success)" id="resCtxGainLbl">Макс. безопасно: 8 192</div>
+        </div>
+        <div style="background:var(--bg-soft);border:1px solid var(--border);border-radius:8px;padding:6px 8px">
+          <div style="font-size:10px;color:var(--text-soft)">Эффективный контекст (+SSD)</div>
+          <div style="font-size:13px;font-weight:700" id="resEffCtxLbl">262 144 ток.</div>
+          <div style="font-size:10px;color:var(--text-muted)" id="resKvSizeLbl">KV-кэш: 0.15 ГБ (q4_0)</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 5 ONE-CLICK PRESETS -->
+    <div style="display:flex;flex-wrap:wrap;gap:5px" id="resPresetsBar">
+      <button class="btn btn-sm" data-res-preset="balanced">⚖️ Авто-баланс</button>
+      <button class="btn btn-sm" data-res-preset="max_speed">⚡ Макс. скорость</button>
+      <button class="btn btn-sm" data-res-preset="max_context">📚 Макс. контекст</button>
+      <button class="btn btn-sm" data-res-preset="eco_background">🪶 Экономный</button>
+      <button class="btn btn-sm" data-res-preset="giant_model_overflow">🐘 Гигантская (SSD)</button>
+    </div>
+
+    <!-- CONTEXT EXPANDER & KV CACHE -->
+    <div class="hw-card" style="display:flex;flex-direction:column;gap:7px">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <span style="font-size:12px;font-weight:700">📏 Расширение контекста (num_ctx)</span>
+        <button class="btn btn-sm" id="btnResMaxSafeCtx" title="Автоматически выставить максимальный безопасный num_ctx под ваш VRAM + RAM">✨ Макс. безопасный</button>
+      </div>
+      <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-muted)">
+        <span>Целевое окно токенов</span>
+        <strong id="resCtxSliderVal">4 096 ток.</strong>
+      </div>
+      <input type="range" id="resCtxSlider" min="1024" max="65536" step="1024" value="4096" />
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+        <div>
+          <label style="font-size:10.5px;color:var(--text-soft);display:block;margin-bottom:2px">Квантование KV-кэша</label>
+          <select class="inp" id="resKvSel" style="font-size:11.5px;padding:4px 6px">
+            <option value="q4_0">q4_0 (×3.6 больше контекста!)</option>
+            <option value="q8_0">q8_0 (×1.9 контекста · баланс)</option>
+            <option value="f16">f16 (макс. точность, много RAM)</option>
+          </select>
+        </div>
+        <div>
+          <label style="font-size:10.5px;color:var(--text-soft);display:block;margin-bottom:2px">Параллельные слоты</label>
+          <select class="inp" id="resParallelSel" style="font-size:11.5px;padding:4px 6px">
+            <option value="1">1 слот (экономит ×4 RAM!)</option>
+            <option value="2">2 слота</option>
+            <option value="4">4 слота (стандарт Ollama)</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <!-- TIER 1: VRAM (GPU / iGPU) -->
+    <div class="hw-card" style="display:flex;flex-direction:column;gap:7px">
+      <div class="hw-head">
+        <span>🎮 Уровень 1 — VRAM (Видеокарта)</span>
+        <strong id="resVramVal">85%</strong>
+      </div>
+      <div style="font-size:10.5px;color:var(--text-muted)" id="resVramSub">GPU...</div>
+      <input type="range" id="resVramSlider" min="0" max="95" step="5" value="85" />
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+        <div>
+          <label style="font-size:10.5px;color:var(--text-soft);display:block;margin-bottom:2px">Слои на GPU (num_gpu)</label>
+          <select class="inp" id="resGpuLayersModeSel" style="font-size:11.5px;padding:4px 6px">
+            <option value="auto">Авто (под бюджет VRAM)</option>
+            <option value="manual">Вручную (точное число слоёв)</option>
+          </select>
+        </div>
+        <div>
+          <label style="font-size:10.5px;color:var(--text-soft);display:block;margin-bottom:2px">Резерв VRAM (МБ)</label>
+          <input class="inp" id="resVramReserveInp" type="number" min="128" max="4096" step="128" value="512" style="font-size:11.5px;padding:4px 6px" />
+        </div>
+      </div>
+      <div id="resManualLayersWrap" style="display:none;align-items:center;gap:8px">
+        <span style="font-size:11px;color:var(--text-muted)">Слоёв в VRAM: <strong id="resManualLayersVal">32</strong></span>
+        <input type="range" id="resManualLayersInp" min="0" max="80" step="1" value="32" style="flex:1" />
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+        <select class="inp" id="resMainGpuSel" style="font-size:11px;padding:3px 6px;flex:1;min-width:140px"></select>
+        <label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;cursor:pointer">
+          <input type="checkbox" id="resVulkanChk" /> Vulkan iGPU (AMD/Intel)
+        </label>
+      </div>
+    </div>
+
+    <!-- TIER 2: RAM -->
+    <div class="hw-card" style="display:flex;flex-direction:column;gap:7px">
+      <div class="hw-head">
+        <span>🧠 Уровень 2 — RAM (Оперативная память)</span>
+        <strong id="resRamVal">75%</strong>
+      </div>
+      <div style="font-size:10.5px;color:var(--text-muted)" id="resRamSub">RAM...</div>
+      <input type="range" id="resRamSlider" min="25" max="95" step="5" value="75" />
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px">
+        <div>
+          <label style="font-size:10.5px;color:var(--text-soft);display:block;margin-bottom:2px">Резерв ОС (ГБ)</label>
+          <input class="inp" id="resOsReserveInp" type="number" min="0.8" max="8" step="0.2" value="2.0" style="font-size:11.5px;padding:4px 6px" />
+        </div>
+        <div>
+          <label style="font-size:10.5px;color:var(--text-soft);display:block;margin-bottom:2px">Batch (prefill)</label>
+          <select class="inp" id="resBatchSel" style="font-size:11.5px;padding:4px 6px">
+            <option value="128">128 (эконом)</option>
+            <option value="256">256 (8 GB)</option>
+            <option value="512">512 (быстро)</option>
+            <option value="1024">1024 (GPU)</option>
+          </select>
+        </div>
+        <div>
+          <label style="font-size:10.5px;color:var(--text-soft);display:block;margin-bottom:2px">Потоки CPU</label>
+          <input class="inp" id="resThreadInp" type="number" min="1" max="64" value="6" style="font-size:11.5px;padding:4px 6px" />
+        </div>
+      </div>
+      <label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;cursor:pointer">
+        <input type="checkbox" id="resMlockChk" /> Закрепить веса в RAM (use_mlock — только при большом запасе RAM)
+      </label>
+    </div>
+
+    <!-- TIER 3: SSD (MMAP + EXTENDED CONTEXT ARCHIVE) -->
+    <div class="hw-card" style="display:flex;flex-direction:column;gap:7px">
+      <div class="hw-head">
+        <span>💿 Уровень 3 — SSD (NVMe/SATA + Архив контекста)</span>
+        <strong id="resSsdVal">8 ГБ</strong>
+      </div>
+      <div style="font-size:10.5px;color:var(--text-muted)" id="resSsdSub">SSD...</div>
+      <input type="range" id="resSsdSlider" min="1" max="64" step="1" value="8" />
+      <div style="display:flex;gap:6px;align-items:center">
+        <select class="inp" id="resDriveSel" style="font-size:11px;padding:4px 6px;flex:1"></select>
+        <button class="btn btn-sm" id="btnResSsdBench" title="Быстрый замер скорости чтения/записи SSD (16 МБ)">⏱️ Тест SSD</button>
+      </div>
+      <input class="inp" id="resSsdDirInp" placeholder="Папка SSD-кэша контекста (~/.ollamacode/ssd-tier)" style="font-size:11px;padding:4px 7px" />
+      <input class="inp" id="resSsdModelsDirInp" placeholder="Опционально: папка моделей OLLAMA_MODELS на быстром NVMe (напр. D:\\OllamaModels)" style="font-size:11px;padding:4px 7px" />
+      <div style="display:flex;flex-direction:column;gap:4px">
+        <label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;cursor:pointer">
+          <input type="checkbox" id="resMmapChk" checked /> Использовать SSD mmap (use_mmap — мгновенная подгрузка слоёв с диска)
+        </label>
+        <label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;cursor:pointer">
+          <input type="checkbox" id="resSsdCtxChk" checked /> 📚 SSD-расширение контекста (выгружать старые ходы на SSD и мгновенно находить их)
+        </label>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:var(--text-soft)">
+        <span id="resSsdStats">Архив SSD: 0 фрагм. (0 ток.)</span>
+        <button class="btn btn-sm" id="btnResSsdClear" style="padding:2px 7px;font-size:10.5px">🧹 Очистить архив</button>
+      </div>
+    </div>
+
+    <!-- ADVICE / WARNINGS -->
+    <div id="resAdviceBox" style="display:none;font-size:11px;line-height:1.45;padding:8px 10px;border-radius:8px;background:var(--bg-soft);border:1px solid var(--border);white-space:pre-line"></div>
+
+    <!-- ACTION BUTTONS -->
+    <div style="display:flex;gap:6px">
+      <button class="btn btn-primary" id="btnResSave" style="flex:1">💾 Сохранить и расширить контекст</button>
+      <button class="btn" id="btnResApplyRestart" title="Применить переменные VRAM/KV/SSD в Ollama и перезапустить сервер">🚀 Применить в Ollama</button>
+    </div>
+    <div id="resMsg" style="display:none;font-size:11px;padding:7px 9px;border-radius:8px;background:var(--bg-soft);border:1px solid var(--border);white-space:pre-wrap"></div>
   </div>
 </aside>
 
@@ -3813,6 +4012,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     document.getElementById('drawerVoice').classList.remove('open');
     document.getElementById('drawerStudio').classList.remove('open');
     document.getElementById('drawerMonitor').classList.remove('open');
+    document.getElementById('drawerResources').classList.remove('open');
     document.getElementById('drawerMcp').classList.remove('open');
     document.getElementById('drawerCloud').classList.remove('open');
     document.getElementById('drawerBackdrop').classList.remove('show');
@@ -3823,6 +4023,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     document.getElementById('btnDrawerGithub').classList.remove('active');
     document.getElementById('btnDrawerStudio').classList.remove('active');
     document.getElementById('btnDrawerMonitor').classList.remove('active');
+    document.getElementById('btnDrawerResources').classList.remove('active');
     document.getElementById('btnDrawerMcp').classList.remove('active');
     document.getElementById('btnDrawerCloud').classList.remove('active');
     const apiBtn = document.getElementById('btnDrawerThirdPartyApi');
@@ -3838,6 +4039,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
   document.getElementById('closeVoice').addEventListener('click', closeDrawers);
   document.getElementById('closeStudio').addEventListener('click', closeDrawers);
   document.getElementById('closeMonitor').addEventListener('click', closeDrawers);
+  document.getElementById('closeResources').addEventListener('click', closeDrawers);
   document.getElementById('closeMcp').addEventListener('click', closeDrawers);
   document.getElementById('closeCloud').addEventListener('click', closeDrawers);
 
@@ -5306,6 +5508,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
     S.mcp = s.mcp || { servers: [], presets: [], connectedCount: 0, totalTools: 0 };
     S.cloud = s.cloud || { mode: 'local_only', strategy: 'fastest', active: false, readyCount: 0, healthyCount: 0, nodes: [], presets: [], events: [] };
     if (s.externalApis) S.externalApis = s.externalApis;
+    if (s.resources) { S.resources = s.resources; if (window.__renderResourcesUi) window.__renderResourcesUi(); }
     if (s.localTurbo) S.localTurbo = s.localTurbo;
     if (s.voice) S.voice = { ...S.voice, ...s.voice };
 
@@ -6026,6 +6229,7 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
 
   // --- Interactive / Commands & @ Context Popovers ---
   const SLASH_CMDS = [
+    { cmd: '/resources', desc: '🎛️ Распределение VRAM / RAM / SSD и расширение контекста ИИ', run: () => openResourcesDrawer() },
     { cmd: '/api', desc: '🔌 Подключить сторонний API (AI-модели, Claude/OpenAI/ProxyAPI/cURL и внешние REST API)', run: () => openCloudDrawer('apis') },
     { cmd: '/cloud', desc: '⚡ Бесперебойный Турбо-Кластер бесплатных серверов (Failover)', run: () => openCloudDrawer('nodes') },
     { cmd: '/turbo', desc: '🚀 Мгновенно включить/выключить ускорение через бесплатные серверы', run: () => quickToggleCloudTurbo() },
@@ -9841,6 +10045,313 @@ export function buildWebUiHtml({ sessionToken, version = '1.0.0' }) {
       );
     } catch (err) { showExtRestMsg('✗ ' + err.message, true); }
     finally { btn.disabled = false; }
+  });
+
+  // ===================== 3-TIER RESOURCE ALLOCATOR CONTROLLER (VRAM / RAM / SSD, v1.10.0) =====================
+  let _resPlanTimer = null;
+
+  function showResMsg(text, isErr = false) {
+    const el = document.getElementById('resMsg');
+    if (!el) return;
+    el.style.display = 'block';
+    el.style.color = isErr ? 'var(--danger)' : 'var(--text)';
+    el.textContent = text;
+  }
+
+  function collectResourcesForm() {
+    return {
+      enabled: true,
+      vramBudgetPct: Number(document.getElementById('resVramSlider').value),
+      vramReserveMb: Number(document.getElementById('resVramReserveInp').value) || 512,
+      mainGpu: Number(document.getElementById('resMainGpuSel').value) || 0,
+      gpuLayersMode: document.getElementById('resGpuLayersModeSel').value || 'auto',
+      manualGpuLayers: Number(document.getElementById('resManualLayersInp').value) || 0,
+      enableVulkan: document.getElementById('resVulkanChk').checked,
+      ramBudgetPct: Number(document.getElementById('resRamSlider').value),
+      osRamReserveGb: Number(document.getElementById('resOsReserveInp').value) || 2.0,
+      numBatch: Number(document.getElementById('resBatchSel').value) || 256,
+      numThread: Number(document.getElementById('resThreadInp').value) || 4,
+      useMlock: document.getElementById('resMlockChk').checked,
+      ssdBudgetGb: Number(document.getElementById('resSsdSlider').value) || 8,
+      ssdCacheDir: document.getElementById('resSsdDirInp').value.trim(),
+      ssdModelsDir: document.getElementById('resSsdModelsDirInp').value.trim(),
+      useMmap: document.getElementById('resMmapChk').checked,
+      ssdContextOffload: document.getElementById('resSsdCtxChk').checked,
+      kvCacheType: document.getElementById('resKvSel').value || 'q4_0',
+      numParallel: Number(document.getElementById('resParallelSel').value) || 1,
+      targetNumCtx: Number(document.getElementById('resCtxSlider').value) || 4096,
+    };
+  }
+
+  function applyPlanToResourcesPreview(plan, st = null) {
+    if (!plan) return;
+    const t = plan.tiers;
+    const ctx = plan.context;
+    const perf = plan.performance;
+
+    document.getElementById('resModelTitle').textContent =
+      (plan.model?.name || 'Модель') + ' (' + (plan.model?.weightsGb || 0) + ' ГБ · ' + (plan.model?.totalLayers || 32) + ' слоёв)';
+    document.getElementById('resSpeedBadge').textContent = '~' + (perf?.estimatedTokPerSec || 0) + ' ток/с';
+    document.getElementById('resModeSummary').textContent = perf?.modeSummary || '';
+
+    document.getElementById('resBarVram').style.width = (t.vram.layerPct || 0) + '%';
+    document.getElementById('resBarRam').style.width = (t.ram.layerPct || 0) + '%';
+    document.getElementById('resBarSsd').style.width = (t.ssd.layerPct || 0) + '%';
+
+    document.getElementById('resStatVram').textContent = t.vram.layers + ' сл. (' + t.vram.usedGb + ' / ' + t.vram.budgetGb + ' ГБ)';
+    document.getElementById('resStatRam').textContent = t.ram.layers + ' сл. (' + t.ram.usedGb + ' / ' + t.ram.budgetGb + ' ГБ)';
+    document.getElementById('resStatSsd').textContent = t.ssd.layers + ' сл. (' + t.ssd.weightsSpillGb + ' ГБ mmap)';
+
+    document.getElementById('resActiveCtxLbl').textContent = Number(ctx.targetNumCtx).toLocaleString('ru-RU') + ' ток.';
+    document.getElementById('resCtxGainLbl').textContent =
+      'Макс. безопасно: ' + Number(ctx.maxSafeNumCtx).toLocaleString('ru-RU') + ' (×' + ctx.activeContextMultiplier + ' к стоку)';
+    document.getElementById('resEffCtxLbl').textContent = Number(ctx.effectiveContextTokens).toLocaleString('ru-RU') + ' ток.';
+    document.getElementById('resKvSizeLbl').textContent = 'KV-кэш: ' + ctx.kvCacheGb + ' ГБ (' + ctx.kvCacheType + ')';
+
+    document.getElementById('resCtxSliderVal').textContent = Number(ctx.targetNumCtx).toLocaleString('ru-RU') + ' ток.';
+    document.getElementById('resVramVal').textContent = t.vram.budgetPct + '% (' + t.vram.budgetGb + ' ГБ)';
+    document.getElementById('resVramSub').textContent =
+      t.vram.label + ' · доступно ' + t.vram.availableGb + ' ГБ' + (t.vram.isUnified ? ' (общая память)' : '');
+    document.getElementById('resRamVal').textContent = t.ram.budgetPct + '% (' + t.ram.budgetGb + ' ГБ)';
+    document.getElementById('resRamSub').textContent =
+      'Всего ' + t.ram.totalGb + ' ГБ · свободно ' + t.ram.freeGb + ' ГБ · резерв ОС ' + t.ram.osReserveGb + ' ГБ';
+    document.getElementById('resSsdVal').textContent = t.ssd.budgetGb + ' ГБ';
+    document.getElementById('resSsdSub').textContent =
+      t.ssd.label + ' (' + t.ssd.kind + ') · свободно ' + t.ssd.freeGb + ' ГБ · ~' + t.ssd.readMbSec + ' МБ/с';
+
+    const topLbl = document.getElementById('resTopLbl');
+    if (topLbl) {
+      const k = Math.round((ctx.targetNumCtx || 4096) / 1024);
+      topLbl.textContent = (st?.enabled ? 'Память · ' + k + 'K' : 'Память');
+    }
+
+    const manRange = document.getElementById('resManualLayersInp');
+    if (manRange && plan.model?.totalLayers) manRange.max = String(plan.model.totalLayers);
+
+    const adv = document.getElementById('resAdviceBox');
+    const lines = [];
+    for (const w of (plan.warnings || [])) lines.push('⚠️ ' + w);
+    for (const tip of (plan.tips || [])) lines.push('💡 ' + tip);
+    if (lines.length > 0) {
+      adv.style.display = 'block';
+      adv.textContent = lines.join('\\n');
+    } else {
+      adv.style.display = 'none';
+    }
+  }
+
+  function renderResourcesUi() {
+    const st = S.resources;
+    if (!st || !st.config) return;
+    const c = st.config;
+
+    document.getElementById('resVramSlider').value = String(c.vramBudgetPct ?? 85);
+    document.getElementById('resVramReserveInp').value = String(c.vramReserveMb ?? 512);
+    document.getElementById('resGpuLayersModeSel').value = c.gpuLayersMode || 'auto';
+    document.getElementById('resManualLayersInp').value = String(c.manualGpuLayers ?? 32);
+    document.getElementById('resManualLayersVal').textContent = String(c.manualGpuLayers ?? 32);
+    document.getElementById('resManualLayersWrap').style.display = c.gpuLayersMode === 'manual' ? 'flex' : 'none';
+    document.getElementById('resVulkanChk').checked = Boolean(c.enableVulkan);
+
+    document.getElementById('resRamSlider').value = String(c.ramBudgetPct ?? 75);
+    document.getElementById('resOsReserveInp').value = String(c.osRamReserveGb ?? 2.0);
+    document.getElementById('resBatchSel').value = String(c.numBatch ?? 256);
+    document.getElementById('resThreadInp').value = String(c.numThread ?? 4);
+    document.getElementById('resMlockChk').checked = Boolean(c.useMlock);
+
+    document.getElementById('resSsdSlider').value = String(c.ssdBudgetGb ?? 8);
+    document.getElementById('resSsdDirInp').value = c.ssdCacheDir || '';
+    document.getElementById('resSsdModelsDirInp').value = c.ssdModelsDir || '';
+    document.getElementById('resMmapChk').checked = c.useMmap !== false;
+    document.getElementById('resSsdCtxChk').checked = c.ssdContextOffload !== false;
+
+    document.getElementById('resKvSel').value = c.kvCacheType || 'q4_0';
+    document.getElementById('resParallelSel').value = String(c.numParallel ?? 1);
+    document.getElementById('resCtxSlider').value = String(c.targetNumCtx ?? 4096);
+
+    // Populate GPUs
+    const gpuSel = document.getElementById('resMainGpuSel');
+    const gpus = Array.isArray(st.gpus) && st.gpus.length > 0
+      ? st.gpus
+      : [{ index: 0, name: st.hardware?.gpuName || 'CPU / Авто', vramTotalMb: Math.round((st.hardware?.vramGb || 0) * 1024) }];
+    gpuSel.innerHTML = gpus
+      .map((g, i) => '<option value="' + i + '">' + esc(g.name) + (g.vramTotalMb ? ' (' + (g.vramTotalMb / 1024).toFixed(1) + ' ГБ)' : '') + '</option>')
+      .join('');
+    gpuSel.value = String(c.mainGpu || 0);
+
+    // Populate SSD Drives
+    const drvSel = document.getElementById('resDriveSel');
+    const drives = Array.isArray(st.drives) ? st.drives : [];
+    drvSel.innerHTML = drives
+      .map((d) => '<option value="' + esc(d.mount) + '">' + esc(d.label) + ' · ' + esc(d.kind) + ' (' + d.freeGb + ' ГБ свободно)</option>')
+      .join('');
+
+    // Active preset highlight
+    document.querySelectorAll('[data-res-preset]').forEach((b) => {
+      b.classList.toggle('btn-primary', b.dataset.resPreset === c.presetId && st.enabled);
+    });
+
+    // SSD Context stats
+    const disk = st.ssdContext?.disk || {};
+    const sess = st.ssdContext?.session || {};
+    document.getElementById('resSsdStats').textContent =
+      'Архив SSD: ' + (sess.chunks || 0) + ' фрагм. в чате · всего ' + (disk.totalChunks || 0) + ' (' + (disk.totalTokens || 0) + ' ток., ' + (disk.usedMb || 0) + ' МБ)';
+
+    applyPlanToResourcesPreview(st.plan, st);
+  }
+  window.__renderResourcesUi = renderResourcesUi;
+
+  async function refreshResourcesStatus() {
+    try {
+      const r = await api('/api/resources/status');
+      if (r.resources) {
+        S.resources = r.resources;
+        renderResourcesUi();
+      }
+    } catch {}
+  }
+
+  function scheduleResourcesPreview() {
+    clearTimeout(_resPlanTimer);
+    _resPlanTimer = setTimeout(async () => {
+      try {
+        const draft = collectResourcesForm();
+        const r = await api('/api/resources/plan', { method: 'POST', body: { config: draft } });
+        if (r.plan) applyPlanToResourcesPreview(r.plan, S.resources);
+      } catch {}
+    }, 90);
+  }
+
+  function openResourcesDrawer() {
+    const isOpen = document.getElementById('drawerResources').classList.contains('open');
+    closeDrawers();
+    if (!isOpen) {
+      document.getElementById('drawerResources').classList.add('open');
+      document.getElementById('drawerBackdrop').classList.add('show');
+      document.getElementById('btnDrawerResources').classList.add('active');
+      refreshResourcesStatus();
+    }
+  }
+
+  document.getElementById('btnDrawerResources').addEventListener('click', openResourcesDrawer);
+  document.getElementById('dlResources').addEventListener('click', () => { closeDrawers(); openResourcesDrawer(); });
+  document.getElementById('monOpenResourcesBtn').addEventListener('click', () => { closeDrawers(); openResourcesDrawer(); });
+  document.getElementById('resRefreshBtn').addEventListener('click', refreshResourcesStatus);
+
+  [
+    'resVramSlider', 'resVramReserveInp', 'resMainGpuSel', 'resGpuLayersModeSel', 'resManualLayersInp', 'resVulkanChk',
+    'resRamSlider', 'resOsReserveInp', 'resBatchSel', 'resThreadInp', 'resMlockChk',
+    'resSsdSlider', 'resMmapChk', 'resSsdCtxChk', 'resKvSel', 'resParallelSel', 'resCtxSlider',
+  ].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('input', () => {
+      if (id === 'resManualLayersInp') {
+        document.getElementById('resManualLayersVal').textContent = el.value;
+      }
+      if (id === 'resGpuLayersModeSel') {
+        document.getElementById('resManualLayersWrap').style.display = el.value === 'manual' ? 'flex' : 'none';
+      }
+      scheduleResourcesPreview();
+    });
+    el.addEventListener('change', scheduleResourcesPreview);
+  });
+
+  document.getElementById('resDriveSel').addEventListener('change', (ev) => {
+    const m = ev.target.value;
+    if (!m) return;
+    const sep = m.includes('\\\\') ? '\\\\' : '/';
+    const clean = m.endsWith(sep) ? m : m + sep;
+    document.getElementById('resSsdDirInp').value = clean + 'OllamaCodeCache';
+    scheduleResourcesPreview();
+  });
+
+  document.getElementById('btnResMaxSafeCtx').addEventListener('click', async () => {
+    try {
+      const draft = collectResourcesForm();
+      const r = await api('/api/resources/plan', { method: 'POST', body: { config: draft } });
+      if (r.plan?.context?.maxSafeNumCtx) {
+        document.getElementById('resCtxSlider').value = String(r.plan.context.maxSafeNumCtx);
+        scheduleResourcesPreview();
+        showResMsg('✨ Выставлен максимальный безопасный контекст: ' + r.plan.context.maxSafeNumCtx.toLocaleString('ru-RU') + ' токенов!');
+      }
+    } catch (err) { showResMsg('✗ ' + err.message, true); }
+  });
+
+  document.querySelectorAll('[data-res-preset]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const pid = btn.dataset.resPreset;
+      try {
+        const r = await api('/api/resources/preset', { method: 'POST', body: { presetId: pid } });
+        if (r.resources) { S.resources = r.resources; renderResourcesUi(); }
+        if (r.contextUsage) { S.contextUsage = r.contextUsage; renderChrome(); }
+        showResMsg('✅ Применён пресет «' + btn.textContent.trim() + '» · Контекст: ' + (r.numCtx || '?') + ' ток.');
+      } catch (err) { showResMsg('✗ ' + err.message, true); }
+    });
+  });
+
+  document.getElementById('btnResSave').addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    try {
+      const payload = collectResourcesForm();
+      const r = await api('/api/resources/config', { method: 'POST', body: payload });
+      if (r.resources) { S.resources = r.resources; renderResourcesUi(); }
+      if (r.contextUsage) { S.contextUsage = r.contextUsage; renderChrome(); }
+      showResMsg(
+        '✅ Распределение сохранено!\\n' +
+        '• Режим: ' + (r.resources?.plan?.performance?.modeSummary || '') + '\\n' +
+        '• Активный num_ctx: ' + (r.numCtx || payload.targetNumCtx) + ' ток. (+SSD архив до ' + (r.resources?.plan?.context?.effectiveContextTokens || 0) + ' ток.)'
+      );
+    } catch (err) { showResMsg('✗ ' + err.message, true); }
+    finally { btn.disabled = false; }
+  });
+
+  document.getElementById('btnResApplyRestart').addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    showResMsg('🚀 Применяю VRAM / RAM / SSD переменные и перезапускаю Ollama...');
+    try {
+      const payload = collectResourcesForm();
+      const r = await api('/api/resources/apply', {
+        method: 'POST',
+        body: { config: payload, persistToOs: true, restartOllama: true },
+      });
+      if (r.resources) { S.resources = r.resources; renderResourcesUi(); }
+      if (r.contextUsage) { S.contextUsage = r.contextUsage; renderChrome(); }
+      const envKeys = Object.entries(r.applied?.env || {}).map(([k, v]) => k + '=' + v).join(', ');
+      showResMsg(
+        '✅ Параметры применены в Ollama!' + (r.restart?.online ? ' (сервер перезапущен и онлайн)' : '') + '\\n' +
+        '• Контекст: ' + (r.numCtx || payload.targetNumCtx) + ' ток.\\n' +
+        '• Env: ' + envKeys
+      );
+    } catch (err) { showResMsg('✗ ' + err.message, true); }
+    finally { btn.disabled = false; }
+  });
+
+  document.getElementById('btnResSsdBench').addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    showResMsg('⏱️ Замеряю реальную скорость чтения/записи SSD...');
+    try {
+      const r = await api('/api/resources/ssd-benchmark', { method: 'POST', body: { sizeMb: 16 } });
+      if (r.resources) { S.resources = r.resources; renderResourcesUi(); }
+      const b = r.benchmark || {};
+      showResMsg(
+        '💿 Скорость диска (' + (b.tier || 'SSD') + '):\\n' +
+        '• Чтение: ' + b.readMbSec + ' МБ/с · Запись: ' + b.writeMbSec + ' МБ/с\\n' +
+        '• Прогноз скорости модели обновлён с учётом реальной скорости SSD.'
+      );
+    } catch (err) { showResMsg('✗ ' + err.message, true); }
+    finally { btn.disabled = false; }
+  });
+
+  document.getElementById('btnResSsdClear').addEventListener('click', async () => {
+    try {
+      const r = await api('/api/resources/ssd-clear', { method: 'POST', body: {} });
+      if (r.resources) { S.resources = r.resources; renderResourcesUi(); }
+      showResMsg('🧹 SSD-архив контекста очищен (удалено файлов: ' + (r.cleared?.removed || 0) + ').');
+    } catch (err) { showResMsg('✗ ' + err.message, true); }
   });
 
   // Global keyboard shortcuts (Ctrl+K palette, Alt+V Jarvis HUD, Space inside Jarvis HUD)
