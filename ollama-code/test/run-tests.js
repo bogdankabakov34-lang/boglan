@@ -7,6 +7,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
 import {
@@ -36,18 +37,36 @@ import {
   chooseProtocol,
   detectActionIntent,
   extractFallbackToolCalls,
+  isCasualConversationInput,
   normalizeNativeToolCalls,
+  selectRelevantNativeTools,
 } from '../src/protocol.js';
 import { BrowserController, buildSearchUrl, normalizeUrl } from '../src/browser.js';
 import { ContextManager, estimateTokens } from '../src/context.js';
-import { AgentEngine } from '../src/agent.js';
+import { AgentEngine, StreamLoopDetector, detectTextRepetitionLoop } from '../src/agent.js';
 import {
   buildAttachmentPayload,
   getImageDimensions,
   processAttachmentBuffer,
 } from '../src/attachments.js';
 import { buildWebUiHtml } from '../src/web-ui.js';
-import { startWebServer } from '../src/web-server.js';
+import { getLocalLanAddresses, isAllowedHostHeader, startWebServer } from '../src/web-server.js';
+import { parseCliArgs } from '../src/cli.js';
+import { stripPeAuthenticode } from '../scripts/build-targets.mjs';
+import { AppStorage, exportSessionContent } from '../src/storage.js';
+import { SystemTelemetry, detectGpuVendor, isIntegratedGpuName, mergeDetectedGpus } from '../src/telemetry.js';
+import { MCP_PRESETS, McpManager, discoverExternalMcpConfigs } from '../src/mcp.js';
+import {
+  CLOUD_MODES,
+  CLOUD_STRATEGIES,
+  CloudMeshManager,
+  FREE_PROVIDER_PRESETS,
+  classifyProviderError,
+  convertOllamaMessagesToOpenAi,
+  maskApiKey,
+  parseKeyPool,
+  parseRetryAfterMs,
+} from '../src/cloud-mesh.js';
 import {
   IMAGE_GEN_MODELS,
   MODEL_CATEGORIES,
@@ -70,8 +89,13 @@ import {
 } from '../src/voice.js';
 import {
   ImageGenManager,
+  buildHardwareRecommendation,
+  buildSdCliArgs,
+  diagnoseSdError,
+  estimateResourceUsage,
   extractZipBufferToDir,
   selectSdReleaseAsset,
+  stripAnsiAndControl,
 } from '../src/image-gen.js';
 import {
   StreamingMarkdownRenderer,
@@ -978,6 +1002,7 @@ describe('Visual Desktop Web UI & SSE Backend (startWebServer)', () => {
       explicitHost: mockUrl,
       permMode: PERMISSION_MODES.FULL_COMPUTER,
       port: 0,
+      storageDir: path.join(tmp, '.oc-store'),
     });
 
     try {
@@ -1467,6 +1492,7 @@ describe('Full Browser Control (CDP WebSocket, HTTP Fallback, Protocol & Web API
       permMode: PERMISSION_MODES.FULL_COMPUTER,
       port: 0,
       browser: br,
+      storageDir: path.join(tmp, '.oc-store'),
     });
 
     try {
@@ -1768,6 +1794,7 @@ describe('Model Library (Abliterated), Local Image Gen, Context Warning & Emeral
       explicitHost: mockUrl,
       permMode: PERMISSION_MODES.FULL_COMPUTER,
       port: 0,
+      storageDir: path.join(tmp, '.oc-store'),
     });
 
     try {
@@ -2089,6 +2116,7 @@ describe('GitHub Repository Connection & Full Project Control', () => {
       permMode: PERMISSION_MODES.FULL_COMPUTER,
       port: 0,
       github: ghMgr,
+      storageDir: path.join(tmpRoot, '.oc-store'),
     });
 
     try {
@@ -2298,6 +2326,7 @@ describe('J.A.R.V.I.S. Voice Mode (Wake Word, Streaming TTS, Persona & Web API)'
       permMode: PERMISSION_MODES.FULL_COMPUTER,
       port: 0,
       voice: voiceMgr,
+      storageDir: path.join(tmp, '.oc-store'),
     });
 
     try {
@@ -2367,6 +2396,3323 @@ describe('J.A.R.V.I.S. Voice Mode (Wake Word, Streaming TTS, Persona & Web API)'
     }
   });
 });
+
+// ============================================================================
+// SUITE 15: Anti-Repetition Auto-Reset & Generated Image Deletion
+// ============================================================================
+describe('Anti-Repetition Auto-Reset for Small LLMs & Generated Image Deletion', () => {
+  it('detects char/word/phrase/line repetition loops accurately without false positives on normal code', () => {
+    // 1. Char spam
+    const cHit = detectTextRepetitionLoop('Обычный текст в начале ' + 'а'.repeat(45));
+    assert.ok(cHit && cHit.kind === 'char');
+
+    // 2. Word stutter
+    const wHit = detectTextRepetitionLoop('Начало ответа: ' + 'привет '.repeat(9));
+    assert.ok(wHit && wHit.kind === 'word');
+
+    // 3. Phrase loop
+    const pHit = detectTextRepetitionLoop('Я помогу вам решить эту задачу. '.repeat(4));
+    assert.ok(pHit && pHit.kind === 'phrase');
+
+    // 4. Identical non-trivial lines
+    const lHit = detectTextRepetitionLoop('const totalValue = calculateSum(items);\n'.repeat(5));
+    assert.ok(lHit && (lHit.kind === 'line' || lHit.kind === 'phrase'));
+
+    // 5. No false positives on normal code, markdown dividers, or closing braces
+    const normalCode = [
+      '----------------------------------------',
+      'function fib(n) {',
+      '  if (n <= 1) return n;',
+      '  let a = 0, b = 1;',
+      '  for (let i = 2; i <= n; i++) {',
+      '    const next = a + b;',
+      '    a = b;',
+      '    b = next;',
+      '  }',
+      '  return b;',
+      '}',
+      '        ',
+      '}}}}}}}}',
+    ].join('\n');
+    assert.equal(detectTextRepetitionLoop(normalCode), null);
+
+    // 6. StreamLoopDetector triggers incrementally across small chunks
+    const det = new StreamLoopDetector();
+    const chunks = 'Проверяю файл проекта. '.repeat(6).match(/.{1,7}/g);
+    let found = null;
+    for (const ch of chunks) {
+      found = det.push(ch);
+      if (found) break;
+    }
+    assert.ok(found, 'StreamLoopDetector should catch looping stream incrementally');
+  });
+
+  it('auto-resets looping AI responses with escalated repeat_penalty, clears context on 2nd loop & emits SSE loop_reset', async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-loop-reset-'));
+    let chatCallNum = 0;
+    const seenPenalties = [];
+    const seenHistoryCounts = [];
+
+    const mock = createMockOllamaServer({
+      customChatHandler: (body) => {
+        chatCallNum++;
+        seenPenalties.push(body.options?.repeat_penalty);
+        seenHistoryCounts.push(body.messages.length);
+        if (chatCallNum <= 2) {
+          // Simulate a small 3B model stuck repeating the same phrase twice in a row
+          return { content: 'Я сейчас проверю этот файл для вас. '.repeat(12) };
+        }
+        return { content: 'Чистый ответ после автосброса: всё готово!' };
+      },
+    });
+    const mockUrl = await mock.start();
+    const web = await startWebServer({
+      workspaceDir: tmp,
+      explicitHost: mockUrl,
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      port: 0,
+      storageDir: path.join(tmp, '.oc-store'),
+    });
+
+    try {
+      const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+      const st = await (await fetch(`${web.url}/api/state`, { headers })).json();
+      assert.equal(st.autoResetOnLoop, true);
+
+      const chatRes = await fetch(`${web.url}/api/chat`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          sessionId: st.activeSessionId,
+          message: 'Объясни, что такое замыкание в JS',
+        }),
+      });
+      assert.equal(chatRes.status, 200);
+      const sseText = await chatRes.text();
+
+      assert.ok(sseText.includes('event: loop_reset'), 'SSE must emit loop_reset event on text repetition');
+      assert.ok(sseText.includes('"loopResets":2'), 'Expected 2 automatic loop resets before clean reply');
+      assert.equal(chatCallNum, 3);
+      assert.ok(seenPenalties[0] < seenPenalties[1], `Penalty should rise after 1st loop: ${seenPenalties}`);
+      assert.ok(seenPenalties[1] < seenPenalties[2], `Penalty should rise further after 2nd loop: ${seenPenalties}`);
+
+      // Verify state saved ONLY the clean restarted text (not the looping garbage)
+      const stAfter = await (await fetch(`${web.url}/api/state`, { headers })).json();
+      const lastMsg = stAfter.activeMessages[stAfter.activeMessages.length - 1];
+      assert.equal(lastMsg.role, 'assistant');
+      assert.equal(lastMsg.text.includes('Чистый ответ после автосброса: всё готово!'), true);
+      assert.equal(lastMsg.text.includes('Я сейчас проверю этот файл'), false);
+
+      // Verify toggling autoResetOnLoop via POST /api/model
+      const toggled = await (await fetch(`${web.url}/api/model`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ autoResetOnLoop: false }),
+      })).json();
+      assert.equal(toggled.autoResetOnLoop, false);
+    } finally {
+      await web.close();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('deletes individual generated images, blocks path traversal, clears gallery & exposes UI delete controls', async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-img-del-'));
+    const imgGen = new ImageGenManager({ baseDir: tmp });
+    await fsp.mkdir(imgGen.outDir, { recursive: true });
+
+    const tinyPng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64'
+    );
+    for (const id of ['img-one', 'img-two', 'img-three']) {
+      await fsp.writeFile(path.join(imgGen.outDir, `${id}.png`), tinyPng);
+      await fsp.writeFile(path.join(imgGen.outDir, `${id}.json`), JSON.stringify({ id, prompt: `prompt ${id}`, ts: Date.now() }));
+    }
+
+    // 1. Path traversal guard
+    await assert.rejects(() => imgGen.deleteGeneratedImage('../secret'), /Некорректный идентификатор/);
+
+    const mock = createMockOllamaServer();
+    const mockUrl = await mock.start();
+    const web = await startWebServer({
+      workspaceDir: tmp,
+      explicitHost: mockUrl,
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      port: 0,
+      imageGen: imgGen,
+      storageDir: path.join(tmp, '.oc-store'),
+    });
+
+    try {
+      const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+
+      // 2. Web UI includes delete buttons, clear gallery, lightbox delete, loop-reset toggle & valid JS
+      const html = buildWebUiHtml({ sessionToken: 't', version: '1.0.0' });
+      assert.ok(html.includes('id="setAutoResetLoop"'));
+      assert.ok(html.includes('id="igClearBtn"'));
+      assert.ok(html.includes('id="lightboxDelBtn"'));
+      assert.ok(html.includes('data-ig-act="delete"'));
+      assert.ok(html.includes("ev === 'loop_reset'"));
+      const m = html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.doesNotThrow(() => new Function(m[1]));
+
+      // 3. Delete one image via POST /api/imagegen/delete-image
+      const del1 = await (await fetch(`${web.url}/api/imagegen/delete-image`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ id: 'img-one' }),
+      })).json();
+      assert.equal(del1.ok, true);
+      assert.equal(del1.deleted, true);
+      assert.equal(del1.imageGen.gallery.length, 2);
+      assert.equal(fs.existsSync(path.join(imgGen.outDir, 'img-one.png')), false);
+      assert.equal(fs.existsSync(path.join(imgGen.outDir, 'img-one.json')), false);
+
+      // 4. Delete second image via DELETE /api/imagegen/file/:id
+      const del2 = await (await fetch(`${web.url}/api/imagegen/file/img-two`, {
+        method: 'DELETE',
+        headers,
+      })).json();
+      assert.equal(del2.ok, true);
+      assert.equal(del2.imageGen.gallery.length, 1);
+      assert.equal(fs.existsSync(path.join(imgGen.outDir, 'img-two.png')), false);
+
+      // 5. Clear remaining gallery via POST /api/imagegen/delete-image { all: true }
+      const clr = await (await fetch(`${web.url}/api/imagegen/delete-image`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ all: true }),
+      })).json();
+      assert.equal(clr.ok, true);
+      assert.equal(clr.deletedCount, 1);
+      assert.equal(clr.imageGen.gallery.length, 0);
+      assert.equal(fs.existsSync(path.join(imgGen.outDir, 'img-three.png')), false);
+    } finally {
+      await web.close();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+// ============================================================================
+// 16. STORAGE: PERSISTENT SESSIONS, MEMORY TOOL, PERSONAS, PROMPTS & EXPORT
+// ============================================================================
+describe('16. AppStorage, Long-Term Memory Tool, Personas, Prompts & Export', () => {
+  it('persists memories, custom personas, quick prompts, arena leaderboard & exports MD/HTML/JSON', async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'ollamacode-storage-'));
+    try {
+      const s1 = new AppStorage({ baseDir: tmp });
+      const m1 = s1.addMemory({ text: 'Предпочитаю Python и FastAPI', category: 'stack' });
+      assert.equal(m1.duplicate, false);
+      const mDup = s1.addMemory({ text: 'предпочитаю python и fastapi', category: 'stack' });
+      assert.equal(mDup.duplicate, true);
+      assert.equal(s1.listMemories().length, 1);
+      assert.ok(s1.buildMemoryPromptBlock().includes('Предпочитаю Python и FastAPI'));
+
+      const customPer = s1.saveCustomPersona({
+        name: 'Rust Гуру',
+        emoji: '🦀',
+        prompt: 'Пиши идиоматичный безопасный Rust.',
+        temperature: 0.25,
+      });
+      s1.selectPersona(customPer.id);
+
+      const customPrm = s1.addPrompt({ title: 'Оптимизация', text: 'Ускорь этот код в 5 раз' });
+      s1.recordArenaVote({ modelA: 'qwen3:8b', modelB: 'llama3.2:3b', winner: 'a', speedA: 52.4, speedB: 78.1 });
+
+      // Reload from disk in a brand-new AppStorage instance
+      const s2 = new AppStorage({ baseDir: tmp });
+      assert.equal(s2.listMemories().length, 1);
+      assert.equal(s2.getActivePersona().name, 'Rust Гуру');
+      assert.ok(s2.listPrompts().some((p) => p.id === customPrm.id));
+      const lb = s2.getArenaStats();
+      assert.equal(lb.totalBattles, 1);
+      assert.equal(lb.leaderboard[0].model, 'qwen3:8b');
+      assert.equal(lb.leaderboard[0].wins, 1);
+
+      // Export session in MD, HTML and JSON
+      const fakeSess = {
+        id: 's_demo',
+        title: 'Тестовый чат',
+        createdAt: '2026-12-10T10:00:00Z',
+        messages: [
+          { role: 'user', text: 'Привет, мир!' },
+          { role: 'assistant', text: 'Здравствуйте! Готов помочь.', thinking: 'Думаю...' },
+        ],
+      };
+      const expMd = exportSessionContent(fakeSess, 'md');
+      assert.equal(expMd.ext, 'md');
+      assert.ok(expMd.content.includes('# Тестовый чат'));
+      assert.ok(expMd.content.includes('Привет, мир!'));
+
+      const expHtml = exportSessionContent(fakeSess, 'html');
+      assert.equal(expHtml.ext, 'html');
+      assert.ok(expHtml.content.includes('<!doctype html>'));
+      assert.ok(expHtml.content.includes('Размышления модели'));
+
+      const expJson = exportSessionContent(fakeSess, 'json');
+      assert.equal(expJson.ext, 'json');
+      assert.equal(JSON.parse(expJson.content).messages.length, 2);
+
+      // Cleanup custom items
+      assert.equal(s2.deleteMemory(m1.item.id), true);
+      assert.equal(s2.deleteCustomPersona(customPer.id), true);
+      assert.equal(s2.deletePrompt(customPrm.id), true);
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('executes the memory tool via tag parser & ToolExecutor and detects memory intent', async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'ollamacode-memtool-'));
+    try {
+      assert.equal(detectActionIntent('Запомни, что я люблю TypeScript'), true);
+      assert.equal(detectActionIntent('что ты помнишь обо мне?'), true);
+
+      const calls = [];
+      const parser = new StreamingToolParser({ onToolCall: (c) => calls.push(c) });
+      parser.push('Хорошо! <memory action="save" category="prefs">Люблю тёмную тему и Rust</memory>');
+      parser.flush();
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].name, 'memory');
+      assert.equal(calls[0].arguments.action, 'save');
+      assert.equal(calls[0].arguments.text, 'Люблю тёмную тему и Rust');
+
+      const store = new AppStorage({ baseDir: tmp });
+      const perms = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.FULL_COMPUTER });
+      const executor = new ToolExecutor({ permissions: perms, storage: store });
+
+      const saveRes = await executor.execute('memory', calls[0].arguments);
+      assert.equal(saveRes.ok, true);
+      assert.equal(saveRes.memoryChanged, true);
+
+      const searchRes = await executor.execute('memory', { action: 'search', query: 'Rust' });
+      assert.equal(searchRes.ok, true);
+      assert.ok(searchRes.output.includes('Люблю тёмную тему и Rust'));
+
+      const sysPrompt = buildSystemPrompt({
+        protocol: 'native',
+        mode: 'agent',
+        workspaceDir: tmp,
+        personaPrompt: 'Ты Senior Архитектор',
+        memoryBlock: store.buildMemoryPromptBlock(),
+      });
+      assert.ok(sysPrompt.includes('Ты Senior Архитектор'));
+      assert.ok(sysPrompt.includes('Люблю тёмную тему и Rust'));
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+// ============================================================================
+// 17. HARDWARE TELEMETRY, VRAM UNLOAD, PERSISTENT WEB SESSIONS & STUDIO API
+// ============================================================================
+describe('17. Hardware Telemetry, VRAM Unload, Persistent Sessions & Studio Web API', () => {
+  it('collects CPU/RAM/Ollama VRAM telemetry, unloads model, persists sessions & serves Studio/Artifact endpoints', async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'ollamacode-ult-web-'));
+    const storageDir = path.join(tmp, 'app-data');
+    const workspaceDir = path.join(tmp, 'work');
+    await fsp.mkdir(workspaceDir, { recursive: true });
+
+    const mock = createMockOllamaServer();
+    const baseUrl = await mock.start();
+    const web1 = await startWebServer({
+      workspaceDir,
+      explicitHost: baseUrl,
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      port: 0,
+      storageDir,
+    });
+    let web1Closed = false;
+
+    try {
+      const headers = { 'X-OllamaCode-Token': web1.sessionToken, 'Content-Type': 'application/json' };
+
+      // 1. Hardware telemetry + running Ollama models + unload from VRAM
+      const tel1 = await (await fetch(`${web1.url}/api/system/telemetry`, { headers })).json();
+      assert.equal(tel1.ok, true);
+      assert.ok(tel1.telemetry.cpu.cores >= 1);
+      assert.ok(tel1.telemetry.ram.totalBytes > 0);
+      assert.ok(tel1.telemetry.runningModels.some((m) => m.name === 'qwen2.5-coder:7b'));
+
+      const unload = await (await fetch(`${web1.url}/api/ollama/unload`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ model: 'qwen2.5-coder:7b' }),
+      })).json();
+      assert.equal(unload.ok, true);
+
+      const tel2 = await (await fetch(`${web1.url}/api/system/telemetry`, { headers })).json();
+      assert.equal(tel2.telemetry.runningModels.some((m) => m.name === 'qwen2.5-coder:7b'), false);
+
+      // 2. Long-term memory, personas & quick prompts CRUD over HTTP
+      const memAdd = await (await fetch(`${web1.url}/api/memory`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ text: 'Мой проект называется OllamaCode', category: 'project' }),
+      })).json();
+      assert.equal(memAdd.ok, true);
+      assert.equal(memAdd.memoryCount, 1);
+
+      const perSel = await (await fetch(`${web1.url}/api/personas/select`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ id: 'architect' }),
+      })).json();
+      assert.equal(perSel.ok, true);
+      assert.equal(perSel.activePersonaId, 'architect');
+
+      const prmAdd = await (await fetch(`${web1.url}/api/prompts`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ title: 'Тест шаблон', text: 'Проверь код' }),
+      })).json();
+      assert.equal(prmAdd.ok, true);
+
+      // 3. Save live artifact directly to workspace disk
+      const artSave = await (await fetch(`${web1.url}/api/artifacts/save`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ filename: '../escape/demo-game.html', content: '<h1>Neon Game</h1>' }),
+      })).json();
+      assert.equal(artSave.ok, true);
+      // Must strip path traversal and write inside workspaceDir
+      assert.equal(fs.existsSync(path.join(workspaceDir, 'demo-game.html')), true);
+
+      // 4. Create, rename, duplicate, export & compact sessions
+      const sNew = await (await fetch(`${web1.url}/api/sessions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ title: 'Важная работа' }),
+      })).json();
+      assert.equal(sNew.ok, true);
+
+      const dup = await (await fetch(`${web1.url}/api/sessions/duplicate`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ sessionId: sNew.activeSessionId }),
+      })).json();
+      assert.equal(dup.ok, true);
+      assert.ok(dup.session.title.includes('(копия)'));
+
+      const expRes = await fetch(
+        `${web1.url}/api/sessions/export?sessionId=${encodeURIComponent(dup.activeSessionId)}&format=md&token=${web1.sessionToken}`
+      );
+      assert.equal(expRes.status, 200);
+      assert.ok((await expRes.text()).includes('# Важная работа (копия)'));
+
+      const cmp = await (await fetch(`${web1.url}/api/compact`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ keepRecent: 4 }),
+      })).json();
+      assert.equal(cmp.ok, true);
+
+      // 5. Generation options (temperature / topP / repeatPenalty)
+      const genSet = await (await fetch(`${web1.url}/api/model`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ temperature: 0.75, topP: 0.95, repeatPenalty: 1.15 }),
+      })).json();
+      assert.equal(genSet.ok, true);
+      assert.equal(genSet.generationOptions.temperature, 0.75);
+      assert.equal(genSet.generationOptions.repeatPenalty, 1.15);
+
+      await web1.close();
+      web1Closed = true;
+
+      // 6. Restart Web Server with same storageDir -> sessions, memory & persona MUST survive!
+      const web2 = await startWebServer({
+        workspaceDir,
+        explicitHost: baseUrl,
+        permMode: PERMISSION_MODES.FULL_COMPUTER,
+        port: 0,
+        storageDir,
+      });
+      try {
+        const st2 = await (await fetch(`${web2.url}/api/state`, {
+          headers: { 'X-OllamaCode-Token': web2.sessionToken },
+        })).json();
+        assert.ok(st2.sessions.some((s) => s.title === 'Важная работа'));
+        assert.ok(st2.sessions.some((s) => s.title.includes('(копия)')));
+        assert.equal(st2.memoryCount, 1);
+        assert.equal(st2.activePersonaId, 'architect');
+      } finally {
+        await web2.close();
+      }
+    } finally {
+      if (!web1Closed) await web1.close();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+// ============================================================================
+// 18. MODEL ARENA (PARALLEL 2-MODEL BATTLE) & FULL WEB UI v1.2.0 AUDIT
+// ============================================================================
+describe('18. Model Arena Parallel SSE Battle & Web UI v1.2.0 Integrity Audit', () => {
+  it('streams 2 local models in parallel on Model Arena, records leaderboard votes, and verifies complete Web UI integrity', async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'ollamacode-arena-'));
+    const mock = createMockOllamaServer({
+      customChatHandler: (body) => ({
+        content: `Ответ от модели ${body.model}: битва прошла успешно!`,
+        tokDelayMs: 1,
+      }),
+    });
+    const baseUrl = await mock.start();
+    const web = await startWebServer({
+      workspaceDir: tmp,
+      explicitHost: baseUrl,
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      port: 0,
+      storageDir: path.join(tmp, 'store'),
+    });
+
+    try {
+      const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+
+      // 1. Stream parallel 2-model battle via POST /api/arena/stream
+      const resp = await fetch(`${web.url}/api/arena/stream`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          modelA: 'qwen2.5-coder:7b',
+          modelB: 'llama3.2:3b',
+          prompt: 'Напиши приветствие',
+        }),
+      });
+      assert.equal(resp.status, 200);
+      const sseText = await resp.text();
+      assert.ok(sseText.includes('event: done_a'));
+      assert.ok(sseText.includes('event: done_b'));
+      assert.ok(sseText.includes('event: all_done'));
+      assert.ok(sseText.includes('qwen2.5-coder:7b'));
+      assert.ok(sseText.includes('llama3.2:3b'));
+
+      // 2. Vote for winner & check leaderboard
+      const vote = await (await fetch(`${web.url}/api/arena/vote`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          modelA: 'qwen2.5-coder:7b',
+          modelB: 'llama3.2:3b',
+          winner: 'a',
+          prompt: 'Напиши приветствие',
+          speedA: 64.2,
+          speedB: 82.0,
+        }),
+      })).json();
+      assert.equal(vote.ok, true);
+      assert.equal(vote.stats.totalBattles, 1);
+      assert.equal(vote.stats.leaderboard[0].model, 'qwen2.5-coder:7b');
+      assert.equal(vote.stats.leaderboard[0].wins, 1);
+
+      // 3. Full Web UI v1.2.0 Integrity Audit (valid JS + ZERO missing getElementById IDs + all new features present)
+      const html = buildWebUiHtml({ sessionToken: 'tok', version: '1.2.0' });
+      assert.ok(html.includes('data-theme="cyber"') || html.includes('[data-theme="cyber"]'));
+      assert.ok(html.includes('id="drawerStudio"'));
+      assert.ok(html.includes('id="drawerMonitor"'));
+      assert.ok(html.includes('id="arenaModal"'));
+      assert.ok(html.includes('id="artifactModal"'));
+      assert.ok(html.includes('id="btnScrollBottom"'));
+      assert.ok(html.includes('renderMermaidToSvg'));
+      assert.ok(html.includes('highlightCode'));
+
+      const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(scriptMatch, 'Inline script tag missing');
+      assert.doesNotThrow(() => new Function(scriptMatch[1]));
+
+      const bodyPart = html.slice(0, html.indexOf('<script>'));
+      const htmlIds = new Set([...bodyPart.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+      const jsRefs = [...scriptMatch[1].matchAll(/getElementById\('([^']+)'\)/g)].map((m) => m[1]);
+      const missingIds = [...new Set(jsRefs.filter((id) => !htmlIds.has(id)))];
+      assert.deepEqual(missingIds, [], `Missing HTML element IDs referenced in JS: ${missingIds.join(', ')}`);
+    } finally {
+      await web.close();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 19. MCP Hub: Builtin Full PC, Disks, Obsidian, Real Stdio/HTTP MCP & Agent
+// ---------------------------------------------------------------------------
+describe('19. MCP Hub (Full PC, Disks, Obsidian, Stdio/HTTP JSON-RPC 2.0 & Agent Loop)', () => {
+  it('runs builtin pc-full, pc-fs-all & obsidian MCP presets with 0 dependencies and persists mcp.json', async () => {
+    const tmp = await makeTempDir('oc-mcp1-');
+    const cfgPath = path.join(tmp, 'mcp.json');
+    const vaultDir = path.join(tmp, 'vault');
+    await fsp.mkdir(vaultDir, { recursive: true });
+    await fsp.writeFile(path.join(tmp, 'sample_target.txt'), 'hello-mcp-world', 'utf8');
+
+    const mcp = new McpManager({ configPath: cfgPath, workspaceDir: tmp });
+    try {
+      assert.ok(MCP_PRESETS.length >= 8);
+      assert.equal(mcp.buildPromptBlock(), '', 'Disconnected MCP must add 0 tokens to system prompt');
+
+      // 1-click Full PC preset
+      const pc = await mcp.connectPreset('pc-full');
+      assert.equal(pc.connected, true);
+      assert.ok(pc.toolCount >= 9);
+      const sysInfo = await mcp.callTool('pc-full', 'pc_system_info', {});
+      assert.equal(sysInfo.ok, true);
+      assert.match(sysInfo.text, /ОС:|OS:/i);
+      assert.match(sysInfo.text, /RAM:/i);
+
+      const procs = await mcp.callTool('pc-full', 'pc_processes', { limit: 5 });
+      assert.equal(procs.ok, true);
+      assert.ok(procs.text.length > 10);
+
+      // 1-click All Disks preset
+      const fsAll = await mcp.connectPreset('pc-fs-all');
+      assert.equal(fsAll.connected, true);
+      const found = await mcp.callTool('pc-fs-all', 'fs_find_files', { dir: tmp, pattern: 'sample_target', maxResults: 5 });
+      assert.equal(found.ok, true);
+      assert.ok(found.text.includes('sample_target.txt'));
+      const stat = await mcp.callTool('pc-fs-all', 'fs_stat_info', { path: path.join(tmp, 'sample_target.txt') });
+      assert.equal(stat.ok, true);
+      assert.match(stat.text, /SHA-256:|SHA256:/i);
+
+      // 1-click Obsidian Vault preset
+      const obs = await mcp.connectPreset('obsidian', { OBSIDIAN_VAULT_PATH: vaultDir });
+      assert.equal(obs.connected, true);
+      const w = await mcp.callTool('obsidian', 'obsidian_write_note', {
+        note: 'Daily/2026-note.md',
+        content: '# Заметка MCP\nСекретное слово: Орион42',
+      });
+      assert.equal(w.ok, true);
+      const sr = await mcp.callTool('obsidian', 'obsidian_search', { query: 'Орион42' });
+      assert.equal(sr.ok, true);
+      assert.ok(sr.text.includes('2026-note.md'));
+      const rd = await mcp.callTool('obsidian', 'obsidian_read_note', { note: 'Daily/2026-note.md' });
+      assert.equal(rd.ok, true);
+      assert.ok(rd.text.includes('Орион42'));
+
+      // Prompt block now lists connected servers cleanly
+      const block = mcp.buildPromptBlock();
+      assert.ok(block.includes('pc-full'));
+      assert.ok(block.includes('obsidian'));
+
+      // Read-only classification & permissions
+      assert.equal(mcp.isToolReadOnly('pc-full', 'pc_system_info'), true);
+      assert.equal(mcp.isToolReadOnly('pc-full', 'pc_launch_app'), false);
+
+      const permAsk = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.ASK_EACH });
+      assert.equal(permAsk.evaluate('mcp_read', {}).decision, 'allow');
+      assert.equal(permAsk.evaluate('mcp_act', {}).decision, 'ask');
+      const permRo = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.READ_ONLY });
+      assert.equal(permRo.evaluate('mcp_act', {}).decision, 'deny');
+
+      // Reload persisted config
+      const mcp2 = new McpManager({ configPath: cfgPath, workspaceDir: tmp });
+      assert.equal(mcp2.getStatus().servers.length, 3);
+      mcp2.closeAll();
+    } finally {
+      mcp.closeAll();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('connects to real external stdio JSON-RPC 2.0 MCP server, real HTTP MCP server, imports mcpServers JSON & runs via AgentEngine', async () => {
+    const tmp = await makeTempDir('oc-mcp2-');
+    const cfgPath = path.join(tmp, 'mcp.json');
+
+    // 1. Write a real cross-platform stdio JSON-RPC 2.0 mock MCP server
+    const stdioServerScript = path.join(tmp, 'mock-stdio-mcp.mjs');
+    await fsp.writeFile(
+      stdioServerScript,
+      `
+import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  const s = line.trim();
+  if (!s) return;
+  let msg;
+  try { msg = JSON.parse(s); } catch { return; }
+  if (msg.method === 'initialize') {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: { protocolVersion: '2024-11-05', serverInfo: { name: 'mock-stdio-app', version: '1.0' }, capabilities: { tools: {} } },
+    }) + '\\n');
+  } else if (msg.method === 'tools/list') {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: {
+        tools: [{ name: 'app_ping', description: 'Ping custom desktop app', inputSchema: { type: 'object', properties: { msg: { type: 'string' } } } }],
+      },
+    }) + '\\n');
+  } else if (msg.method === 'tools/call') {
+    const text = 'PONG:' + String(msg.params?.arguments?.msg || 'ok');
+    process.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: { content: [{ type: 'text', text }] },
+    }) + '\\n');
+  }
+});
+`,
+      'utf8'
+    );
+
+    // 2. Start a real HTTP Streamable MCP server
+    const httpMcp = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const msg = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        let result = {};
+        if (msg.method === 'initialize') {
+          result = { protocolVersion: '2024-11-05', serverInfo: { name: 'mock-http-mcp' }, capabilities: { tools: {} } };
+        } else if (msg.method === 'tools/list') {
+          result = {
+            tools: [{ name: 'calc_double', description: 'Double a number', inputSchema: { type: 'object', properties: { n: { type: 'number' } } } }],
+          };
+        } else if (msg.method === 'tools/call') {
+          const doubled = Number(msg.params?.arguments?.n || 0) * 2;
+          result = { content: [{ type: 'text', text: `DOUBLE=${doubled}` }] };
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'sess-test-1' });
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }));
+      });
+    });
+    await new Promise((resolve) => httpMcp.listen(0, '127.0.0.1', resolve));
+    const httpPort = httpMcp.address().port;
+
+    let agentTurnStep = 0;
+    const capturedRequests = [];
+    const mockOllama = createMockOllamaServer({
+      customChatHandler: (body) => {
+        capturedRequests.push(body);
+        agentTurnStep += 1;
+        if (agentTurnStep === 1) {
+          return { content: '<mcp server="remote-calc" tool="calc_double">{"n":33}</mcp>', tokDelayMs: 1 };
+        }
+        return { content: 'Готово! Удвоенное значение: 66.', tokDelayMs: 1 };
+      },
+    });
+    const mcp = new McpManager({ configPath: cfgPath, workspaceDir: tmp });
+    let client = null;
+    try {
+      const mockBaseUrl = await mockOllama.start();
+      // Import both servers via Claude Desktop / Cursor JSON format
+      const imported = mcp.importFromJson(
+        JSON.stringify({
+          mcpServers: {
+            'desktop-app': { command: process.execPath, args: [stdioServerScript] },
+            'remote-calc': { url: `http://127.0.0.1:${httpPort}/mcp` },
+          },
+        })
+      );
+      assert.equal(imported.length, 2);
+
+      // Connect and call stdio server
+      const s1 = await mcp.connect('desktop-app');
+      assert.equal(s1.connected, true);
+      assert.equal(s1.tools[0].name, 'app_ping');
+      const r1 = await mcp.callTool('desktop-app', 'app_ping', { msg: 'ПриветMCP' });
+      assert.equal(r1.ok, true);
+      assert.equal(r1.text, 'PONG:ПриветMCP');
+
+      // Connect and call HTTP server
+      const s2 = await mcp.connect('remote-calc');
+      assert.equal(s2.connected, true);
+      const r2 = await mcp.callTool('remote-calc', 'calc_double', { n: 21 });
+      assert.equal(r2.ok, true);
+      assert.equal(r2.text, 'DOUBLE=42');
+
+      // Parse <mcp> tag cleanly across StreamingToolParser
+      const parsedCalls = [];
+      const parser = new StreamingToolParser({ onToolCall: (c) => parsedCalls.push(c) });
+      parser.push('<mcp server="desktop-app" tool="app_ping">{"msg":"tag-test"}</mcp>');
+      parser.flush();
+      assert.equal(parsedCalls.length, 1);
+      assert.equal(parsedCalls[0].name, 'mcp');
+      assert.equal(parsedCalls[0].arguments.server, 'desktop-app');
+      assert.equal(parsedCalls[0].arguments.tool, 'app_ping');
+      assert.equal(parsedCalls[0].arguments.args.msg, 'tag-test');
+
+      // Full AgentEngine end-to-end turn calling <mcp> tool
+      client = new OllamaClient(mockBaseUrl);
+      const permissions = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.FULL_COMPUTER });
+      const tools = new ToolExecutor({ permissions, undoManager: new UndoManager(), mcp });
+      const context = new ContextManager({ numCtx: 8192 });
+      const agent = new AgentEngine({
+        client,
+        tools,
+        permissions,
+        context,
+        model: { name: 'qwen2.5-coder:7b', capabilities: ['completion'] },
+        protocol: 'tag',
+        mode: 'agent',
+      });
+      let streamedText = '';
+      const res = await agent.runTurn('Удвой 33 через MCP', {
+        onText: (c) => {
+          streamedText += c;
+        },
+      });
+      assert.equal(res.toolExecutions, 1);
+      assert.ok(streamedText.includes('66'), `Expected streamed text to include 66, got: ${streamedText}`);
+      // Verify agent injected MCP tool prompt block
+      const sysMsg = capturedRequests[0].messages[0].content;
+      assert.ok(sysMsg.includes('desktop-app') && sysMsg.includes('remote-calc'));
+
+      // Verify Windows-path prompt token budget stays within strict bounds when MCP is disconnected
+      const winPath = 'C:\\Users\\runneradmin\\AppData\\Local\\Temp\\ollamacode-test';
+      const winTagPrompt = buildSystemPrompt({ workspaceDir: winPath, protocol: 'tag', permissionMode: PERMISSION_MODES.FULL_COMPUTER, mode: 'agent' });
+      const winNatPrompt = buildSystemPrompt({ workspaceDir: winPath, protocol: 'native', permissionMode: PERMISSION_MODES.FULL_COMPUTER, mode: 'agent' });
+      assert.ok(estimateTokens(winTagPrompt) < 340, `Windows tag prompt too large: ${estimateTokens(winTagPrompt)}`);
+      assert.ok(estimateTokens(winNatPrompt) < 260, `Windows native prompt too large: ${estimateTokens(winNatPrompt)}`);
+    } finally {
+      if (client) client.destroy();
+      mcp.closeAll();
+      await new Promise((resolve) => httpMcp.close(resolve));
+      await mockOllama.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 20. MCP Web API (/api/mcp/*) & Minimalist Web UI v1.3.0 Complete Audit
+// ---------------------------------------------------------------------------
+describe('20. MCP Hub Web API (/api/mcp/*) & Minimalist Web UI v1.3.0 Audit', () => {
+  it('exposes all /api/mcp/* routes, connects Full PC in 1 click, runs tools via API & SSE chat, and passes minimalist UI audit', async () => {
+    const tmp = await makeTempDir('oc-mcp3-');
+    let chatCallStep = 0;
+    const mock = createMockOllamaServer({
+      customChatHandler: () => {
+        chatCallStep += 1;
+        if (chatCallStep === 1) {
+          return { content: '<mcp server="pc-full" tool="pc_system_info">{}</mcp>', tokDelayMs: 1 };
+        }
+        return { content: 'Информация о ПК получена через Full PC MCP!', tokDelayMs: 1 };
+      },
+    });
+    const baseUrl = await mock.start();
+    const web = await startWebServer({
+      explicitHost: baseUrl,
+      workspaceDir: tmp,
+      storageDir: path.join(tmp, 'store'),
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      version: '1.3.0',
+      port: 0,
+    });
+
+    try {
+      const headers = { 'x-ollamacode-token': web.sessionToken, 'Content-Type': 'application/json' };
+
+      // 1. Initial status
+      const st0 = await (await fetch(`${web.url}/api/mcp/status`, { headers })).json();
+      assert.equal(st0.ok, true);
+      assert.equal(st0.mcp.connectedCount, 0);
+      assert.ok(st0.mcp.presets.some((p) => p.id === 'pc-full'));
+
+      // 2. Discover external configs endpoint works cleanly
+      const disc = await (await fetch(`${web.url}/api/mcp/discover`, { headers })).json();
+      assert.equal(disc.ok, true);
+      assert.ok(Array.isArray(disc.discovered));
+      assert.ok(Array.isArray(discoverExternalMcpConfigs()));
+
+      // 3. 1-Click connect Full PC MCP preset
+      const pcRes = await (
+        await fetch(`${web.url}/api/mcp/preset`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ presetId: 'pc-full' }),
+        })
+      ).json();
+      assert.equal(pcRes.ok, true);
+      assert.equal(pcRes.server.connected, true);
+      assert.equal(pcRes.mcp.connectedCount, 1);
+
+      // 4. Direct UI tool test runner (/api/mcp/call)
+      const callRes = await (
+        await fetch(`${web.url}/api/mcp/call`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ server: 'pc-full', tool: 'pc_system_info', args: {} }),
+        })
+      ).json();
+      assert.equal(callRes.ok, true);
+      assert.match(callRes.output, /CPU:|RAM:/);
+
+      // 5. SSE chat invokes <mcp> tool seamlessly
+      const chatResp = await fetch(`${web.url}/api/chat`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ text: 'Проверь мой ПК через MCP' }),
+      });
+      const sseText = await chatResp.text();
+      assert.ok(sseText.includes('event: tool_start'));
+      assert.ok(sseText.includes('event: tool_result'));
+      assert.ok(sseText.includes('event: done'));
+      const joinedTokens = [...sseText.matchAll(/event: text\ndata: ([^\n]+)/g)]
+        .map((m) => JSON.parse(m[1]).chunk || '')
+        .join('');
+      assert.ok(joinedTokens.includes('Full PC MCP'), `Expected SSE text to contain Full PC MCP, got: ${joinedTokens}`);
+
+      // 6. Disconnect & Remove
+      const offRes = await (
+        await fetch(`${web.url}/api/mcp/disconnect`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ id: 'pc-full' }),
+        })
+      ).json();
+      assert.equal(offRes.ok, true);
+      assert.equal(offRes.mcp.connectedCount, 0);
+
+      const rmRes = await (
+        await fetch(`${web.url}/api/mcp/remove`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ id: 'pc-full' }),
+        })
+      ).json();
+      assert.equal(rmRes.ok, true);
+      assert.equal(rmRes.mcp.servers.length, 0);
+
+      // 7. Minimalist Web UI v1.3.0 & MCP Drawer Integrity Audit
+      const html = await (await fetch(`${web.url}/`)).text();
+      assert.ok(html.includes('id="btnDrawerMcp"'));
+      assert.ok(html.includes('id="btnToolsHub"'));
+      assert.ok(html.includes('id="toolsHubPop"'));
+      assert.ok(html.includes('id="drawerMcp"'));
+      assert.ok(html.includes('id="btnTogglePcFull"'));
+      assert.ok(html.includes('id="heroPcMcpPill"'));
+      assert.ok(html.includes('id="mcpPresetsList"'));
+      assert.ok(html.includes('id="mcpServersList"'));
+      assert.ok(html.includes('id="mcpJsonInput"'));
+      assert.ok(html.includes('id="mcpAddCustomBtn"'));
+
+      const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(scriptMatch);
+      assert.doesNotThrow(() => new Function(scriptMatch[1]));
+      const bodyPart = html.slice(0, html.indexOf('<script>'));
+      const htmlIds = new Set([...bodyPart.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+      const jsRefs = [...scriptMatch[1].matchAll(/getElementById\('([^']+)'\)/g)].map((m) => m[1]);
+      const missingIds = [...new Set(jsRefs.filter((id) => !htmlIds.has(id)))];
+      assert.deepEqual(missingIds, [], `Missing HTML element IDs referenced in JS: ${missingIds.join(', ')}`);
+    } finally {
+      await web.close();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+// =========================================================================
+// Suite 21: v1.4.0 Image Generation Crash Fixes, Multi-GPU Hardware & Resource Sliders
+// =========================================================================
+describe('Suite 21: v1.4.0 ImageGen Hardware Detection, Resource Sliders & Crash Auto-Recovery', () => {
+  it('strips ANSI control garbage and diagnoses Vulkan0 OOM & 0xC0000409 driver crashes cleanly', () => {
+    const dirty = '\x1b[s\x1b[K |#####| 191/686 - 1018.42it/s\r\n_reserve_n_impl: failed to allocate Vulkan0 buffer of size 1168954372';
+    const cleaned = stripAnsiAndControl(dirty);
+    assert.ok(!cleaned.includes('\x1b'), 'Must remove ESC sequences');
+    assert.ok(!cleaned.includes('|#####|'), 'Must remove ASCII progress bar noise');
+    assert.ok(cleaned.includes('failed to allocate Vulkan0 buffer'));
+
+    const diagOom = diagnoseSdError(1, dirty, { backend: 'vulkan', hasCpuFallback: true });
+    assert.equal(diagOom.category, 'vram_oom');
+    assert.equal(diagOom.retryableWithLowVram, true);
+    assert.equal(diagOom.retryableWithCpu, true);
+    assert.match(diagOom.shortTitle, /VRAM.*1\.09 ГБ/i);
+
+    const diagCrash = diagnoseSdError(3221226505, 'loading 686/1131 tensors', { backend: 'vulkan', hasCpuFallback: false });
+    assert.equal(diagCrash.category, 'driver_crash');
+    assert.equal(diagCrash.retryableWithLowVram, true);
+    assert.equal(diagCrash.retryableWithCpu, true);
+    assert.match(diagCrash.shortTitle, /0xC0000409/);
+    assert.match(diagCrash.message, /CUDA 12|CPU/);
+  });
+
+  it('detects multi-GPU vendors, distinguishes iGPU vs dGPU, and computes hardware profiles & CLI flags', () => {
+    assert.equal(detectGpuVendor('NVIDIA GeForce RTX 3060'), 'nvidia');
+    assert.equal(detectGpuVendor('AMD Radeon RX 6600 XT'), 'amd');
+    assert.equal(detectGpuVendor('Intel(R) UHD Graphics 770'), 'intel');
+    assert.equal(isIntegratedGpuName('Intel(R) UHD Graphics 770'), true);
+    assert.equal(isIntegratedGpuName('AMD Radeon(TM) Graphics'), true);
+    assert.equal(isIntegratedGpuName('NVIDIA GeForce RTX 4070'), false);
+
+    const merged = mergeDetectedGpus(
+      [{ index: 0, name: 'NVIDIA GeForce RTX 3060', vendor: 'nvidia', integrated: false, vramTotalMb: 12288, vramUsedMb: 1024 }],
+      [
+        { index: 0, name: 'Intel(R) UHD Graphics 770', vendor: 'intel', integrated: true, vramTotalMb: 1024, vramUsedMb: 0 },
+        { index: 1, name: 'NVIDIA GeForce RTX 3060', vendor: 'nvidia', integrated: false, vramTotalMb: 4095, vramUsedMb: 0 },
+      ]
+    );
+    assert.equal(merged.length, 2, 'Must deduplicate identical NVIDIA GPU while keeping Intel iGPU');
+    assert.equal(merged[0].vramTotalMb, 12288, 'Must keep accurate 12GB VRAM from nvidia-smi');
+
+    const rec4 = buildHardwareRecommendation({
+      cpu: { model: 'Ryzen 5 5600', cores: 12 },
+      ram: { totalBytes: 16 * 1024 ** 3, freeBytes: 10 * 1024 ** 3 },
+      gpus: [{ index: 0, name: 'NVIDIA GeForce GTX 1650', vendor: 'nvidia', integrated: false, vramTotalMb: 4096 }],
+    });
+    assert.equal(rec4.recommendedBackend, 'cuda12');
+    assert.equal(rec4.recommendedSettings.offloadToCpu, true);
+    assert.equal(rec4.recommendedSettings.diffusionFa, true);
+    assert.equal(rec4.recommendedSettings.quantType, 'q8_0');
+
+    const rec12 = buildHardwareRecommendation({
+      cpu: { model: 'Core i7-13700K', cores: 24 },
+      ram: { totalBytes: 32 * 1024 ** 3, freeBytes: 24 * 1024 ** 3 },
+      gpus: merged,
+    });
+    assert.equal(rec12.primaryGpu.name, 'NVIDIA GeForce RTX 3060');
+    assert.equal(rec12.recommendedSettings.offloadToCpu, false);
+    assert.equal(rec12.recommendedSettings.vramLimitPct, 85);
+
+    const recCpu = buildHardwareRecommendation({
+      cpu: { model: 'Intel Core i5', cores: 8 },
+      ram: { totalBytes: 8 * 1024 ** 3, freeBytes: 4 * 1024 ** 3 },
+      gpus: [],
+    });
+    assert.equal(recCpu.recommendedBackend, 'cpu');
+    assert.equal(recCpu.recommendedSettings.vramLimitPct, 0);
+
+    const planHigh = buildSdCliArgs({
+      modelPath: 'model.safetensors',
+      outPath: 'out.png',
+      prompt: 'cat',
+      width: 512,
+      height: 512,
+      steps: 20,
+      settings: { vramLimitPct: 85, cpuThreads: 6, diffusionFa: true, vaeTiling: true, quantType: 'f16', sampler: 'dpm++2m' },
+      hw: rec12,
+      backend: 'vulkan',
+      forceSafeMode: false,
+    });
+    assert.ok(planHigh.args.includes('--diffusion-fa'));
+    assert.ok(planHigh.args.includes('--vae-tiling'));
+    assert.ok(planHigh.args.includes('-t') && planHigh.args[planHigh.args.indexOf('-t') + 1] === '6');
+    assert.ok(planHigh.args.includes('--sampling-method') && planHigh.args[planHigh.args.indexOf('--sampling-method') + 1] === 'dpm++2m');
+    assert.ok(!planHigh.args.includes('--offload-to-cpu'));
+
+    const planSafe = buildSdCliArgs({
+      modelPath: 'model.safetensors',
+      outPath: 'out.png',
+      prompt: 'cat',
+      width: 512,
+      height: 512,
+      steps: 20,
+      settings: { vramLimitPct: 85, cpuThreads: 6 },
+      hw: rec4,
+      backend: 'vulkan',
+      forceSafeMode: true,
+    });
+    assert.ok(planSafe.args.includes('--offload-to-cpu'));
+    assert.ok(planSafe.args.includes('--clip-on-cpu'));
+    assert.ok(planSafe.args.includes('--vae-on-cpu'));
+    assert.ok(planSafe.args.includes('--type') && planSafe.args[planSafe.args.indexOf('--type') + 1] === 'q8_0');
+
+    const est = estimateResourceUsage({
+      width: 1024,
+      height: 1024,
+      modelArch: 'sdxl',
+      settings: { vramLimitPct: 95, offloadToCpu: false, quantType: 'f16', diffusionFa: false },
+      hw: rec4,
+    });
+    assert.ok(est.estimatedVramGb > 4, 'SDXL FP16 without offload must exceed 4GB estimate');
+    assert.ok(Boolean(est.warning), 'Must warn user when estimate exceeds card VRAM');
+  });
+
+  it('auto-recovers from Vulkan0 OOM via safe-mode retry AND falls back to CPU engine on 0xC0000409 crash', async () => {
+    const tmp = await makeTempDir('ollamacode-ig-recover-');
+    try {
+      const binDir = path.join(tmp, 'sd-bin');
+      const modelsDir = path.join(tmp, 'image-models');
+      const outDir = path.join(tmp, 'generated-images');
+      await fsp.mkdir(path.join(binDir, 'vulkan'), { recursive: true });
+      await fsp.mkdir(path.join(binDir, 'cpu'), { recursive: true });
+      await fsp.mkdir(modelsDir, { recursive: true });
+      await fsp.writeFile(path.join(modelsDir, 'test_sd15.safetensors'), 'fake-model');
+
+      const binName = process.platform === 'win32' ? 'sd-cli.exe' : 'sd-cli';
+      const fakePng = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+        'base64'
+      );
+
+      const vkBin = path.join(binDir, 'vulkan', binName);
+      const cpuBin = path.join(binDir, 'cpu', binName);
+      await fsp.writeFile(vkBin, 'stub');
+      await fsp.writeFile(cpuBin, 'stub');
+
+      const mgr = new ImageGenManager({ baseDir: tmp, binDir, modelsDir, outDir });
+      const found = mgr.findInstalledSdBinaries();
+      assert.equal(found.vulkan, vkBin);
+      assert.equal(found.cpu, cpuBin);
+
+      mgr.saveSettings({
+        backend: 'vulkan',
+        vramLimitPct: 90,
+        offloadToCpu: false,
+        clipOnCpu: false,
+        vaeOnCpu: false,
+        quantType: 'f16',
+        autoFallbackOnError: true,
+        unloadOllamaBeforeGen: true,
+      });
+      assert.ok(fs.existsSync(mgr.configPath), 'Settings must persist to imagegen-config.json');
+
+      let unloadCalled = 0;
+      const callsA = [];
+      mgr._runSdCliOnce = async ({ cliArgs, outPath, backend }) => {
+        callsA.push({ backend, cliArgs });
+        if (callsA.length === 1) {
+          return { ok: false, exitCode: 1, rawStderr: '_reserve_n_impl: failed to allocate Vulkan0 buffer of size 1168954372' };
+        }
+        assert.ok(cliArgs.includes('--offload-to-cpu'), 'Retry must enable --offload-to-cpu');
+        assert.ok(cliArgs.includes('--diffusion-fa'), 'Retry must enable --diffusion-fa');
+        assert.ok(cliArgs.includes('--type') && cliArgs.includes('q8_0'), 'Retry must quantize to q8_0');
+        await fsp.writeFile(outPath, fakePng);
+        return { ok: true };
+      };
+
+      const resA = await mgr.generateImage({
+        prompt: 'cyberpunk owl',
+        modelFile: 'test_sd15.safetensors',
+        width: 512,
+        height: 512,
+        steps: 10,
+        onBeforeGpuGen: async () => { unloadCalled++; },
+      });
+      assert.equal(resA.ok, true);
+      assert.equal(unloadCalled, 1, 'Must call onBeforeGpuGen to unload Ollama LLM from VRAM');
+      assert.equal(callsA.length, 2);
+      assert.match(resA.backendUsed, /vulkan.*эконом/i);
+      assert.ok(fs.existsSync(resA.path));
+
+      const callsB = [];
+      mgr._runSdCliOnce = async ({ sdBin, outPath, backend }) => {
+        callsB.push({ backend, sdBin });
+        if (backend !== 'cpu') {
+          return { ok: false, exitCode: 3221226505, rawStderr: 'loading 686/1131 tensors' };
+        }
+        assert.equal(sdBin, cpuBin, 'CPU fallback must execute sd-bin/cpu binary');
+        await fsp.writeFile(outPath, fakePng);
+        return { ok: true };
+      };
+
+      const resB = await mgr.generateImage({
+        prompt: 'mountain sunset',
+        modelFile: 'test_sd15.safetensors',
+        width: 512,
+        height: 512,
+        steps: 10,
+      });
+      assert.equal(resB.ok, true);
+      assert.equal(callsB.length, 3, 'Should try vulkan normal -> vulkan safe -> cpu fallback');
+      assert.match(resB.backendUsed, /cpu/i);
+      assert.ok(fs.existsSync(resB.path));
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('exposes /api/imagegen/hardware, /api/imagegen/settings, /api/imagegen/auto-config & passes Web UI v1.4.0 audit', async () => {
+    const tmp = await makeTempDir('ollamacode-ig-api-');
+    const mock = createMockOllamaServer();
+    const baseUrl = await mock.start();
+    const web = await startWebServer({
+      explicitHost: baseUrl,
+      workspaceDir: tmp,
+      storageDir: path.join(tmp, 'store'),
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      version: '1.4.0',
+      port: 0,
+    });
+    const headers = { 'Content-Type': 'application/json', 'x-ollamacode-token': web.sessionToken };
+
+    try {
+      const hwRes = await (await fetch(`${web.url}/api/imagegen/hardware`, { headers })).json();
+      assert.equal(hwRes.ok, true);
+      assert.ok(hwRes.hardware.cpuCores >= 1);
+      assert.ok(hwRes.hardware.ramTotalGb > 0);
+      assert.ok(Array.isArray(hwRes.hardware.gpus));
+      assert.ok(typeof hwRes.hardware.recommendedBackend === 'string');
+
+      const setRes = await (
+        await fetch(`${web.url}/api/imagegen/settings`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            backend: 'cuda12',
+            vramLimitPct: 40,
+            cpuThreads: 2,
+            ramLimitPct: 60,
+            quantType: 'q8_0',
+            sampler: 'dpm++2m',
+            unloadOllamaBeforeGen: true,
+            autoFallbackOnError: true,
+          }),
+        })
+      ).json();
+      assert.equal(setRes.ok, true);
+      assert.equal(setRes.settings.backend, 'cuda12');
+      assert.equal(setRes.settings.vramLimitPct, 40);
+      assert.equal(setRes.settings.cpuThreads, 2);
+      assert.equal(setRes.settings.quantType, 'q8_0');
+      assert.equal(setRes.settings.sampler, 'dpm++2m');
+      assert.ok(setRes.imageGen.hardware);
+      assert.ok(setRes.imageGen.estimate);
+
+      const autoRes = await (
+        await fetch(`${web.url}/api/imagegen/auto-config`, { method: 'POST', headers, body: '{}' })
+      ).json();
+      assert.equal(autoRes.ok, true);
+      assert.equal(autoRes.settings.backend, 'auto');
+      assert.equal(autoRes.settings.diffusionFa, true);
+
+      const html = await (await fetch(`${web.url}/`)).text();
+      for (const reqId of [
+        'igPaneGen',
+        'igPaneConfig',
+        'igHwCard',
+        'igAutoTuneBtn',
+        'igBackendSelect',
+        'igGpuSelect',
+        'igVramSlider',
+        'igCpuSlider',
+        'igRamSlider',
+        'igQuantSelect',
+        'igSamplerSelect',
+        'igEstBox',
+        'igFlagFa',
+        'igFlagTiling',
+        'igFlagUnloadOllama',
+        'igFlagAutoFallback',
+        'igErrorHelper',
+        'igFixLowVramBtn',
+        'igFixCpuBtn',
+        'igSaveConfigBtn',
+      ]) {
+        assert.ok(html.includes(`id="${reqId}"`), `Missing v1.4.0 UI element: ${reqId}`);
+      }
+
+      const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(scriptMatch);
+      assert.doesNotThrow(() => new Function(scriptMatch[1]));
+      const bodyPart = html.slice(0, html.indexOf('<script>'));
+      const htmlIds = new Set([...bodyPart.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+      const jsRefs = [...scriptMatch[1].matchAll(/getElementById\('([^']+)'\)/g)].map((m) => m[1]);
+      const missingIds = [...new Set(jsRefs.filter((id) => !htmlIds.has(id)))];
+      assert.deepEqual(missingIds, [], `Missing HTML element IDs referenced in JS: ${missingIds.join(', ')}`);
+    } finally {
+      await web.close();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+// =========================================================================
+// Suite 22: v1.5.0 Multi-Platform Adaptation (Win x64, Win10/11 x32, Linux, Android APK)
+// =========================================================================
+describe('Suite 22: v1.5.0 Multi-Platform (Win x64, Win10/11 x32, Linux x64/ARM64, Android APK & LAN)', () => {
+  it('enforces LAN host allowlist safely and exposes /api/ping & /api/lan/info for Android APK discovery', async () => {
+    assert.equal(isAllowedHostHeader('127.0.0.1:3456', false), true);
+    assert.equal(isAllowedHostHeader('localhost:3456', false), true);
+    assert.equal(isAllowedHostHeader('192.168.1.42:3456', false), false);
+    assert.equal(isAllowedHostHeader('evil.example.com', false), false);
+
+    assert.equal(isAllowedHostHeader('192.168.1.42:3456', true), true);
+    assert.equal(isAllowedHostHeader('10.0.0.12:3456', true), true);
+    assert.equal(isAllowedHostHeader('172.20.10.2:3456', true), true);
+    assert.equal(isAllowedHostHeader('my-pc.local:3456', true), true);
+    assert.equal(isAllowedHostHeader('evil.example.com', true), false);
+
+    const parsedArgs = parseCliArgs(['--lan', '--bind', '0.0.0.0', '--port', '4123']);
+    assert.equal(parsedArgs.lan, true);
+    assert.equal(parsedArgs.bind, '0.0.0.0');
+    assert.equal(parsedArgs.port, 4123);
+
+    const tmp = await makeTempDir('ollamacode-lan-');
+    const mock = createMockOllamaServer();
+    const baseUrl = await mock.start();
+    const web = await startWebServer({
+      explicitHost: baseUrl,
+      workspaceDir: tmp,
+      storageDir: path.join(tmp, 'store'),
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      version: '1.5.0',
+      lan: true,
+      port: 0,
+    });
+
+    try {
+      assert.equal(web.lanEnabled, true);
+      assert.ok(Array.isArray(getLocalLanAddresses()));
+
+      const pingRes = await fetch(`${web.url}/api/ping`);
+      assert.equal(pingRes.status, 200);
+      const ping = await pingRes.json();
+      assert.equal(ping.ok, true);
+      assert.equal(ping.app, 'ollamacode');
+      assert.equal(ping.version, '1.5.0');
+      assert.equal(ping.lan, true);
+      assert.equal(ping.sessionToken, undefined);
+
+      const lanRes = await (
+        await fetch(`${web.url}/api/lan/info`, {
+          headers: { 'x-ollamacode-token': web.sessionToken },
+        })
+      ).json();
+      assert.equal(lanRes.ok, true);
+      assert.equal(lanRes.lanEnabled, true);
+      assert.equal(lanRes.platform, process.platform);
+      assert.equal(lanRes.arch, process.arch);
+
+      const html = await (await fetch(`${web.url}/`)).text();
+      assert.ok(html.includes('viewport-fit=cover'));
+      assert.ok(html.includes('@media (max-width: 768px)'));
+    } finally {
+      await web.close();
+      await mock.stop();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('selects correct assets for Windows x64, Windows 10 x32 (pure ia32), Windows 11 x32 (WOW64), Linux x64 & Linux ARM64', () => {
+    const sdAssets = [
+      { name: 'sd-master-bin-win-vulkan-x64.zip', browser_download_url: 'https://example/win-vk-x64.zip' },
+      { name: 'sd-master-bin-win-cuda12-x64.zip', browser_download_url: 'https://example/win-cu12-x64.zip' },
+      { name: 'sd-master-bin-Linux-Ubuntu-24.04-x86_64.zip', browser_download_url: 'https://example/lin-x64.zip' },
+      { name: 'sd-master-bin-Linux-Ubuntu-24.04-arm64.zip', browser_download_url: 'https://example/lin-arm64.zip' },
+    ];
+    assert.equal(selectSdReleaseAsset(sdAssets, { platform: 'win32', arch: 'x64', variant: 'vulkan' })?.name, 'sd-master-bin-win-vulkan-x64.zip');
+    assert.equal(selectSdReleaseAsset(sdAssets, { platform: 'win32', arch: 'ia32', isWow64: true, variant: 'cuda12' })?.name, 'sd-master-bin-win-cuda12-x64.zip');
+    assert.equal(selectSdReleaseAsset(sdAssets, { platform: 'win32', arch: 'ia32', isWow64: false, variant: 'vulkan' }), null);
+    assert.equal(selectSdReleaseAsset(sdAssets, { platform: 'linux', arch: 'x64', variant: 'cpu' })?.name, 'sd-master-bin-Linux-Ubuntu-24.04-x86_64.zip');
+    assert.equal(selectSdReleaseAsset(sdAssets, { platform: 'linux', arch: 'arm64', variant: 'cpu' })?.name, 'sd-master-bin-Linux-Ubuntu-24.04-arm64.zip');
+
+    const whisperAssets = [
+      { name: 'whisper-bin-x64.zip', browser_download_url: 'https://example/w-x64.zip' },
+      { name: 'whisper-bin-Win32.zip', browser_download_url: 'https://example/w-win32.zip' },
+      { name: 'whisper-bin-linux-x64.zip', browser_download_url: 'https://example/w-lin64.zip' },
+      { name: 'whisper-bin-linux-arm64.zip', browser_download_url: 'https://example/w-linarm.zip' },
+    ];
+    assert.equal(selectWhisperReleaseAsset(whisperAssets, { platform: 'win32', arch: 'x64' })?.name, 'whisper-bin-x64.zip');
+    assert.equal(selectWhisperReleaseAsset(whisperAssets, { platform: 'win32', arch: 'ia32', isWow64: false })?.name, 'whisper-bin-Win32.zip');
+    assert.equal(selectWhisperReleaseAsset(whisperAssets, { platform: 'win32', arch: 'ia32', isWow64: true })?.name, 'whisper-bin-x64.zip');
+    assert.equal(selectWhisperReleaseAsset(whisperAssets, { platform: 'linux', arch: 'arm64' })?.name, 'whisper-bin-linux-arm64.zip');
+  });
+
+  it('strips Authenticode from both PE32 (32-bit x86) and PE32+ (64-bit x64) headers and validates Android APK project files', () => {
+    const makePe = (is64) => {
+      const peOff = 0x80;
+      const optOff = peOff + 24;
+      const certDirOff = optOff + (is64 ? 112 : 96) + 4 * 8;
+      const bodyLen = 0x200;
+      const sigLen = 0x40;
+      const buf = Buffer.alloc(bodyLen + sigLen);
+      buf.write('MZ', 0, 'ascii');
+      buf.writeUInt32LE(peOff, 0x3c);
+      buf.write('PE\0\0', peOff, 'ascii');
+      buf.writeUInt16LE(is64 ? 0x8664 : 0x014c, peOff + 4);
+      buf.writeUInt16LE(is64 ? 0x20b : 0x10b, optOff);
+      buf.writeUInt32LE(0x12345678, optOff + 64);
+      buf.writeUInt32LE(bodyLen, certDirOff);
+      buf.writeUInt32LE(sigLen, certDirOff + 4);
+      return { buf, bodyLen, certDirOff, optOff };
+    };
+
+    for (const is64 of [false, true]) {
+      const { buf, bodyLen, certDirOff, optOff } = makePe(is64);
+      const stripped = stripPeAuthenticode(buf);
+      assert.equal(stripped.length, bodyLen, `PE${is64 ? '32+' : '32'} trailing Authenticode must be stripped`);
+      assert.equal(stripped.readUInt32LE(optOff + 64), 0, 'Checksum must be zeroed');
+      assert.equal(stripped.readUInt32LE(certDirOff), 0, 'Cert offset must be zeroed');
+      assert.equal(stripped.readUInt32LE(certDirOff + 4), 0, 'Cert size must be zeroed');
+    }
+
+    const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const manifestPath = path.join(projectRoot, 'android', 'AndroidManifest.xml');
+    const javaPath = path.join(projectRoot, 'android', 'src', 'com', 'ollamacode', 'app', 'MainActivity.java');
+    const mobileHtmlPath = path.join(projectRoot, 'android', 'assets', 'index.html');
+    const buildApkPath = path.join(projectRoot, 'scripts', 'build-apk.sh');
+
+    assert.ok(fs.existsSync(manifestPath));
+    assert.ok(fs.existsSync(javaPath));
+    assert.ok(fs.existsSync(mobileHtmlPath));
+    assert.ok(fs.existsSync(buildApkPath));
+
+    const manifest = fs.readFileSync(manifestPath, 'utf8');
+    assert.ok(manifest.includes('package="com.ollamacode.app"'));
+    assert.ok(manifest.includes('android:usesCleartextTraffic="true"'));
+
+    const javaSrc = fs.readFileSync(javaPath, 'utf8');
+    assert.ok(javaSrc.includes('OllamaCodeAndroid'));
+    assert.ok(javaSrc.includes('scanLanAsync'));
+    assert.ok(javaSrc.includes('httpStreamChatAsync'));
+
+    const mobHtml = fs.readFileSync(mobileHtmlPath, 'utf8');
+    const scriptMatch = mobHtml.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch);
+    assert.doesNotThrow(() => new Function(scriptMatch[1]));
+    const bodyPart = mobHtml.slice(0, mobHtml.indexOf('<script>'));
+    const htmlIds = new Set([...bodyPart.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+    const jsRefs = [...scriptMatch[1].matchAll(/getElementById\('([^']+)'\)/g)].map((m) => m[1]);
+    const missingIds = [...new Set(jsRefs.filter((id) => !htmlIds.has(id)))];
+    assert.deepEqual(missingIds, [], `Missing Android HTML IDs: ${missingIds.join(', ')}`);
+  });
+});
+
+describe('23. Uninterrupted Free High-Speed Cloud Failover Mesh (v1.6.0)', () => {
+  it('validates presets, key masking, multi-key pool parsing, Retry-After, error classification & OpenAI multimodal conversion', () => {
+    assert.ok(FREE_PROVIDER_PRESETS.length >= 10);
+    assert.ok(FREE_PROVIDER_PRESETS.some((p) => p.id === 'groq'));
+    assert.ok(FREE_PROVIDER_PRESETS.some((p) => p.id === 'gemini'));
+    assert.ok(FREE_PROVIDER_PRESETS.some((p) => p.id === 'nvidia_nim'));
+    assert.ok(FREE_PROVIDER_PRESETS.some((p) => p.id === 'openrouter'));
+    assert.ok(FREE_PROVIDER_PRESETS.some((p) => p.id === 'pollinations_free' && !p.requiresKey));
+
+    assert.equal(maskApiKey('gsk_1234567890abcdef'), 'gsk_…cdef');
+    assert.equal(maskApiKey('keyA, keyB\nkeyC'), '•••• (+2 ключей)');
+    assert.deepEqual(parseKeyPool(' k1 , k2 \n k1 ; k3 '), ['k1', 'k2', 'k3']);
+    assert.equal(parseRetryAfterMs('25'), 25000);
+
+    const c429 = classifyProviderError({ statusCode: 429, message: 'Rate limit exceeded', retryAfter: '12' }, 1);
+    assert.equal(c429.kind, 'rate_limit');
+    assert.equal(c429.cooldownMs, 12000);
+    assert.equal(c429.retryable, true);
+
+    const cTtft = classifyProviderError({ code: 'TTFT_TIMEOUT', message: 'timeout' }, 1);
+    assert.equal(cTtft.kind, 'timeout');
+    assert.equal(cTtft.retryable, true);
+
+    const cAbort = classifyProviderError({ name: 'AbortError', message: 'aborted' }, 1);
+    assert.equal(cAbort.kind, 'abort');
+    assert.equal(cAbort.retryable, false);
+
+    const converted = convertOllamaMessagesToOpenAi([
+      { role: 'user', content: 'Look at this', images: ['AAAA'] },
+      { role: 'assistant', content: '', tool_calls: [{ id: 'tc1', function: { name: 'read_file', arguments: { path: 'a.js' } } }] },
+      { role: 'tool', content: 'ok' },
+    ]);
+    assert.ok(Array.isArray(converted[0].content));
+    assert.equal(converted[0].content[1].type, 'image_url');
+    assert.equal(converted[1].tool_calls[0].function.name, 'read_file');
+    assert.equal(converted[2].tool_call_id, 'tc1');
+
+    const cliParsed = parseCliArgs(['--turbo', '--lan', '--port', '4123']);
+    assert.equal(cliParsed.turbo, true);
+    assert.equal(cliParsed.lan, true);
+    assert.equal(cliParsed.port, 4123);
+  });
+
+  it('automatically fails over across 429 rate-limit, multi-key rotation, TTFT stall timeout, mid-stream drop & local Ollama fallback', async () => {
+    const tmp = await makeTempDir();
+    let stalledReqRef = null;
+    const hitLog = [];
+
+    // Mock OpenAI-compatible cluster server simulating 5 real-world failure modes + healthy fast node
+    const mockCloud = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const auth = req.headers.authorization || '';
+        const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+        hitLog.push({ url: req.url, auth, model: body.model });
+
+        if (req.url === '/node-429/models') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ data: [{ id: 'fast-m1' }] }));
+          return;
+        }
+        // Multi-key node: key1 gets 429, key2 succeeds!
+        if (req.url === '/node-multikey/chat/completions') {
+          if (auth === 'Bearer key_bad_429') {
+            res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '10' });
+            res.end(JSON.stringify({ error: { message: 'Too many requests' } }));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Успех через второй ключ!' } }] })}\n\n`);
+          res.write('data: [DONE]\n\n');
+          res.end();
+          return;
+        }
+        // Always 429 node
+        if (req.url === '/node-429/chat/completions') {
+          res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '20' });
+          res.end(JSON.stringify({ error: { message: 'Quota exceeded' } }));
+          return;
+        }
+        // TTFT Stall node: hangs without sending any token
+        if (req.url === '/node-stall/chat/completions') {
+          stalledReqRef = res;
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          return;
+        }
+        // Mid-stream drop node: emits 20 chars then destroys socket abruptly!
+        if (req.url === '/node-drop/chat/completions') {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Первая часть ответа, ' } }] })}\n\n`);
+          setTimeout(() => { try { res.socket?.destroy(); } catch {} }, 25);
+          return;
+        }
+        // Healthy ultra-fast backup node
+        if (req.url === '/node-fast/chat/completions') {
+          const isResume = (body.messages || []).some((m) => String(m.content || '').includes('Продолжи предыдущий ответ'));
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: 'Думаю быстро' } }] })}\n\n`);
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: isResume ? 'и бесшовное продолжение!' : 'Привет с турбо-сервера!' } }] })}\n\n`);
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 15, completion_tokens: 12 } })}\n\n`);
+          res.write('data: [DONE]\n\n');
+          res.end();
+          return;
+        }
+        res.writeHead(500);
+        res.end('server error');
+      });
+    });
+
+    await new Promise((r) => mockCloud.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${mockCloud.address().port}`;
+    const mockOllama = createMockOllamaServer();
+    const ollamaUrl = await mockOllama.start();
+    const localClient = new OllamaClient(ollamaUrl);
+
+    try {
+      const cfgPath = path.join(tmp, 'cloud-mesh.json');
+      const mesh = new CloudMeshManager({ configPath: cfgPath });
+      mesh.updateConfig({
+        mode: CLOUD_MODES.TURBO_FAILOVER,
+        strategy: CLOUD_STRATEGIES.PRIORITY,
+        firstTokenTimeoutMs: 3000,
+        nodes: [
+          { id: 'n1', presetId: 'custom_openai', name: 'Node-429', baseUrl: `${base}/node-429`, apiKey: 'k1', model: 'm1', enabled: true, priority: 10 },
+          { id: 'n2', presetId: 'custom_openai', name: 'Node-Stall', baseUrl: `${base}/node-stall`, apiKey: 'k2', model: 'm2', enabled: true, priority: 20 },
+          { id: 'n3', presetId: 'custom_openai', name: 'Node-Fast', baseUrl: `${base}/node-fast`, apiKey: 'k3', model: 'm3', enabled: true, priority: 30 },
+        ],
+      });
+
+      // 1. 429 -> TTFT stall watchdog -> Healthy fast node!
+      const failovers = [];
+      let streamed = '';
+      let thought = '';
+      const r1 = await mesh.chatStream({
+        localClient,
+        localConnected: true,
+        localModelName: 'qwen2.5-coder:7b',
+        model: 'qwen2.5-coder:7b',
+        messages: [{ role: 'user', content: 'Тест бесперебойности' }],
+        onToken: (c) => { streamed += c; },
+        onThinking: (t) => { thought += t; },
+        onFailover: (ev) => failovers.push(ev),
+      });
+
+      assert.equal(r1.content, 'Привет с турбо-сервера!');
+      assert.equal(streamed, 'Привет с турбо-сервера!');
+      assert.equal(thought, 'Думаю быстро');
+      assert.equal(r1.metrics.nodeId, 'n3');
+      assert.equal(r1.metrics.failoverCount, 2);
+      assert.equal(failovers.length, 2);
+
+      // Circuit breaker MUST have put n1 and n2 on cooldown, so next request hits n3 directly (0 failovers!)
+      const stAfter = mesh.getStatus();
+      assert.equal(stAfter.nodes.find((n) => n.id === 'n1').health.status, 'cooldown');
+      assert.equal(stAfter.nodes.find((n) => n.id === 'n2').health.status, 'cooldown');
+      assert.equal(stAfter.nodes.find((n) => n.id === 'n3').health.status, 'healthy');
+
+      const rDirect = await mesh.chatStream({
+        localClient,
+        localConnected: true,
+        localModelName: 'qwen2.5-coder:7b',
+        model: 'qwen2.5-coder:7b',
+        messages: [{ role: 'user', content: 'Второй запрос' }],
+      });
+      assert.equal(rDirect.metrics.nodeId, 'n3');
+      assert.equal(rDirect.metrics.failoverCount, 0);
+
+      // 2. Multi-key rotation inside a single node (key1 429 -> key2 200!)
+      mesh.updateConfig({
+        nodes: [
+          { id: 'nmk', presetId: 'custom_openai', name: 'MultiKey', baseUrl: `${base}/node-multikey`, apiKey: 'key_bad_429, key_good_200', model: 'mk', enabled: true, priority: 10 },
+        ],
+      });
+      const rMk = await mesh.chatStream({
+        model: 'mk',
+        messages: [{ role: 'user', content: 'Ротация ключей' }],
+      });
+      assert.equal(rMk.content, 'Успех через второй ключ!');
+      assert.equal(rMk.metrics.failoverCount, 1);
+
+      // 3. Mid-stream drop -> seamless continuation on backup node!
+      mesh.updateConfig({
+        seamlessMidStreamResume: true,
+        nodes: [
+          { id: 'ndrop', presetId: 'custom_openai', name: 'Node-Drop', baseUrl: `${base}/node-drop`, apiKey: 'kd', model: 'md', enabled: true, priority: 10 },
+          { id: 'nfast', presetId: 'custom_openai', name: 'Node-Fast', baseUrl: `${base}/node-fast`, apiKey: 'kf', model: 'mf', enabled: true, priority: 20 },
+        ],
+      });
+      let midText = '';
+      const rMid = await mesh.chatStream({
+        model: 'md',
+        messages: [{ role: 'user', content: 'Дай длинный ответ' }],
+        onToken: (c) => { midText += c; },
+      });
+      assert.equal(rMid.content, 'Первая часть ответа, и бесшовное продолжение!');
+      assert.equal(midText, 'Первая часть ответа, и бесшовное продолжение!');
+      assert.equal(rMid.metrics.failoverCount, 1);
+
+      // 4. All cloud nodes 429 -> automatic seamless fallback to Local Ollama!
+      mesh.updateConfig({
+        autoFallbackLocal: true,
+        nodes: [
+          { id: 'nonly429', presetId: 'custom_openai', name: 'Node-429', baseUrl: `${base}/node-429`, apiKey: 'k1', model: 'm1', enabled: true, priority: 10 },
+        ],
+      });
+      const rLocal = await mesh.chatStream({
+        localClient,
+        localConnected: true,
+        localModelName: 'qwen2.5-coder:7b',
+        model: 'qwen2.5-coder:7b',
+        messages: [{ role: 'user', content: 'Привет, ответь локально' }],
+      });
+      assert.equal(rLocal.metrics.provider, 'ollama');
+      assert.equal(rLocal.metrics.failoverCount, 1);
+      assert.ok(rLocal.content.length > 0);
+    } finally {
+      if (stalledReqRef) { try { stalledReqRef.destroy(); } catch {} }
+      localClient.destroy();
+      await mockOllama.stop();
+      if (typeof mockCloud.closeAllConnections === 'function') mockCloud.closeAllConnections();
+      await new Promise((r) => mockCloud.close(r));
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('serves /api/cloud/* and full SSE /api/chat without local Ollama + uninterrupted cloud_auto image failover', async () => {
+    const tmp = await makeTempDir();
+    // Tiny valid 1x1 PNG buffer padded >300 bytes for realistic validation
+    const fakePng = Buffer.concat([
+      Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de', 'hex'),
+      Buffer.alloc(320, 0x42),
+    ]);
+
+    let hordePollCount = 0;
+    const mockExt = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        if (req.url === '/llm/models') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ data: [{ id: 'turbo-free-120b' }] }));
+          return;
+        }
+        if (req.url === '/llm/chat/completions') {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Работает без локальной Ollama!' } }] })}\n\n`);
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { completion_tokens: 10 } })}\n\n`);
+          res.write('data: [DONE]\n\n');
+          res.end();
+          return;
+        }
+        // Simulate Pollinations 429 -> ImageGenManager MUST automatically fail over to AI Horde!
+        if (req.url.startsWith('/pollinations/')) {
+          res.writeHead(429, { 'Content-Type': 'text/plain' });
+          res.end('rate limited');
+          return;
+        }
+        if (req.url === '/horde/generate/async') {
+          res.writeHead(202, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ id: 'job-horde-42' }));
+          return;
+        }
+        if (req.url === '/horde/generate/check/job-horde-42') {
+          hordePollCount++;
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ done: hordePollCount >= 2, wait_time: 1, queue_position: 0, faulted: false }));
+          return;
+        }
+        if (req.url === '/horde/generate/status/job-horde-42') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ generations: [{ img: fakePng.toString('base64'), model: 'FLUX-Community' }] }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+
+    await new Promise((r) => mockExt.listen(0, '127.0.0.1', r));
+    const extBase = `http://127.0.0.1:${mockExt.address().port}`;
+
+    const imgMgr = new ImageGenManager({
+      baseDir: path.join(tmp, 'img-store'),
+      cloudImageEndpoints: {
+        pollinationsKeylessBase: `${extBase}/pollinations`,
+        pollinationsUnifiedBase: `${extBase}/pollinations`,
+        aihordeBase: `${extBase}/horde`,
+      },
+    });
+
+    // Point explicitHost to a closed port so local Ollama is definitively offline!
+    const web = await startWebServer({
+      workspaceDir: tmp,
+      explicitHost: 'http://127.0.0.1:1',
+      port: 0,
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      storageDir: path.join(tmp, 'web-store'),
+      imageGen: imgMgr,
+    });
+
+    try {
+      const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+
+      // 1. Add custom fast cloud node via REST API & enable cloud_only
+      const saved = await (await fetch(`${web.url}/api/cloud/node/save`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          presetId: 'custom_openai',
+          name: 'Mock-Groq',
+          baseUrl: `${extBase}/llm`,
+          apiKey: 'gsk_secret_1234567890',
+          model: 'turbo-free-120b',
+          enabled: true,
+          priority: 1,
+        }),
+      })).json();
+      assert.equal(saved.ok, true);
+      assert.equal(saved.node.maskedKey, 'gsk_…7890');
+      assert.ok(!JSON.stringify(saved).includes('gsk_secret_1234567890'), 'Raw API key must never leak in status JSON');
+
+      const cfgRes = await (await fetch(`${web.url}/api/cloud/config`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ mode: 'cloud_only', strategy: 'priority' }),
+      })).json();
+      assert.equal(cfgRes.ok, true);
+      assert.equal(cfgRes.canServe, true);
+
+      // 2. Probe node & fetch live models
+      const probeRes = await (await fetch(`${web.url}/api/cloud/probe`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ id: saved.node.id }),
+      })).json();
+      assert.equal(probeRes.ok, true);
+      assert.equal(probeRes.results[0].ok, true);
+      assert.deepEqual(probeRes.results[0].models, ['turbo-free-120b']);
+
+      // 3. Stream /api/chat completely WITHOUT local Ollama running!
+      const chatResp = await fetch(`${web.url}/api/chat`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ message: 'Привет из облака!' }),
+      });
+      assert.equal(chatResp.status, 200);
+      const sseText = await chatResp.text();
+      assert.ok(sseText.includes('Работает без локальной Ollama!'), `Expected streamed cloud text in SSE: ${sseText.slice(0, 300)}`);
+      assert.ok(sseText.includes('event: done'));
+
+      // 4. Test uninterrupted cloud_auto Image Generation failover (Pollinations 429 -> AI Horde success!)
+      const imgOut = await imgMgr.generateImage({
+        prompt: 'cyberpunk cat neon city',
+        width: 512,
+        height: 512,
+        steps: 15,
+        settingsOverride: { backend: 'cloud_auto' },
+      });
+      assert.equal(imgOut.backendUsed, 'cloud:aihorde');
+      assert.ok(fs.existsSync(imgOut.path));
+
+      // 4b. Verify ROUND_ROBIN quota balancing rotates across healthy nodes
+      const rrMesh = new CloudMeshManager({ configPath: path.join(tmp, 'rr.json') });
+      rrMesh.updateConfig({
+        mode: CLOUD_MODES.CLOUD_ONLY,
+        strategy: CLOUD_STRATEGIES.ROUND_ROBIN,
+        nodes: [
+          { id: 'a', presetId: 'custom_openai', name: 'A', baseUrl: `${extBase}/llm`, model: 'mA', enabled: true, priority: 10 },
+          { id: 'b', presetId: 'custom_openai', name: 'B', baseUrl: `${extBase}/llm`, model: 'mB', enabled: true, priority: 20 },
+        ],
+      });
+      const plan1 = rrMesh.selectExecutionPlan();
+      const plan2 = rrMesh.selectExecutionPlan();
+      assert.equal(plan1[0].id, 'a');
+      assert.equal(plan2[0].id, 'b');
+
+      // 5. Verify Web UI HTML has Cloud Mesh drawer, valid JS syntax & zero missing IDs
+      const html = buildWebUiHtml({ sessionToken: 't', version: '1.7.0' });
+      assert.ok(html.includes('id="btnDrawerCloud"'));
+      assert.ok(html.includes('id="drawerCloud"'));
+      assert.ok(html.includes('value="cloud_auto"'));
+      const m = html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(m);
+      assert.doesNotThrow(() => new Function(m[1]));
+      const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((x) => x[1]));
+      const refs = [...m[1].matchAll(/getElementById\('([^']+)'\)/g)].map((x) => x[1]);
+      const missing = [...new Set(refs.filter((id) => !ids.has(id)))];
+      assert.deepEqual(missing, []);
+    } finally {
+      await web.close();
+      if (typeof mockExt.closeAllConnections === 'function') mockExt.closeAllConnections();
+      await new Promise((r) => mockExt.close(r));
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+// ============================================================================
+// 24. Expanded 24-Server Cluster & Verified-Working Active Failover (v1.7.0)
+// ============================================================================
+describe('24. Expanded 24-Server Cluster & Verified-Working Active Failover (v1.7.0)', () => {
+  it('ships 24 curated OpenAI-compatible servers & pre-loads all 3 zero-key servers out of the box', async () => {
+    assert.ok(FREE_PROVIDER_PRESETS.length >= 24, `Expected >=24 presets, got ${FREE_PROVIDER_PRESETS.length}`);
+    const ids = new Set(FREE_PROVIDER_PRESETS.map((p) => p.id));
+    for (const reqId of [
+      'groq', 'gemini', 'nvidia_nim', 'openrouter', 'zai_glm', 'cohere', 'cloudflare',
+      'ollama_cloud', 'anyapi', 'meganova', 'fireworks', 'alibaba_qwen', 'pollinations_key',
+      'ovhcloud_free', 'pollinations_free', 'aihorde_free',
+      'cerebras', 'sambanova', 'siliconflow', 'huggingface', 'mistral', 'deepseek', 'together', 'custom_openai',
+    ]) {
+      assert.ok(ids.has(reqId), `Missing expected server preset: ${reqId}`);
+    }
+    const tmp = await makeTempDir();
+    try {
+      const mesh = new CloudMeshManager({ configPath: path.join(tmp, 'fresh.json') });
+      const defaultPresetIds = mesh.config.nodes.map((n) => n.presetId);
+      assert.ok(defaultPresetIds.includes('ovhcloud_free'), 'OVHcloud EU keyless should be pre-loaded');
+      assert.ok(defaultPresetIds.includes('pollinations_free'), 'Pollinations keyless should be pre-loaded');
+      assert.ok(defaultPresetIds.includes('aihorde_free'), 'AI Horde keyless should be pre-loaded');
+      const ovhNode = mesh.config.nodes.find((n) => n.presetId === 'ovhcloud_free');
+      assert.ok(ovhNode.fallbackModels.length >= 2, 'OVHcloud keyless should include fallbackModels for quota multiplication');
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('on failure runs parallel rescue probe, skips dead standbys & switches straight to a verified known-working server', async () => {
+    const tmp = await makeTempDir();
+    const chatHits = [];
+    const modelHits = [];
+
+    const mockCluster = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        if (req.url.endsWith('/models')) {
+          modelHits.push(req.url);
+          if (req.url === '/dead-502/models') {
+            res.writeHead(502, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: 'Bad Gateway' } }));
+            return;
+          }
+          if (req.url === '/dead-401/models') {
+            res.writeHead(401, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: 'Invalid API key' } }));
+            return;
+          }
+          if (req.url === '/alive-verified/models') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ data: [{ id: 'verified-fast-model' }] }));
+            return;
+          }
+          res.writeHead(503);
+          res.end('down');
+          return;
+        }
+
+        const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+        chatHits.push({ url: req.url, model: body.model });
+
+        if (req.url === '/primary-down/chat/completions') {
+          res.writeHead(503, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'Service Unavailable' } }));
+          return;
+        }
+        if (req.url === '/dead-502/chat/completions' || req.url === '/dead-401/chat/completions') {
+          res.writeHead(502);
+          res.end('should have been skipped by rescue probe!');
+          return;
+        }
+        if (req.url === '/alive-verified/chat/completions') {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Ответ с заведомо рабочего сервера!' } }] })}\n\n`);
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { completion_tokens: 14 } })}\n\n`);
+          res.write('data: [DONE]\n\n');
+          res.end();
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+
+    await new Promise((r) => mockCluster.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${mockCluster.address().port}`;
+
+    try {
+      const mesh = new CloudMeshManager({ configPath: path.join(tmp, 'rescue.json') });
+      mesh.updateConfig({
+        mode: CLOUD_MODES.CLOUD_ONLY,
+        strategy: CLOUD_STRATEGIES.PRIORITY,
+        preferVerifiedWorking: true,
+        rescueProbeOnFailure: true,
+        rescueProbeTimeoutMs: 2000,
+        nodes: [
+          { id: 'n_primary', presetId: 'custom_openai', name: 'Primary-503', baseUrl: `${base}/primary-down`, model: 'm0', enabled: true, priority: 10 },
+          { id: 'n_dead502', presetId: 'custom_openai', name: 'Dead-502', baseUrl: `${base}/dead-502`, model: 'm1', enabled: true, priority: 20 },
+          { id: 'n_dead401', presetId: 'custom_openai', name: 'Dead-401', baseUrl: `${base}/dead-401`, model: 'm2', enabled: true, priority: 30 },
+          { id: 'n_alive', presetId: 'custom_openai', name: 'Alive-Verified', baseUrl: `${base}/alive-verified`, model: 'verified-fast-model', enabled: true, priority: 40 },
+        ],
+      });
+
+      const failoverEvents = [];
+      const r1 = await mesh.chatStream({
+        model: 'm0',
+        messages: [{ role: 'user', content: 'Проверь автопереключение' }],
+        onFailover: (ev) => failoverEvents.push(ev),
+      });
+
+      assert.equal(r1.content, 'Ответ с заведомо рабочего сервера!');
+      assert.equal(r1.metrics.nodeId, 'n_alive');
+      assert.equal(r1.metrics.verified, true);
+      assert.equal(r1.metrics.failoverCount, 1, 'Must jump straight to alive server in 1 hop after parallel rescue probe');
+      assert.equal(failoverEvents.length, 1);
+      assert.equal(failoverEvents[0].verified, true);
+      assert.equal(failoverEvents[0].skippedDead.length, 2, 'Both dead standby servers must be skipped before chat');
+      // Crucially: dead standby nodes must NEVER have been hit on /chat/completions!
+      assert.equal(chatHits.some((h) => h.url.includes('/dead-')), false, 'Dead standbys must not receive chat requests');
+      assert.ok(modelHits.includes('/alive-verified/models'));
+
+      // Sticky known-working node promotion: even if primary cooldown is reset, verified n_alive stays #1!
+      mesh.resetHealth('n_primary');
+      assert.equal(mesh.activeWorkingNodeId, 'n_alive');
+      assert.equal(mesh.isNodeVerified('n_alive'), true);
+      assert.equal(mesh.isNodeVerified('n_primary'), false);
+
+      const r2 = await mesh.chatStream({
+        model: 'm0',
+        messages: [{ role: 'user', content: 'Следующий вопрос сразу на проверенный' }],
+      });
+      assert.equal(r2.metrics.nodeId, 'n_alive', 'Verified known-working server must stay preferred ahead of unverified primary');
+      assert.equal(r2.metrics.failoverCount, 0);
+    } finally {
+      if (typeof mockCluster.closeAllConnections === 'function') mockCluster.closeAllConnections();
+      await new Promise((r) => mockCluster.close(r));
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('handles multi-model 429 fallback, /api/cloud/find-working & verified-first Cloudflare FLUX cloud_auto image failover', async () => {
+    const tmp = await makeTempDir();
+    const fakePng = Buffer.concat([
+      Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de', 'hex'),
+      Buffer.alloc(320, 0x77),
+    ]);
+    const imgHits = [];
+
+    const mockSrv = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        if (req.url === '/dead/models') {
+          res.writeHead(503);
+          res.end('down');
+          return;
+        }
+        if (req.url === '/mm/models') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ data: [{ id: 'model-primary' }, { id: 'model-backup' }] }));
+          return;
+        }
+        if (req.url === '/mm/chat/completions') {
+          const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          if (body.model === 'model-primary') {
+            res.writeHead(429, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: 'Model quota reached' } }));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Успех на запасной модели!' } }] })}\n\n`);
+          res.write('data: [DONE]\n\n');
+          res.end();
+          return;
+        }
+        // Image endpoints: Pollinations fails with 429, Cloudflare Workers AI succeeds!
+        if (req.url.startsWith('/pol/')) {
+          imgHits.push('pollinations');
+          res.writeHead(429);
+          res.end('429');
+          return;
+        }
+        if (req.url.startsWith('/cf/acc123/ai/run/')) {
+          imgHits.push('cloudflare');
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true, result: { image: fakePng.toString('base64') } }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+
+    await new Promise((r) => mockSrv.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${mockSrv.address().port}`;
+
+    const web = await startWebServer({
+      workspaceDir: tmp,
+      explicitHost: 'http://127.0.0.1:1',
+      port: 0,
+      permMode: PERMISSION_MODES.FULL_COMPUTER,
+      storageDir: path.join(tmp, 'ws'),
+    });
+
+    try {
+      // 1. Multi-model fallback within same provider on HTTP 429
+      const mmMesh = new CloudMeshManager({ configPath: path.join(tmp, 'mm.json') });
+      mmMesh.updateConfig({
+        mode: CLOUD_MODES.CLOUD_ONLY,
+        nodes: [
+          {
+            id: 'n_mm',
+            presetId: 'custom_openai',
+            name: 'MultiModel-Node',
+            baseUrl: `${base}/mm`,
+            model: 'model-primary',
+            fallbackModels: ['model-backup'],
+            enabled: true,
+            priority: 10,
+          },
+        ],
+      });
+      const rMm = await mmMesh.chatStream({
+        model: 'model-primary',
+        messages: [{ role: 'user', content: 'Тест запасной модели' }],
+      });
+      assert.equal(rMm.content, 'Успех на запасной модели!');
+      assert.equal(rMm.metrics.nodeModel, 'model-backup');
+      assert.equal(rMm.metrics.failoverCount, 1);
+
+      // 2. /api/cloud/find-working finds and pins the live verified server across dead nodes
+      const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+      await fetch(`${web.url}/api/cloud/config`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          mode: 'cloud_only',
+          nodes: [
+            { id: 'd1', presetId: 'custom_openai', name: 'Dead-One', baseUrl: `${base}/dead`, model: 'x', enabled: true, priority: 10 },
+            { id: 'w1', presetId: 'custom_openai', name: 'Live-Verified', baseUrl: `${base}/mm`, model: 'model-backup', enabled: true, priority: 20 },
+          ],
+        }),
+      });
+      const fw = await (await fetch(`${web.url}/api/cloud/find-working`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ timeoutMs: 2500 }),
+      })).json();
+      assert.equal(fw.ok, true);
+      assert.equal(fw.best.id, 'w1');
+      assert.equal(fw.verifiedCount, 1);
+      assert.equal(fw.cloud.activeWorkingNodeId, 'w1');
+      assert.equal(fw.cloud.nodes.find((n) => n.id === 'w1').isActiveWorking, true);
+
+      // 3. Cloudflare FLUX image generation + verified-first cloud_auto health memory
+      const imgMgr = new ImageGenManager({
+        baseDir: path.join(tmp, 'img2'),
+        cloudImageEndpoints: {
+          pollinationsKeylessBase: `${base}/pol`,
+          pollinationsUnifiedBase: `${base}/pol`,
+          cloudflareBase: `${base}/cf`,
+          aihordeBase: `${base}/horde`,
+        },
+      });
+      // First generation with Pollinations failing and Cloudflare succeeding
+      imgMgr._markCloudImgFailure('pollinations', new Error('429'), 60000);
+      const out1 = await imgMgr.generateImage({
+        prompt: 'sunset mountains minimal art',
+        width: 512,
+        height: 512,
+        steps: 12,
+        settingsOverride: {
+          backend: 'cloud_auto',
+          cloudflareAccountId: 'acc123',
+          cloudflareApiToken: 'cf_tok_test',
+        },
+      });
+      assert.equal(out1.backendUsed, 'cloud:cloudflare');
+      assert.equal(imgHits.includes('pollinations'), false, 'Cooling Pollinations must be skipped in favor of working Cloudflare');
+      assert.equal(imgMgr.getCloudImageHealthSummary().cloudflare_img.verified, true);
+
+      // 4. Verify Desktop Web UI & Android APK HTML both include new v1.7.0 controls & compile cleanly
+      const webHtml = buildWebUiHtml({ sessionToken: 't', version: '1.7.0' });
+      assert.ok(webHtml.includes('id="btnCloudFindWorking"'));
+      assert.ok(webHtml.includes('id="cloudPresetSearch"'));
+      assert.ok(webHtml.includes('value="cloudflare_img"'));
+      const andHtml = fs.readFileSync(path.join(process.cwd(), 'android', 'assets', 'index.html'), 'utf8');
+      assert.ok(andHtml.includes('id="btnMobProbeCloud"'));
+      assert.ok(andHtml.includes('ovhcloud_free'));
+      assert.ok(andHtml.includes('zai_glm'));
+      const am = andHtml.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(am);
+      assert.doesNotThrow(() => new Function(am[1]));
+    } finally {
+      await web.close();
+      if (typeof mockSrv.closeAllConnections === 'function') mockSrv.closeAllConnections();
+      await new Promise((r) => mockSrv.close(r));
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+// =====================================================================
+// SUITE 25: v1.8.0 Local AI Turbo Accelerator (8GB RAM / 10B Booster) & 30-Server Catalog
+// =====================================================================
+describe('25. Local AI Turbo Accelerator (R5 7430U / 8GB / 10B) & 30-Server Pool', () => {
+  it('ships 30 curated providers including BlockRun/Kilo keyless + OpenTyphoon/DreamPrompting/Vaaya/Requesty', async () => {
+    const {
+      FREE_PROVIDER_PRESETS,
+      CloudMeshManager,
+      resolveOpenAiEndpoint,
+    } = await import('../src/cloud-mesh.js');
+    assert.ok(FREE_PROVIDER_PRESETS.length >= 30, `Expected >=30 presets, got ${FREE_PROVIDER_PRESETS.length}`);
+    const ids = new Set(FREE_PROVIDER_PRESETS.map((p) => p.id));
+    for (const id of ['blockrun_free', 'kilo_gateway', 'opentyphoon', 'dreamprompting', 'vaaya', 'requesty', 'groq', 'gemini', 'nvidia_nim']) {
+      assert.ok(ids.has(id), `Missing preset: ${id}`);
+    }
+    assert.equal(
+      resolveOpenAiEndpoint('https://api.kilo.ai/api/gateway', '/chat/completions'),
+      'https://api.kilo.ai/api/gateway/chat/completions'
+    );
+    assert.equal(
+      resolveOpenAiEndpoint('https://blockrun.ai/api/v1', '/chat/completions'),
+      'https://blockrun.ai/api/v1/chat/completions'
+    );
+    const gemini = FREE_PROVIDER_PRESETS.find((p) => p.id === 'gemini');
+    assert.equal(gemini.defaultModel, 'gemini-3.6-flash');
+
+    const tmp = await makeTempDir('oc-v180-mesh-');
+    try {
+      const mesh = new CloudMeshManager({ configPath: path.join(tmp, 'mesh.json') });
+      const st = mesh.getStatus();
+      assert.equal(st.nodes.length, 5);
+      assert.equal(st.nodes[0].presetId, 'blockrun_free');
+      assert.equal(st.nodes[1].presetId, 'kilo_gateway');
+      assert.equal(st.readyCount, 5);
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('profiles Ryzen 5 7430U + 8GB RAM accurately, computes Anti-SWAP RAM fit, redacts secrets, and creates launcher scripts', async () => {
+    const {
+      detectHardwareProfile,
+      estimateRamFit,
+      maskSensitiveText,
+      LocalTurboEngine,
+    } = await import('../src/local-turbo.js');
+
+    const r5Host = {
+      platform: 'win32',
+      arch: 'x64',
+      cpuModel: 'AMD Ryzen 5 7430U with Radeon Graphics',
+      logicalCores: 12,
+      totalRamBytes: 8 * (1024 ** 3),
+      freeRamBytes: 4.9 * (1024 ** 3),
+    };
+    const hw = detectHardwareProfile(r5Host);
+    assert.equal(hw.physicalCores, 6);
+    assert.equal(hw.recommendedThreads, 6);
+    assert.equal(hw.isAmdApu, true);
+    assert.equal(hw.supportsVulkanIgupHint, true);
+    assert.equal(hw.ramTier, 'ultra_low_ram');
+    assert.equal(hw.recommendedKvCache, 'q4_0');
+    assert.equal(hw.recommendedNumCtx, 2048);
+    assert.equal(hw.recommendedNumBatch, 256);
+
+    // Heavy 6.6 GB Q4 12B model MUST trigger swap_risk on 8 GB Windows
+    const heavyFit = estimateRamFit({
+      hw,
+      modelName: 'mistral-nemo:12b-q4_K_M',
+      modelSizeBytes: Math.round(6.6 * (1024 ** 3)),
+      numCtx: 4096,
+      kvCacheType: 'f16',
+      numParallel: 4,
+    });
+    assert.equal(heavyFit.status, 'swap_risk');
+
+    // Optimized 4.3 GB IQ3_XXS/Q2_K 12B model with q4_0 KV + num_parallel=1 + ctx=2048 fits without swap!
+    const fastFit = estimateRamFit({
+      hw,
+      modelName: 'mistral-nemo:12b-instruct-2407-q2_K',
+      modelSizeBytes: Math.round(4.3 * (1024 ** 3)),
+      numCtx: 2048,
+      kvCacheType: 'q4_0',
+      numParallel: 1,
+      numBatch: 256,
+    });
+    assert.notEqual(fastFit.status, 'swap_risk');
+    assert.ok(fastFit.savedRamGb >= 1.5, `Expected >=1.5 GB KV savings, got ${fastFit.savedRamGb}`);
+
+    // Privacy secret masking before cloud offload
+    const masked = maskSensitiveText('Key sk-secret1234567890abcdef and ghp_AbCdEfGhIjKlMnOpQrStUvWxYz and password=MySecretPass99');
+    assert.equal(masked.includes('sk-secret1234567890abcdef'), false);
+    assert.equal(masked.includes('ghp_AbCdEfGhIjKlMnOpQrStUvWxYz'), false);
+    assert.equal(masked.includes('MySecretPass99'), false);
+    assert.ok(masked.includes('[REDACTED_KEY]'));
+
+    const tmp = await makeTempDir('oc-v180-turbo-');
+    try {
+      const turbo = new LocalTurboEngine({ configPath: path.join(tmp, 'turbo.json'), hwOverride: r5Host });
+      assert.equal(turbo.isEnabled(), true, 'Auto-enables on <=8GB RAM hosts');
+      turbo.applyPreset('8gb_10b_extreme');
+      turbo.updateConfig({ enableVulkan: true });
+
+      const opts = turbo.getOptimalOllamaOptions({ num_ctx: 8192 }, { modelName: 'mistral-nemo:12b-q2_K' });
+      assert.equal(opts.num_thread, 6);
+      assert.equal(opts.num_ctx, 2048);
+      assert.equal(opts.num_batch, 256);
+      assert.equal(opts.use_mmap, true);
+      assert.equal(opts.use_mlock, false);
+      assert.equal(opts.low_vram, true);
+
+      const envRes = turbo.applyOllamaEnvVars({ persistToOs: false, scriptDir: tmp });
+      assert.equal(envRes.ok, true);
+      assert.equal(envRes.env.OLLAMA_FLASH_ATTENTION, '1');
+      assert.equal(envRes.env.OLLAMA_KV_CACHE_TYPE, 'q4_0');
+      assert.equal(envRes.env.OLLAMA_NUM_PARALLEL, '1');
+      assert.equal(envRes.env.OLLAMA_VULKAN, '1');
+      const batText = await fsp.readFile(envRes.batPath, 'utf8');
+      assert.ok(batText.includes('set OLLAMA_KV_CACHE_TYPE=q4_0'));
+      assert.ok(batText.includes('set OLLAMA_VULKAN=1'));
+      assert.ok(fs.existsSync(envRes.shPath));
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('accelerates local 10B via Cloud Context Compression, Draft-Refine, Auto-Burst, Pre-Unload & REST API', async () => {
+    const { CloudMeshManager, CLOUD_MODES, ResilientClientRouter } = await import('../src/cloud-mesh.js');
+    const { LocalTurboEngine, TURBO_ACCELERATOR_MODES } = await import('../src/local-turbo.js');
+
+    const tmp = await makeTempDir('oc-v180-e2e-');
+    let cloudCalls = 0;
+    let lastCloudPrompt = '';
+
+    // Mock ultra-fast cloud server (simulating BlockRun / Kilo / Groq)
+    const mockCloud = http.createServer((req, res) => {
+      if (req.url.endsWith('/models')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ data: [{ id: 'fast-cloud' }] }));
+        return;
+      }
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        cloudCalls++;
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        lastCloudPrompt = JSON.stringify(body.messages || []);
+        const isCompress = /компрессор контекста/i.test(lastCloudPrompt);
+        const text = isCompress
+          ? 'Сводка: проект app.js, рефакторинг завершён, исправлен баг с памятью.'
+          : 'Быстрый черновик решения от облачного сервера.';
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`);
+        res.write('data: [DONE]\n\n');
+        res.end();
+      });
+    });
+    await new Promise((r) => mockCloud.listen(0, '127.0.0.1', r));
+    const cloudBase = `http://127.0.0.1:${mockCloud.address().port}/v1`;
+
+    // Mock local Ollama client recording tuned options, compressed messages & unloads
+    const unloadedModels = [];
+    const localCalls = [];
+    const fakeLocalClient = {
+      async listRunningModels() {
+        return [{ name: 'old-heavy-model:8b' }];
+      },
+      async unloadModel(name) {
+        unloadedModels.push(name);
+        return { ok: true };
+      },
+      async chatStream(p) {
+        localCalls.push(p);
+        if (p.onToken) p.onToken('Финальный ответ локальной 10B модели!');
+        return {
+          content: 'Финальный ответ локальной 10B модели!',
+          thinking: '',
+          toolCalls: [],
+          metrics: { tokPerSec: 12.5, promptTokPerSec: 48.0, evalCount: 24, ttftMs: 420 },
+        };
+      },
+      destroy() {},
+    };
+
+    const r5Host = {
+      platform: 'win32',
+      arch: 'x64',
+      cpuModel: 'AMD Ryzen 5 7430U with Radeon Graphics',
+      logicalCores: 12,
+      totalRamBytes: 8 * (1024 ** 3),
+      freeRamBytes: 4.8 * (1024 ** 3),
+    };
+
+    const mesh = new CloudMeshManager({ configPath: path.join(tmp, 'mesh.json') });
+    mesh.updateConfig({
+      mode: CLOUD_MODES.LOCAL_ONLY, // Local model active, cloud acts as TURBO ACCELERATOR!
+      nodes: [
+        { id: 'c1', presetId: 'custom_openai', name: 'MockFastCloud', baseUrl: cloudBase, model: 'fast-cloud', enabled: true, priority: 10 },
+      ],
+    });
+    const turbo = new LocalTurboEngine({ configPath: path.join(tmp, 'turbo.json'), hwOverride: r5Host });
+    turbo.applyPreset('8gb_10b_extreme');
+    turbo.updateConfig({ compressThresholdTokens: 500 });
+
+    const router = new ResilientClientRouter({
+      cloudMesh: mesh,
+      localTurbo: turbo,
+      getLocalClient: () => fakeLocalClient,
+      getLocalConnected: () => true,
+      getLocalModelName: () => 'mistral-nemo:12b-q2_K',
+      getLocalModelSize: () => Math.round(4.5 * (1024 ** 3)),
+    });
+
+    const notices = [];
+    router.setTurnFailoverHandler((ev) => notices.push(ev));
+
+    // Build a huge 8,000+ char history containing a secret key that must be masked before compression
+    const longHistory = [
+      { role: 'system', content: 'Ты локальный AI кодер.' },
+      { role: 'user', content: 'Вот большой лог проекта app.js с ключом sk-live1234567890abcdef123456: ' + 'строка лога данных '.repeat(220) },
+      { role: 'assistant', content: 'Проанализировал файл app.js: ' + 'подробный разбор модуля '.repeat(180) },
+      { role: 'user', content: 'Теперь кратко исправь баг.' },
+    ];
+
+    try {
+      // 1. HYBRID_OFFLOAD -> Cloud compresses long history (<1s), unloads old model, runs tuned local 10B
+      const r1 = await router.chatStream({
+        model: 'mistral-nemo:12b-q2_K',
+        messages: longHistory,
+        options: { num_ctx: 8192 },
+      });
+      assert.equal(r1.content, 'Финальный ответ локальной 10B модели!');
+      assert.equal(cloudCalls, 1);
+      assert.equal(lastCloudPrompt.includes('sk-live1234567890abcdef123456'), false, 'Secret must be redacted before cloud compression');
+      assert.deepEqual(unloadedModels, ['old-heavy-model:8b']);
+      assert.equal(localCalls[0].options.num_thread, 6);
+      assert.equal(localCalls[0].options.num_ctx, 2048);
+      assert.equal(localCalls[0].options.num_batch, 256);
+      assert.ok(r1.metrics.localTurbo.compressedTokensSaved > 400);
+      assert.ok(notices.some((n) => n.action === 'cloud_compress'));
+
+      // 2. DRAFT_REFINE -> Cloud streams draft, local 10B receives draft and refines
+      turbo.updateConfig({ acceleratorMode: TURBO_ACCELERATOR_MODES.DRAFT_REFINE });
+      const r2 = await router.chatStream({
+        model: 'mistral-nemo:12b-q2_K',
+        messages: [{ role: 'user', content: 'Как ускорить цикл в JS?' }],
+        options: { num_ctx: 4096 },
+      });
+      assert.equal(r2.metrics.localTurbo.draftAssisted, true);
+      assert.ok(JSON.stringify(localCalls[1].messages).includes('Быстрый черновик решения'));
+
+      // 3. AUTO_BURST -> Monster prompt bursts to cloud directly
+      turbo.updateConfig({ acceleratorMode: TURBO_ACCELERATOR_MODES.AUTO_BURST, burstThresholdTokens: 500 });
+      const r3 = await router.chatStream({
+        model: 'mistral-nemo:12b-q2_K',
+        messages: longHistory,
+        options: { num_ctx: 4096 },
+      });
+      assert.equal(r3.metrics.localTurboAction, 'auto_burst');
+      assert.equal(turbo.stats.autoBurstsCount, 1);
+
+      // 4. Web Server /api/turbo/* REST endpoints + Web UI / Android HTML verification
+      const web = await startWebServer({
+        workspaceDir: tmp,
+        explicitHost: 'http://127.0.0.1:1',
+        permMode: PERMISSION_MODES.FULL_COMPUTER,
+        port: 0,
+        localTurbo: turbo,
+        storageDir: path.join(tmp, 'ws'),
+      });
+      try {
+        const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+        const stRes = await (await fetch(`${web.url}/api/turbo/status`, { headers })).json();
+        assert.equal(stRes.ok, true);
+        assert.equal(stRes.turbo.hardware.physicalCores, 6);
+        assert.ok(stRes.turbo.recommendedModels.length >= 6);
+        assert.ok(stRes.turbo.distributedGuides.length >= 3);
+
+        const preRes = await (await fetch(`${web.url}/api/turbo/apply-preset`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ preset: '8gb_10b_extreme' }),
+        })).json();
+        assert.equal(preRes.ok, true);
+        assert.equal(preRes.turbo.config.kvCacheType, 'q4_0');
+
+        const envApi = await (await fetch(`${web.url}/api/turbo/apply-env`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ persistToOs: false }),
+        })).json();
+        assert.equal(envApi.ok, true);
+        assert.equal(envApi.applied.env.OLLAMA_FLASH_ATTENTION, '1');
+      } finally {
+        await web.close();
+      }
+
+      // 5. Verify Web UI & Android HTML syntax + all new v1.8.0 DOM IDs
+      const webHtml = buildWebUiHtml({ sessionToken: 't', version: '1.8.0' });
+      for (const id of ['cloudPaneBoost', 'btnTurboPreset8gb', 'btnTurboApplyEnv', 'btnTurboBench', 'btnTurboCreateModelfile', 'turboVulkanChk', 'turboRecModelsList']) {
+        assert.ok(webHtml.includes(`id="${id}"`), `Missing Web UI DOM ID: ${id}`);
+      }
+      const wm = webHtml.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(wm);
+      assert.doesNotThrow(() => new Function(wm[1]));
+
+      const andHtml = fs.readFileSync(path.join(process.cwd(), 'android', 'assets', 'index.html'), 'utf8');
+      assert.ok(andHtml.includes('blockrun_free'));
+      assert.ok(andHtml.includes('kilo_gateway'));
+      assert.ok(andHtml.includes('opentyphoon'));
+      const am = andHtml.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(am);
+      assert.doesNotThrow(() => new Function(am[1]));
+    } finally {
+      if (typeof mockCloud.closeAllConnections === 'function') mockCloud.closeAllConnections();
+      await new Promise((r) => mockCloud.close(r));
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+// ============================================================================
+// SUITE 26: v1.8.1 Instant First-Token, Dynamic Tool Subset, Zero-Reload & Live Diagnostics
+// ============================================================================
+describe('v1.8.1 Instant First-Token, Dynamic Tool Subset, Zero-Reload & Live Diagnostics', () => {
+  it('detects casual greetings, chooses compact tag protocol on lowRam, skips 1850-tok NATIVE_TOOLS on привет., dynamically subsets heavy tools, compacts low-RAM tool outputs, deduplicates full warmup options & exposes /api/turbo/diagnose + /full-boost', async () => {
+    // 1. Casual greeting detector
+    assert.equal(isCasualConversationInput('привет.'), true);
+    assert.equal(isCasualConversationInput('Привет! Как дела?'), true);
+    assert.equal(isCasualConversationInput('hello!'), true);
+    assert.equal(isCasualConversationInput('спасибо'), true);
+    assert.equal(isCasualConversationInput('создай файл app.js'), false);
+    assert.equal(isCasualConversationInput('открой youtube.com'), false);
+    assert.equal(isCasualConversationInput('почини баг в src/agent.js'), false);
+
+    // 2. Low-RAM auto protocol chooses compact ~294-token 'tag' instead of ~1850-token 'native'
+    const qwen7b = { name: 'huihui_ai/qwen2.5-coder-abliterate:7b', parameterCountB: 7, supportsTools: true, isCloudVirtual: false };
+    assert.equal(chooseProtocol({ requested: 'auto', mode: 'agent', model: qwen7b, lowRam: true }), 'tag');
+    assert.equal(chooseProtocol({ requested: 'auto', mode: 'agent', model: qwen7b, lowRam: false }), 'native');
+    assert.equal(chooseProtocol({ requested: 'native', mode: 'agent', model: qwen7b, lowRam: true }), 'native');
+
+    // 2b. Dynamic intent-based NATIVE_TOOLS subset (zero tools deleted — just trims unused heavy schemas!)
+    const fileTools = selectRelevantNativeTools('создай файл app.js');
+    assert.equal(fileTools.length, 10, 'File turn should keep 10 core tools and skip 4 unused heavy schemas (~918 tokens saved)');
+    const webTools = selectRelevantNativeTools('открой сайт https://example.com и сделай скриншот');
+    assert.ok(webTools.some((t) => t.function.name === 'browser'));
+    assert.ok(!webTools.some((t) => t.function.name === 'github'));
+    const gitTools = selectRelevantNativeTools('покажи git status и сделай коммит в github');
+    assert.ok(gitTools.some((t) => t.function.name === 'github'));
+    const cloudTools = selectRelevantNativeTools('создай файл app.js', undefined, { isCloudVirtual: true });
+    assert.equal(cloudTools.length, 15, 'Cloud models keep all 15 tools (including http_api)');
+
+    // 3. AgentEngine KV-Cache-Aware Casual Fast-Path:
+    //    - Fresh "привет." sends ZERO tools + tiny ~30-token system prompt + num_predict=384
+    //    - Follow-up coding request restores filtered tools + full agent prompt
+    //    - Subsequent casual "спасибо" after tool history PRESERVES cached agent system prompt for 100% KV-cache hit!
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-fastpath-'));
+    try {
+      const captured = [];
+      let callNum = 0;
+      const fakeClient = {
+        async chatStream(params) {
+          callNum++;
+          captured.push({
+            tools: params.tools,
+            sysLen: (params.messages?.[0]?.content || '').length,
+            sys: params.messages?.[0]?.content || '',
+            numPredict: params.options?.num_predict,
+          });
+          if (callNum === 2) {
+            return {
+              content: '',
+              thinking: '',
+              toolCalls: [{ id: 'tc1', name: 'write_file', args: { path: 'demo.js', content: 'console.log(1);\n' } }],
+              metrics: { evalCount: 12, tokPerSec: 12, ttftMs: 120 },
+            };
+          }
+          params.onToken?.('Готово!');
+          return {
+            content: 'Готово!',
+            thinking: '',
+            toolCalls: [],
+            metrics: { evalCount: 5, tokPerSec: 12, ttftMs: 120 },
+          };
+        },
+      };
+      const perms = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.FULL_COMPUTER });
+      const tools = new ToolExecutor({ permissions: perms, undo: new UndoManager() });
+      const ctx = new ContextManager({ numCtx: 2048 });
+
+      const agent = new AgentEngine({
+        client: fakeClient,
+        permissions: perms,
+        tools,
+        context: ctx,
+        model: qwen7b,
+        mode: 'agent',
+        requestedProtocol: 'auto',
+        numCtx: 2048,
+        lowRam: false,
+      });
+      assert.equal(agent.activeProtocol, 'native');
+
+      await agent.runTurn('привет.', { onText: () => {} });
+      assert.equal(captured[0].tools, undefined, 'Casual greeting must NOT attach 14 NATIVE_TOOLS schemas');
+      assert.ok(captured[0].sysLen < 220, `Expected ultra-compact chat prompt (<220 chars), got ${captured[0].sysLen}`);
+      assert.equal(captured[0].numPredict, 384);
+
+      // Follow-up real coding request restores core tools & full agent prompt
+      await agent.runTurn('создай файл demo.js с console.log(1)', { onText: () => {} });
+      assert.ok(Array.isArray(captured[1].tools) && captured[1].tools.length === 10, 'Coding turn gets 10 core tools');
+      assert.ok(captured[1].sysLen > 300, 'Action turn must include full agent system prompt');
+
+      // Mid-agent casual "спасибо" keeps cached agent system prompt prefix (100% KV-cache hit!)
+      const beforeThx = captured.length;
+      await agent.runTurn('спасибо', { onText: () => {} });
+      assert.equal(captured[beforeThx].tools, undefined);
+      assert.equal(captured[beforeThx].sys, captured[1].sys, 'Mid-agent casual turn must preserve system prompt prefix for KV-cache reuse');
+
+      // 4. OllamaClient.warmupModel accepts full Turbo options object & caches by serialized signature
+      const warmupPayloads = [];
+      const mockSrv = http.createServer((req, res) => {
+        let body = '';
+        req.on('data', (c) => (body += c));
+        req.on('end', () => {
+          warmupPayloads.push(JSON.parse(body));
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ done: true }));
+        });
+      });
+      await new Promise((r) => mockSrv.listen(0, '127.0.0.1', r));
+      const port = mockSrv.address().port;
+      try {
+        const oc = new OllamaClient(`http://127.0.0.1:${port}`);
+        const turboOpts = { num_ctx: 2048, num_thread: 6, num_batch: 256, use_mmap: true, use_mlock: false, low_vram: true };
+        const w1 = await oc.warmupModel(qwen7b.name, turboOpts, '3m');
+        assert.equal(w1.ok, true);
+        assert.equal(w1.cached, false);
+        assert.deepEqual(warmupPayloads[0].options, turboOpts);
+        assert.equal(warmupPayloads[0].keep_alive, '3m');
+
+        const w2 = await oc.warmupModel(qwen7b.name, { ...turboOpts }, '3m');
+        assert.equal(w2.cached, true);
+        assert.equal(warmupPayloads.length, 1);
+
+        const w3 = await oc.warmupModel(qwen7b.name, { ...turboOpts, num_ctx: 4096 }, '3m');
+        assert.equal(w3.cached, false);
+        assert.equal(warmupPayloads.length, 2);
+        oc.destroy();
+      } finally {
+        await new Promise((r) => mockSrv.close(r));
+      }
+
+      // 5. LocalTurboEngine: draft skips greetings, offline tool compaction shrinks bloat, live diagnostics catches issues, Windows .bat uses AboveNormal
+      const { LocalTurboEngine } = await import('../src/local-turbo.js');
+      let cloudCalls = 0;
+      const turbo = new LocalTurboEngine({
+        configPath: path.join(tmp, 'local-turbo.json'),
+        hwOverride: {
+          cpuModel: 'AMD Ryzen 5 7430U',
+          logicalCores: 12,
+          physicalCores: 6,
+          totalRamBytes: 8 * 1024 ** 3,
+          freeRamBytes: Math.round(0.9 * 1024 ** 3),
+          gpuVendor: 'amd_igpu',
+        },
+      });
+      const fakeMesh = {
+        config: { mode: 'turbo_failover' },
+        getEnabledNodes: () => [{ id: 'n1', enabled: true }],
+        async chatStream() {
+          cloudCalls++;
+          return { content: 'draft' };
+        },
+      };
+      const skipped = await turbo.generateCloudDraft([{ role: 'user', content: 'привет.' }], { cloudMesh: fakeMesh });
+      assert.equal(skipped, null);
+      assert.equal(cloudCalls, 0);
+
+      // Offline low-RAM tool output compaction
+      const bigToolOut = 'A'.repeat(4500);
+      const compactRes = turbo.compactMessagesForLowRam(
+        [
+          { role: 'system', content: 'sys' },
+          { role: 'tool', content: bigToolOut },
+          { role: 'assistant', content: 'ok' },
+          { role: 'user', content: 'next' },
+        ],
+        1600
+      );
+      assert.ok(compactRes.savedTokens > 700, `Expected >700 saved tokens, got ${compactRes.savedTokens}`);
+      assert.ok(compactRes.messages[1].content.includes('сжато'));
+
+      // Live diagnostics catches multi-model bloat + SSD swap + AMD Vulkan tip + oversized ctx
+      const fakeOllama = {
+        async listRunningModels() {
+          return [
+            { name: 'qwen2.5-coder:7b', size: 4.7 * 1024 ** 3, size_vram: 0, context_length: 4096 },
+            { name: 'llama3.2:3b', size: 2.0 * 1024 ** 3, size_vram: 0, context_length: 4096 },
+          ];
+        },
+      };
+      const diag = await turbo.diagnoseLiveOllama(fakeOllama, { name: 'qwen2.5-coder:7b', size: 4.7 * 1024 ** 3 });
+      assert.equal(diag.health, 'critical');
+      assert.ok(diag.findings.some((f) => f.code === 'multi_models_loaded'));
+      assert.ok(diag.findings.some((f) => f.code === 'active_ssd_swap'));
+      assert.ok(diag.findings.some((f) => f.code === 'amd_vulkan_available'));
+      assert.ok(diag.findings.some((f) => f.code === 'oversized_ctx'));
+
+      // Windows launcher script uses AboveNormal priority & kills ollama app.exe
+      const appliedEnv = turbo.applyOllamaEnvVars({ persistToOs: false, scriptDir: tmp });
+      assert.equal(appliedEnv.env.OLLAMA_LOAD_TIMEOUT, '5m');
+      assert.equal(appliedEnv.env.OLLAMA_SCHED_SPREAD, '0');
+      const batTxt = fs.readFileSync(appliedEnv.batPath, 'utf8');
+      assert.ok(batTxt.includes('/ABOVENORMAL'));
+      assert.ok(batTxt.includes('ollama app.exe'));
+
+      // 6. Web Server GET /api/turbo/diagnose & POST /api/turbo/full-boost
+      const web = await startWebServer({
+        workspaceDir: tmp,
+        explicitHost: 'http://127.0.0.1:1',
+        permMode: PERMISSION_MODES.FULL_COMPUTER,
+        port: 0,
+        localTurbo: turbo,
+        storageDir: path.join(tmp, 'ws'),
+      });
+      try {
+        const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+        const dRes = await (await fetch(`${web.url}/api/turbo/diagnose`, { headers })).json();
+        assert.equal(dRes.ok, true);
+        assert.ok(Array.isArray(dRes.diagnosis.findings));
+
+        const fbRes = await (await fetch(`${web.url}/api/turbo/full-boost`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ persistToOs: false, restartOllama: false }),
+        })).json();
+        assert.equal(fbRes.ok, true);
+        assert.equal(fbRes.applied.env.OLLAMA_FLASH_ATTENTION, '1');
+        assert.equal(fbRes.turbo.config.enableVulkan, true, 'full-boost auto-enables Vulkan on AMD iGPU');
+      } finally {
+        await web.close();
+      }
+
+      // 7. Web UI JS compiles cleanly with live prepTimer, 1-click Full Boost & Diagnose buttons
+      const html = buildWebUiHtml({ sessionToken: 't', version: '1.8.1' });
+      for (const id of ['btnTurboFullBoost', 'btnTurboDiagnose', 'turboDiagBox', 'btnTurboApplyEnv']) {
+        assert.ok(html.includes(`id="${id}"`), `Missing v1.8.1 DOM ID: ${id}`);
+      }
+      assert.ok(html.includes('Оптимизировать и перезапустить Ollama'));
+      assert.ok(html.includes('restartOllama: true'));
+      const m = html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(m);
+      assert.doesNotThrow(() => new Function(m[1]));
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+// =========================================================================
+// 27. v1.9.0 Universal Third-Party API Hub (5 AI Protocols + External REST)
+// =========================================================================
+describe('27. v1.9.0 Universal Third-Party API Hub (AI Protocols, Custom Auth, cURL & External REST)', () => {
+  it('ships 45 AI presets across 5 protocols, detects API keys/cURL/URLs & supports JSON export/import', async () => {
+    const cm = await import('../src/cloud-mesh.js');
+    assert.ok(cm.FREE_PROVIDER_PRESETS.length >= 45, `Expected >=45 presets, got ${cm.FREE_PROVIDER_PRESETS.length}`);
+    for (const id of [
+      'openai_official', 'anthropic_claude', 'deepseek_official', 'xai_grok',
+      'mistral_official', 'perplexity_api', 'gemini_native_api', 'azure_openai',
+      'proxyapi_ru', 'vsegpt_ru', 'bothub_ru', 'aitunnel_ru',
+      'remote_ollama', 'lm_studio', 'vllm_llamacpp',
+    ]) {
+      assert.ok(cm.FREE_PROVIDER_PRESETS.some((p) => p.id === id), `Missing third-party preset: ${id}`);
+    }
+
+    // Smart API key auto-detection
+    const ant = cm.parseAiApiSnippet('sk-ant-api03-secret-test-key-1234567890');
+    assert.equal(ant.apiProtocol, 'anthropic');
+    assert.equal(ant.authType, 'x-api-key');
+    assert.ok(ant.baseUrl.includes('api.anthropic.com'));
+
+    const gem = cm.parseAiApiSnippet('AIzaSyD-TestGeminiKey1234567890');
+    assert.equal(gem.apiProtocol, 'gemini_native');
+    assert.equal(gem.authType, 'custom_header');
+    assert.equal(gem.authHeaderName, 'x-goog-api-key');
+
+    const oai = cm.parseAiApiSnippet('sk-proj-TestOpenAIKey1234567890');
+    assert.equal(oai.apiProtocol, 'openai');
+    assert.ok(oai.baseUrl.includes('api.openai.com'));
+
+    // Smart cURL parsing for Anthropic & OpenAI gateways
+    const curlParsed = cm.parseAiApiSnippet(
+      `curl https://api.proxyapi.ru/openai/v1/chat/completions -H "Authorization: Bearer sk-px-999" -H "X-Org: team42" -d '{"model":"gpt-4.1-mini","messages":[{"role":"user","content":"hi"}]}'`
+    );
+    assert.equal(curlParsed.detectedFrom, 'curl');
+    assert.equal(curlParsed.apiProtocol, 'openai');
+    assert.equal(curlParsed.apiKey, 'sk-px-999');
+    assert.equal(curlParsed.model, 'gpt-4.1-mini');
+    assert.equal(curlParsed.extraHeaders['X-Org'], 'team42');
+
+    // JSON export (redacted) & import round-trip
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-api-export-'));
+    try {
+      const mgr = new cm.CloudMeshManager({ storageDir: tmp });
+      mgr.saveNode({
+        name: 'My Claude API',
+        presetId: 'anthropic_claude',
+        apiProtocol: 'anthropic',
+        authType: 'x-api-key',
+        baseUrl: 'https://api.anthropic.com/v1',
+        apiKey: 'sk-ant-super-secret-value',
+        model: 'claude-sonnet-4-5',
+        extraHeaders: { 'X-Team': 'alpha' },
+        extraBody: { top_k: 40 },
+      });
+      const exported = mgr.exportNodesJson({ includeKeys: false });
+      const claudeEntry = exported.nodes.find((n) => n.name === 'My Claude API');
+      assert.ok(claudeEntry);
+      assert.equal(claudeEntry.apiProtocol, 'anthropic');
+      assert.ok(!claudeEntry.apiKey, 'includeKeys=false must omit/redact API keys');
+      assert.equal(claudeEntry.extraHeaders['X-Team'], 'alpha');
+      assert.equal(claudeEntry.extraBody.top_k, 40);
+
+      const mgr2 = new cm.CloudMeshManager({ storageDir: path.join(tmp, 'imp') });
+      const imp = mgr2.importNodesJson(JSON.stringify(exported));
+      assert.ok(imp.imported >= 1);
+      const importedClaude = mgr2.config.nodes.find((n) => n.name === 'My Claude API');
+      assert.ok(importedClaude);
+      assert.equal(importedClaude.apiProtocol, 'anthropic');
+      assert.equal(importedClaude.extraBody.top_k, 40);
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('streams chat & lists models across all 5 AI protocols (OpenAI+custom auth/headers/body, Anthropic, Gemini Native, Remote Ollama, Azure)', async () => {
+    const cm = await import('../src/cloud-mesh.js');
+    const seen = [];
+
+    const mockServer = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        const parsed = body ? JSON.parse(body) : null;
+        seen.push({ method: req.method, url: req.url, headers: req.headers, body: parsed });
+
+        // 1. Custom OpenAI endpoint with custom header + extraBody
+        if (req.url === '/oai/v1/models') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ data: [{ id: 'custom-gpt-5' }] }));
+        }
+        if (req.url === '/oai/v1/chat/completions') {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'OAI-OK' } }] })}\n\n`);
+          res.write('data: [DONE]\n\n');
+          return res.end();
+        }
+
+        // 2. Anthropic Native /v1/messages + /v1/models
+        if (req.url === '/ant/v1/models') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ data: [{ id: 'claude-sonnet-4-5' }] }));
+        }
+        if (req.url === '/ant/v1/messages') {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(`event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'CLAUDE-OK' } })}\n\n`);
+          res.write(`event: content_block_start\ndata: ${JSON.stringify({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'tu_1', name: 'read_file' } })}\n\n`);
+          res.write(`event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"path":"a.txt"}' } })}\n\n`);
+          res.write(`event: message_delta\ndata: ${JSON.stringify({ type: 'message_delta', usage: { output_tokens: 11 } })}\n\n`);
+          return res.end();
+        }
+
+        // 3. Google Gemini Native
+        if (req.url.startsWith('/gem/v1beta/models?')) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ models: [{ name: 'models/gemini-2.5-pro' }] }));
+        }
+        if (req.url.startsWith('/gem/v1beta/models/gemini-2.5-pro:streamGenerateContent')) {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: 'GEMINI-OK' }, { functionCall: { name: 'list_dir', args: { path: '.' } } }] } }], usageMetadata: { candidatesTokenCount: 7 } })}\n\n`);
+          return res.end();
+        }
+
+        // 4. Remote Ollama (/api/tags + /api/chat)
+        if (req.url === '/oll/api/tags') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ models: [{ name: 'qwen3-coder:30b' }] }));
+        }
+        if (req.url === '/oll/api/chat') {
+          res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+          res.write(`${JSON.stringify({ message: { role: 'assistant', content: 'OLLAMA-REMOTE-OK' }, done: false })}\n`);
+          res.write(`${JSON.stringify({ message: { role: 'assistant', content: '' }, done: true, eval_count: 9 })}\n`);
+          return res.end();
+        }
+
+        // 5. Azure OpenAI
+        if (req.url.startsWith('/az/openai/deployments/gpt41/chat/completions?api-version=2024-10-21')) {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'AZURE-OK' } }] })}\n\n`);
+          res.write('data: [DONE]\n\n');
+          return res.end();
+        }
+
+        res.writeHead(404);
+        res.end('Not found: ' + req.url);
+      });
+    });
+
+    await new Promise((r) => mockServer.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${mockServer.address().port}`;
+    try {
+      // 1. OpenAI with custom_header auth + extraHeaders + extraBody
+      const oaiModels = await cm.fetchOpenAiModels({
+        baseUrl: `${base}/oai/v1`,
+        apiKey: 'secret-custom',
+        apiProtocol: 'openai',
+        authType: 'custom_header',
+        authHeaderName: 'X-Custom-Token',
+        extraHeaders: { 'X-App': 'OllamaCodeTest' },
+      });
+      assert.deepEqual(oaiModels.models, ['custom-gpt-5']);
+      const oaiRes = await cm.universalAiChatStream({
+        apiProtocol: 'openai',
+        authType: 'custom_header',
+        authHeaderName: 'X-Custom-Token',
+        baseUrl: `${base}/oai/v1`,
+        apiKey: 'secret-custom',
+        model: 'custom-gpt-5',
+        extraHeaders: { 'X-App': 'OllamaCodeTest' },
+        extraBody: { custom_flag: true },
+        messages: [{ role: 'user', content: 'hi' }],
+      });
+      assert.equal(oaiRes.content, 'OAI-OK');
+      const oaiReq = seen.find((s) => s.url === '/oai/v1/chat/completions');
+      assert.equal(oaiReq.headers['x-custom-token'], 'secret-custom');
+      assert.equal(oaiReq.headers['x-app'], 'OllamaCodeTest');
+      assert.equal(oaiReq.body.custom_flag, true);
+
+      // 2. Anthropic Native + tool_use parsing
+      const antModels = await cm.fetchOpenAiModels({
+        baseUrl: `${base}/ant/v1`,
+        apiKey: 'sk-ant-test',
+        apiProtocol: 'anthropic',
+        authType: 'x-api-key',
+      });
+      assert.deepEqual(antModels.models, ['claude-sonnet-4-5']);
+      const antRes = await cm.universalAiChatStream({
+        apiProtocol: 'anthropic',
+        authType: 'x-api-key',
+        baseUrl: `${base}/ant/v1`,
+        apiKey: 'sk-ant-test',
+        model: 'claude-sonnet-4-5',
+        messages: [{ role: 'system', content: 'Be helpful.' }, { role: 'user', content: 'read a.txt' }],
+      });
+      assert.equal(antRes.content, 'CLAUDE-OK');
+      assert.equal(antRes.toolCalls.length, 1);
+      assert.equal(antRes.toolCalls[0].function.name, 'read_file');
+      assert.equal(antRes.toolCalls[0].function.arguments.path, 'a.txt');
+      const antReq = seen.find((s) => s.url === '/ant/v1/messages');
+      assert.equal(antReq.headers['x-api-key'], 'sk-ant-test');
+      assert.equal(antReq.headers['anthropic-version'], '2023-06-01');
+      assert.equal(antReq.body.system, 'Be helpful.');
+
+      // 3. Gemini Native + query auth + functionCall
+      const gemModels = await cm.fetchOpenAiModels({
+        baseUrl: `${base}/gem/v1beta`,
+        apiKey: 'AIza-test',
+        apiProtocol: 'gemini_native',
+        authType: 'query',
+      });
+      assert.deepEqual(gemModels.models, ['gemini-2.5-pro']);
+      const gemRes = await cm.universalAiChatStream({
+        apiProtocol: 'gemini_native',
+        authType: 'query',
+        baseUrl: `${base}/gem/v1beta`,
+        apiKey: 'AIza-test',
+        model: 'gemini-2.5-pro',
+        messages: [{ role: 'user', content: 'list' }],
+      });
+      assert.equal(gemRes.content, 'GEMINI-OK');
+      assert.equal(gemRes.toolCalls.length, 1);
+      assert.equal(gemRes.toolCalls[0].function.name, 'list_dir');
+      assert.ok(seen.some((s) => s.url.includes('key=AIza-test')));
+
+      // 4. Remote Ollama (/api/tags + /api/chat)
+      const ollModels = await cm.fetchOpenAiModels({
+        baseUrl: `${base}/oll`,
+        apiProtocol: 'ollama_remote',
+      });
+      assert.deepEqual(ollModels.models, ['qwen3-coder:30b']);
+      const ollRes = await cm.universalAiChatStream({
+        apiProtocol: 'ollama_remote',
+        baseUrl: `${base}/oll`,
+        model: 'qwen3-coder:30b',
+        messages: [{ role: 'user', content: 'hi' }],
+      });
+      assert.equal(ollRes.content, 'OLLAMA-REMOTE-OK');
+
+      // 5. Azure OpenAI (api-key header + api-version query)
+      const azRes = await cm.universalAiChatStream({
+        apiProtocol: 'azure_openai',
+        authType: 'api-key',
+        apiVersion: '2024-10-21',
+        baseUrl: `${base}/az/openai/deployments/gpt41`,
+        apiKey: 'azure-secret-key',
+        model: 'gpt41',
+        messages: [{ role: 'user', content: 'hi azure' }],
+      });
+      assert.equal(azRes.content, 'AZURE-OK');
+      const azReq = seen.find((s) => s.url.includes('/az/openai/deployments/gpt41'));
+      assert.equal(azReq.headers['api-key'], 'azure-secret-key');
+    } finally {
+      mockServer.close();
+    }
+  });
+
+  it('manages external REST APIs, parses cURL, enforces http_api permissions, executes tool & exposes Web Server + UI v1.9.0 routes', async () => {
+    const ext = await import('../src/external-apis.js');
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-ext-rest-'));
+
+    // Mock external REST backend
+    const restHits = [];
+    const restSrv = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        restHits.push({ method: req.method, url: req.url, headers: req.headers, body });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, method: req.method, url: req.url, echo: body ? JSON.parse(body) : null }));
+      });
+    });
+    await new Promise((r) => restSrv.listen(0, '127.0.0.1', r));
+    const restBase = `http://127.0.0.1:${restSrv.address().port}`;
+
+    try {
+      // 1. cURL parser
+      const c = ext.parseCurlCommand(
+        `curl -X POST "${restBase}/v1/items?tag=new" -H "Authorization: Bearer tok-secret-77" -H "X-Custom: yes" -d '{"title":"hello"}'`
+      );
+      assert.equal(c.method, 'POST');
+      assert.equal(c.authType, 'bearer');
+      assert.equal(c.apiKey, 'tok-secret-77');
+      assert.equal(c.headers['X-Custom'], 'yes');
+      assert.ok(c.path.includes('/v1/items'));
+
+      // 2. ExternalApiManager + prompt block gating
+      const mgr = new ext.ExternalApiManager({ storageDir: tmp });
+      assert.equal(mgr.buildPromptBlock(), '', 'Zero prompt tokens when no external REST APIs are configured');
+
+      const saved = mgr.saveApi({
+        id: 'crm_api',
+        name: 'My CRM',
+        baseUrl: restBase,
+        authType: 'bearer',
+        apiKey: 'crm-secret-key-9999',
+        description: 'Demo CRM REST API',
+        headers: { 'X-Client': 'OllamaCode' },
+      });
+      assert.equal(saved.hasKey, true);
+      assert.ok(saved.apiKeyMasked.includes('••'));
+      assert.ok(mgr.buildPromptBlock().includes('crm_api'));
+
+      // 3. ToolExecutor http_api permission levels + live execution
+      const perms = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.FULL_COMPUTER });
+      const tools = new ToolExecutor({ permissions: perms, undo: new UndoManager(), externalApis: mgr });
+      assert.equal(tools.getPermissionAction('http_api', { action: 'list' }), 'browser_read');
+      assert.equal(tools.getPermissionAction('http_api', { api_id: 'crm_api', method: 'GET', path: '/users' }), 'browser_read');
+      assert.equal(tools.getPermissionAction('http_api', { api_id: 'crm_api', method: 'POST', path: '/users' }), 'browser_act');
+
+      const listOut = await tools.execute('http_api', { action: 'list' });
+      assert.ok(listOut.ok && listOut.output.includes('crm_api'));
+
+      const postOut = await tools.execute('http_api', {
+        api_id: 'crm_api',
+        method: 'POST',
+        path: '/orders',
+        query: { dry: '1' },
+        body: { amount: 42 },
+      });
+      assert.equal(postOut.ok, true);
+      assert.ok(postOut.output.includes('HTTP 200'));
+      assert.ok(postOut.output.includes('"amount": 42'));
+      assert.equal(restHits[0].headers.authorization, 'Bearer crm-secret-key-9999');
+      assert.equal(restHits[0].headers['x-client'], 'OllamaCode');
+      assert.ok(restHits[0].url.includes('/orders?dry=1'));
+
+      // Dynamic tool gating includes http_api on API prompts & keeps coding prompts at 10 tools
+      const apiTools = selectRelevantNativeTools('отправь POST запрос через http_api в telegram webhook');
+      assert.ok(apiTools.some((t) => t.function.name === 'http_api'));
+
+      // 4. Web Server REST routes for third-party AI + external REST APIs
+      const web = await startWebServer({
+        workspaceDir: tmp,
+        explicitHost: 'http://127.0.0.1:1',
+        permMode: PERMISSION_MODES.FULL_COMPUTER,
+        port: 0,
+        storageDir: path.join(tmp, 'ws'),
+      });
+      try {
+        const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+
+        const parsedRes = await (await fetch(`${web.url}/api/cloud/parse-snippet`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ input: 'sk-ant-api03-testkey1234567890' }),
+        })).json();
+        assert.equal(parsedRes.ok, true);
+        assert.equal(parsedRes.parsed.apiProtocol, 'anthropic');
+
+        const expRes = await (await fetch(`${web.url}/api/cloud/export`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ includeKeys: false }),
+        })).json();
+        assert.equal(expRes.ok, true);
+        assert.ok(Array.isArray(expRes.exported.nodes));
+
+        const curlRes = await (await fetch(`${web.url}/api/external-apis/parse-curl`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ curl: `curl -X GET "${restBase}/ping" -H "X-API-Key: k123"` }),
+        })).json();
+        assert.equal(curlRes.ok, true);
+        assert.equal(curlRes.parsed.authType, 'header');
+
+        const saveRes = await (await fetch(`${web.url}/api/external-apis/save`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ name: 'WebHook Test', baseUrl: restBase, authType: 'none' }),
+        })).json();
+        assert.equal(saveRes.ok, true);
+        assert.equal(saveRes.externalApis.enabledCount, 1);
+
+        const testRes = await (await fetch(`${web.url}/api/external-apis/test`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ id: saveRes.api.id, method: 'GET', path: '/health' }),
+        })).json();
+        assert.equal(testRes.ok, true);
+        assert.equal(testRes.result.statusCode, 200);
+
+        const delRes = await (await fetch(`${web.url}/api/external-apis/delete`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ id: saveRes.api.id }),
+        })).json();
+        assert.equal(delRes.ok, true);
+        assert.equal(delRes.externalApis.enabledCount, 0);
+      } finally {
+        await web.close();
+      }
+
+      // 5. Web UI v1.9.0 DOM + JS compile check
+      const html = buildWebUiHtml({ sessionToken: 't', version: '1.9.0' });
+      for (const id of [
+        'btnDrawerThirdPartyApi', 'cloudPaneApis', 'apiSubPanelAi', 'apiSubPanelRest',
+        'extAiProtoSel', 'extAiAuthSel', 'btnExtAiParseSnippet', 'btnExtAiSave',
+        'btnExtRestParseCurl', 'btnExtRestSave', 'btnExtRestTest',
+      ]) {
+        assert.ok(html.includes(`id="${id}"`), `Missing v1.9.0 DOM ID: ${id}`);
+      }
+      const m = html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(m);
+      assert.doesNotThrow(() => new Function(m[1]));
+    } finally {
+      restSrv.close();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+// =========================================================================
+// 28. v1.10.0 3-Tier Resource Allocator (VRAM / RAM / SSD) & Context Expander
+// =========================================================================
+describe('28. v1.10.0 3-Tier Resource Allocator (VRAM / RAM / SSD) & Context Expander', () => {
+  it('computes accurate VRAM/RAM/SSD layer splits, q4_0 context expansion, AMD Vulkan unified guard & manual num_gpu', async () => {
+    const ra = await import('../src/resource-allocator.js');
+    const { detectHardwareProfile } = await import('../src/local-turbo.js');
+
+    const nvmeDrive = [{ mount: 'C:\\', label: 'Диск C:', kind: 'NVMe SSD', totalGb: 512, freeGb: 180, estReadMbSec: 3400 }];
+
+    // 1. 8 GB NVIDIA RTX + 16 GB RAM + 7B Q4 (~4.2 GB): 100% fits in VRAM!
+    const hwGpu = detectHardwareProfile({
+      platform: 'win32',
+      cpuModel: 'AMD Ryzen 5 5600X',
+      logicalCores: 12,
+      physicalCores: 6,
+      totalRamBytes: 16 * 1024 ** 3,
+      freeRamBytes: 11 * 1024 ** 3,
+      gpuName: 'NVIDIA GeForce RTX 4060',
+      gpuVendor: 'nvidia',
+      vramGb: 8,
+    });
+    const planQ4 = ra.computeAllocationPlan({
+      hw: hwGpu,
+      gpus: [{ index: 0, name: 'NVIDIA GeForce RTX 4060', vendor: 'nvidia', integrated: false, vramTotalMb: 8192 }],
+      drives: nvmeDrive,
+      config: { vramBudgetPct: 85, ramBudgetPct: 75, kvCacheType: 'q4_0', numParallel: 1, targetNumCtx: 16384, ssdBudgetGb: 10 },
+      modelName: 'qwen2.5-coder:7b',
+      modelSizeBytes: Math.round(4.2 * 1024 ** 3),
+    });
+    assert.equal(planQ4.tiers.vram.layers, 32);
+    assert.equal(planQ4.tiers.ssd.layers, 0);
+    assert.equal(planQ4.ollamaOptions.num_gpu, 999);
+    assert.equal(planQ4.ollamaEnv.OLLAMA_KV_CACHE_TYPE, 'q4_0');
+    assert.equal(planQ4.ollamaEnv.OLLAMA_FLASH_ATTENTION, '1');
+    assert.ok(planQ4.context.effectiveContextTokens > 100000, 'SSD context tier expands effective context beyond 100K tokens');
+
+    const planF16 = ra.computeAllocationPlan({
+      hw: hwGpu,
+      gpus: [{ index: 0, name: 'NVIDIA GeForce RTX 4060', vendor: 'nvidia', integrated: false, vramTotalMb: 8192 }],
+      drives: nvmeDrive,
+      config: { vramBudgetPct: 85, ramBudgetPct: 75, kvCacheType: 'f16', numParallel: 1, targetNumCtx: 16384, ssdBudgetGb: 10 },
+      modelName: 'qwen2.5-coder:7b',
+      modelSizeBytes: Math.round(4.2 * 1024 ** 3),
+    });
+    assert.ok(
+      planQ4.context.kvCacheGb < planF16.context.kvCacheGb * 0.35,
+      `q4_0 KV cache (${planQ4.context.kvCacheGb} GB) must be >3x smaller than f16 (${planF16.context.kvCacheGb} GB)`
+    );
+
+    // 2. Hybrid 4 GB VRAM + 16 GB RAM + 12B model (7.2 GB) -> exact partial GPU layer split + RAM!
+    const planHybrid = ra.computeAllocationPlan({
+      hw: hwGpu,
+      gpus: [{ index: 0, name: 'NVIDIA GTX 1650', vendor: 'nvidia', integrated: false, vramTotalMb: 4096 }],
+      drives: nvmeDrive,
+      config: { vramBudgetPct: 85, ramBudgetPct: 75, kvCacheType: 'q4_0', targetNumCtx: 8192 },
+      modelName: 'mistral-nemo:12b',
+      modelSizeBytes: Math.round(7.2 * 1024 ** 3),
+    });
+    assert.ok(planHybrid.tiers.vram.layers > 0 && planHybrid.tiers.vram.layers < 40);
+    assert.ok(planHybrid.tiers.ram.layers > 0);
+    assert.equal(planHybrid.tiers.ssd.layers, 0);
+    assert.equal(planHybrid.ollamaOptions.num_gpu, planHybrid.tiers.vram.layers);
+
+    // 3. Manual GPU layers override
+    const planManual = ra.computeAllocationPlan({
+      hw: hwGpu,
+      gpus: [{ index: 0, name: 'NVIDIA RTX 4060', vendor: 'nvidia', integrated: false, vramTotalMb: 8192 }],
+      drives: nvmeDrive,
+      config: { vramBudgetPct: 85, gpuLayersMode: 'manual', manualGpuLayers: 18, kvCacheType: 'q4_0', targetNumCtx: 8192 },
+      modelName: 'qwen2.5-coder:7b',
+      modelSizeBytes: Math.round(4.2 * 1024 ** 3),
+    });
+    assert.equal(planManual.tiers.vram.layers, 18);
+    assert.equal(planManual.ollamaOptions.num_gpu, 18);
+
+    // 4. 8 GB RAM Ryzen 5 7430U + Giant 27B model (14 GB) -> 3-tier overflow to SSD mmap (no mlock freeze!)
+    const hw8gb = detectHardwareProfile({
+      platform: 'win32',
+      cpuModel: 'AMD Ryzen 5 7430U with Radeon Graphics',
+      logicalCores: 12,
+      physicalCores: 6,
+      totalRamBytes: 8 * 1024 ** 3,
+      freeRamBytes: 4.5 * 1024 ** 3,
+    });
+    const planGiant = ra.computeAllocationPlan({
+      hw: hw8gb,
+      gpus: [],
+      drives: nvmeDrive,
+      config: { enableVulkan: true, vramBudgetPct: 80, ramBudgetPct: 85, useMmap: true, useMlock: true, kvCacheType: 'q4_0', targetNumCtx: 4096 },
+      modelName: 'gemma3:27b-q3_K_M',
+      modelSizeBytes: Math.round(14 * 1024 ** 3),
+    });
+    assert.ok(planGiant.tiers.ssd.layers > 0 && planGiant.tiers.ssd.weightsSpillGb > 5);
+    assert.equal(planGiant.ollamaOptions.use_mmap, true);
+    assert.equal(planGiant.ollamaOptions.use_mlock, false, 'Must automatically disable mlock when model spills to SSD');
+    assert.equal(planGiant.ollamaEnv.OLLAMA_VULKAN, '1');
+    assert.ok(planGiant.tiers.vram.isUnified, 'AMD APU Vulkan must track unified memory so VRAM+RAM is not double-counted');
+    assert.ok(planGiant.tiers.vram.budgetGb + planGiant.tiers.ram.budgetGb <= hw8gb.totalRamGb);
+  });
+
+  it('archives evicted turns to SsdContextTier on compaction & recalls them inside AgentEngine without breaking KV prefix', async () => {
+    const { SsdContextTier } = await import('../src/resource-allocator.js');
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-ssd-ctx-'));
+    try {
+      const ssdTier = new SsdContextTier({ baseDir: path.join(tmp, 'ctx-tier'), maxBudgetGb: 1 });
+      const ctx = new ContextManager({ numCtx: 2048, ssdTier, sessionId: 'sess_long' });
+
+      // Populate early turns referencing a specific secret module name, then push newer turns so compaction evicts them
+      ctx.appendUser('Проверь файл src/quantum_hyper_router.ts — там порт 9443 и алгоритм HyperWave.');
+      ctx.appendAssistant('Я проверил src/quantum_hyper_router.ts: сервер слушает порт 9443 и использует протокол HyperWave v2.');
+      for (let i = 0; i < 8; i++) {
+        ctx.appendUser(`Обычный промежуточный вопрос номер ${i} про оформление кнопок интерфейса.`);
+        ctx.appendAssistant(`Ответ по кнопкам интерфейса номер ${i}: цвета и отступы настроены.`);
+      }
+
+      const comp = ctx.compact(4);
+      assert.equal(comp.compacted, true);
+      assert.ok(comp.ssdArchived >= 2, `Expected evicted turns archived to SSD, got ${comp.ssdArchived}`);
+
+      const stats = ctx.getUsageStats();
+      assert.ok(stats.ssdArchivedChunks >= 2);
+      assert.ok(stats.ssdArchivedTokens > 20);
+      assert.ok(stats.effectiveTokens > stats.estimated);
+
+      // AgentEngine automatically recalls relevant SSD chunk on follow-up question, keeping system prompt static
+      const captured = [];
+      const fakeClient = {
+        async chatStream(params) {
+          captured.push(params.messages);
+          params.onToken?.('Порт 9443.');
+          return { content: 'Порт 9443.', thinking: '', toolCalls: [], metrics: { evalCount: 4, tokPerSec: 20, ttftMs: 50 } };
+        },
+      };
+      const perms = new PermissionManager({ workspaceDir: tmp, mode: PERMISSION_MODES.FULL_COMPUTER });
+      const tools = new ToolExecutor({ permissions: perms, undo: new UndoManager() });
+      const agent = new AgentEngine({
+        client: fakeClient,
+        permissions: perms,
+        tools,
+        context: ctx,
+        model: { name: 'qwen2.5-coder:7b', paramsB: 7, supportsTools: true },
+        mode: 'agent',
+        requestedProtocol: 'tag',
+        numCtx: 2048,
+      });
+
+      await agent.runTurn('Какой порт был в quantum_hyper_router.ts и что за алгоритм HyperWave?', { onText: () => {} });
+      const lastUserMsg = captured[0][captured[0].length - 1];
+      assert.ok(lastUserMsg.content.includes('[Из SSD-архива предыдущего контекста'), 'Should inject recalled SSD archive snippet');
+      assert.ok(lastUserMsg.content.includes('9443'), 'Recalled SSD snippet must restore evicted port 9443 fact');
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('integrates with LocalTurboEngine, runs SSD speed benchmark, serves /api/resources/* routes & passes Web UI v1.10.0 audit', async () => {
+    const { ResourceAllocator } = await import('../src/resource-allocator.js');
+    const { LocalTurboEngine } = await import('../src/local-turbo.js');
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-res-web-'));
+    try {
+      const alloc = new ResourceAllocator({
+        storageDir: tmp,
+        hwOverride: {
+          platform: 'win32',
+          cpuModel: 'AMD Ryzen 5 7430U with Radeon Graphics',
+          logicalCores: 12,
+          physicalCores: 6,
+          totalRamBytes: 16 * 1024 ** 3,
+          freeRamBytes: 10 * 1024 ** 3,
+          gpuName: 'NVIDIA RTX 4060',
+          gpuVendor: 'nvidia',
+          vramGb: 8,
+        },
+        gpusOverride: [{ index: 0, name: 'NVIDIA RTX 4060', vendor: 'nvidia', integrated: false, vramTotalMb: 8192 }],
+      });
+      const turbo = new LocalTurboEngine({ configPath: path.join(tmp, 'turbo.json'), resourceAllocator: alloc });
+
+      // When enabled, LocalTurboEngine delegates Ollama options & env to ResourceAllocator
+      alloc.updateConfig({ enabled: true, targetNumCtx: 16384, kvCacheType: 'q4_0', gpuLayersMode: 'manual', manualGpuLayers: 24 });
+      const opts = turbo.getOptimalOllamaOptions({}, { modelName: 'qwen2.5-coder:7b', modelSizeBytes: Math.round(4.2 * 1024 ** 3) });
+      assert.equal(opts.num_ctx, 16384);
+      assert.equal(opts.num_gpu, 24);
+      assert.equal(opts.use_mmap, true);
+      assert.equal(turbo.getRecommendedEnv().OLLAMA_KV_CACHE_TYPE, 'q4_0');
+      assert.ok(Number(turbo.getRecommendedEnv().OLLAMA_GPU_OVERHEAD) > 0);
+
+      // Web Server /api/resources/* full route verification
+      const web = await startWebServer({
+        workspaceDir: tmp,
+        explicitHost: 'http://127.0.0.1:1',
+        permMode: PERMISSION_MODES.FULL_COMPUTER,
+        port: 0,
+        localTurbo: turbo,
+        resourceAllocator: alloc,
+        storageDir: path.join(tmp, 'ws'),
+      });
+      try {
+        const headers = { 'X-OllamaCode-Token': web.sessionToken, 'Content-Type': 'application/json' };
+
+        const stRes = await (await fetch(`${web.url}/api/resources/status`, { headers })).json();
+        assert.equal(stRes.ok, true);
+        assert.equal(stRes.resources.presets.length, 5);
+        assert.ok(stRes.resources.plan.tiers.vram.availableGb === 8);
+
+        const planRes = await (await fetch(`${web.url}/api/resources/plan`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ config: { targetNumCtx: 32768, kvCacheType: 'q4_0', vramBudgetPct: 90 } }),
+        })).json();
+        assert.equal(planRes.ok, true);
+        assert.equal(planRes.plan.context.targetNumCtx, 32768);
+
+        const presetRes = await (await fetch(`${web.url}/api/resources/preset`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ presetId: 'max_context' }),
+        })).json();
+        assert.equal(presetRes.ok, true);
+        assert.equal(presetRes.resources.config.presetId, 'max_context');
+        assert.ok(presetRes.resources.config.targetNumCtx >= 16384);
+
+        const benchRes = await (await fetch(`${web.url}/api/resources/ssd-benchmark`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ sizeMb: 4 }),
+        })).json();
+        assert.equal(benchRes.ok, true);
+        assert.ok(benchRes.benchmark.readMbSec > 0 && benchRes.benchmark.writeMbSec > 0);
+
+        const applyRes = await (await fetch(`${web.url}/api/resources/apply`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ persistToOs: false, restartOllama: false }),
+        })).json();
+        assert.equal(applyRes.ok, true);
+        assert.equal(applyRes.applied.env.OLLAMA_FLASH_ATTENTION, '1');
+
+        const clearRes = await (await fetch(`${web.url}/api/resources/ssd-clear`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({}),
+        })).json();
+        assert.equal(clearRes.ok, true);
+      } finally {
+        await web.close();
+      }
+
+      // Web UI v1.10.0 DOM + JS compile check
+      const html = buildWebUiHtml({ sessionToken: 't', version: '1.10.0' });
+      for (const id of [
+        'btnDrawerResources', 'drawerResources', 'resTierBar', 'resCtxSlider', 'btnResMaxSafeCtx',
+        'resVramSlider', 'resRamSlider', 'resSsdSlider', 'resKvSel', 'btnResSsdBench', 'btnResSave', 'btnResApplyRestart',
+      ]) {
+        assert.ok(html.includes(`id="${id}"`), `Missing v1.10.0 DOM ID: ${id}`);
+      }
+      const m = html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(m);
+      assert.doesNotThrow(() => new Function(m[1]));
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+
+
+
+
+
+
 
 
 

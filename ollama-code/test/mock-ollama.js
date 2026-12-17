@@ -183,8 +183,14 @@ export function createMockOllamaServer(options = {}) {
         return;
       }
 
-      // Warm-up call
+      // Warm-up or Unload call
       if (!Array.isArray(body.messages) || body.messages.length === 0) {
+        if (body.keep_alive === 0 || body.keep_alive === '0') {
+          state.loadedModels = state.loadedModels.filter((x) => x !== body.model);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ model: body.model, done: true, done_reason: 'unload' }));
+          return;
+        }
         state.warmups.push({ model: body.model, num_ctx: body.options?.num_ctx, keep_alive: body.keep_alive });
         if (!state.loadedModels.includes(body.model)) {
           state.loadedModels.push(body.model);

@@ -1,0 +1,966 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+<meta name="theme-color" content="#161616" />
+<title>OllamaCode Mobile</title>
+<style>
+  :root, [data-theme="dark"] {
+    --bg: #161616; --top: #0e0e0e; --surf: #1e1e1e; --surf2: #252525;
+    --border: #2c2c2c; --text: #ececec; --muted: #8e8e8e; --accent: #7aa2f7;
+    --ok: #4ade80; --warn: #fbbf24; --err: #f87171;
+  }
+  [data-theme="emerald"] {
+    --bg: #0f1714; --top: #090f0d; --surf: #14211c; --surf2: #1a2b24;
+    --border: #233a31; --text: #e8f5ee; --muted: #84a998; --accent: #34d399;
+    --ok: #34d399; --warn: #fbbf24; --err: #f87171;
+  }
+  [data-theme="light"] {
+    --bg: #f6f7f9; --top: #ffffff; --surf: #ffffff; --surf2: #eef1f5;
+    --border: #dce1e8; --text: #181a1f; --muted: #656d78; --accent: #2563eb;
+    --ok: #16a34a; --warn: #d97706; --err: #dc2626;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    overscroll-behavior-y: contain;
+  }
+  .app { display: flex; flex-direction: column; height: 100dvh; }
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 8px 12px; background: var(--top); border-bottom: 1px solid var(--border);
+  }
+  .brand { font-weight: 700; font-size: 14.5px; display: flex; align-items: center; gap: 6px; }
+  .brand .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .brand .dot.ok { background: var(--ok); }
+  .tabs { display: flex; gap: 4px; background: var(--surf); padding: 3px; border-radius: 10px; border: 1px solid var(--border); }
+  .tab {
+    border: 0; background: transparent; color: var(--muted); padding: 6px 11px;
+    border-radius: 8px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  }
+  .tab.active { background: var(--surf2); color: var(--text); }
+  .icon-btn {
+    border: 1px solid var(--border); background: var(--surf); color: var(--text);
+    border-radius: 9px; padding: 6px 9px; font-size: 13px; cursor: pointer;
+  }
+  .pane { flex: 1; display: none; flex-direction: column; min-height: 0; }
+  .pane.active { display: flex; }
+
+  /* Chat pane */
+  .model-bar {
+    display: flex; align-items: center; gap: 6px; padding: 8px 12px;
+    border-bottom: 1px solid var(--border); background: var(--surf);
+  }
+  .select, .input {
+    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 10px; padding: 9px 11px; font-size: 13.5px; outline: none;
+  }
+  .select:focus, .input:focus { border-color: var(--accent); }
+  .speed-badge {
+    font-size: 11px; color: var(--accent); white-space: nowrap;
+    font-family: ui-monospace, monospace; padding: 4px 7px; border-radius: 999px;
+    background: var(--surf2); border: 1px solid var(--border);
+  }
+  .messages {
+    flex: 1; overflow-y: auto; padding: 14px 12px; display: flex; flex-direction: column; gap: 10px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .msg {
+    max-width: 92%; padding: 10px 13px; border-radius: 14px; font-size: 14px;
+    white-space: pre-wrap; word-break: break-word; line-height: 1.5;
+  }
+  .msg.user { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
+  .msg.assistant { align-self: flex-start; background: var(--surf); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+  .msg pre {
+    background: var(--top); border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px; overflow-x: auto; font-size: 12px; margin: 6px 0; white-space: pre;
+  }
+  .msg-acts { display: flex; gap: 6px; margin-top: 6px; }
+  .mini-btn {
+    border: 1px solid var(--border); background: var(--surf2); color: var(--muted);
+    border-radius: 7px; padding: 3px 8px; font-size: 11px; cursor: pointer;
+  }
+  .hero {
+    margin: auto; text-align: center; max-width: 340px; padding: 20px 12px;
+    display: flex; flex-direction: column; gap: 10px; align-items: center;
+  }
+  .hero h2 { margin: 0; font-size: 20px; }
+  .hero p { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.45; }
+  .composer {
+    padding: 8px 10px calc(10px + env(safe-area-inset-bottom, 0px));
+    background: var(--top); border-top: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .comp-row { display: flex; gap: 6px; align-items: flex-end; }
+  .comp-row textarea {
+    flex: 1; resize: none; min-height: 40px; max-height: 110px;
+    background: var(--surf); color: var(--text); border: 1px solid var(--border);
+    border-radius: 12px; padding: 9px 12px; font-size: 14px; font-family: inherit; outline: none;
+  }
+  .btn {
+    border: 1px solid var(--border); background: var(--surf2); color: var(--text);
+    border-radius: 11px; padding: 9px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn:disabled { opacity: 0.5; }
+  .att-strip { display: none; gap: 6px; flex-wrap: wrap; }
+  .att-strip.show { display: flex; }
+  .att-chip {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px;
+    border-radius: 8px; background: var(--surf2); border: 1px solid var(--border); font-size: 11.5px;
+  }
+
+  /* Servers pane */
+  .scroll-pad { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+  .card {
+    background: var(--surf); border: 1px solid var(--border); border-radius: 13px;
+    padding: 12px; display: flex; flex-direction: column; gap: 9px;
+  }
+  .card-title { font-weight: 700; font-size: 13.5px; display: flex; justify-content: space-between; align-items: center; }
+  .muted { color: var(--muted); font-size: 12px; line-height: 1.45; }
+  .srv-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 9px 10px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border);
+  }
+  .srv-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .srv-meta strong { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .srv-meta span { font-size: 11px; color: var(--muted); font-family: ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot" id="statusDot"></span>
+      <span>OllamaCode</span>
+    </div>
+    <div class="tabs">
+      <button class="tab active" id="tabChat" data-pane="paneChat">💬 Чат</button>
+      <button class="tab" id="tabServers" data-pane="paneServers">📡 ПК / Сеть</button>
+    </div>
+    <button class="icon-btn" id="btnTheme" title="Сменить тему">◐</button>
+  </header>
+
+  <!-- PANE 1: MOBILE LOCAL / NETWORK OLLAMA CHAT -->
+  <section class="pane active" id="paneChat">
+    <div class="model-bar">
+      <select class="select" id="modelSelect" style="flex:1;padding:7px 10px;font-size:13px">
+        <option value="">Выберите или найдите сервер Ollama...</option>
+      </select>
+      <span class="speed-badge" id="speedBadge">0.0 т/с</span>
+      <button class="icon-btn" id="btnClearChat" title="Очистить чат">🗑</button>
+    </div>
+
+    <div class="messages" id="messages">
+      <div class="hero" id="heroBox">
+        <h2>OllamaCode Mobile</h2>
+        <p>Подключитесь к ПК-версии OllamaCode по Wi-Fi (для полного управления ПК, MCP и генерации картинок) или к локальному Ollama в Termux / сети.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+          <button class="btn primary" id="heroTurboBtn">⚡ Включить бесплатное облако (Failover)</button>
+          <button class="btn" id="heroScanBtn">📡 Найти ПК в Wi-Fi</button>
+          <button class="btn" id="heroLocalBtn">📱 Termux (127.0.0.1)</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="composer">
+      <div class="att-strip" id="attStrip"></div>
+      <div class="comp-row">
+        <label class="icon-btn" title="Прикрепить фото (Vision)">
+          📷<input type="file" id="imgInput" accept="image/*" style="display:none" />
+        </label>
+        <textarea id="chatInput" rows="1" placeholder="Напишите сообщение..."></textarea>
+        <button class="btn primary" id="btnSend">➤</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- PANE 2: SERVERS, LAN AUTO-DISCOVERY & FULL PC DESKTOP CONNECTION -->
+  <section class="pane" id="paneServers">
+    <div class="scroll-pad">
+      <div class="card">
+        <div class="card-title">
+          <span>📡 Автопоиск в Wi-Fi и на телефоне</span>
+          <button class="btn primary" id="btnScanLan" style="padding:6px 11px;font-size:12px">Искать</button>
+        </div>
+        <div class="muted" id="deviceInfoTxt">Определение Android-устройства...</div>
+        <div id="scanResults" style="display:flex;flex-direction:column;gap:6px">
+          <div class="muted">Нажмите «Искать», чтобы найти ПК с <code>ollamacode --lan</code> и серверы Ollama.</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>⚡ Бесперебойный Турбо-Кластер (28 серверов)</span>
+          <button class="btn primary" id="btnMobTurboToggle" style="padding:6px 11px;font-size:12px">Включить</button>
+        </div>
+        <div class="muted">При падении любого сервера автоматически проверяет резерв и переключается на заведомо рабочий узел (BlockRun 300/ч и Kilo Gateway 200/ч без ключа, OpenTyphoon без дневн. лимита, DreamPrompting, Groq, Gemini, NVIDIA и др.).</div>
+        <div style="display:flex;gap:6px">
+          <button class="btn" id="btnMobProbeCloud" style="flex:1;padding:6px 10px;font-size:12px">🎯 Найти заведомо рабочий</button>
+          <button class="btn" id="btnMobResetCloud" style="padding:6px 10px;font-size:12px">↻ Сброс</button>
+        </div>
+        <div id="mobCloudList" style="display:flex;flex-direction:column;gap:6px"></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+          <select class="select" id="mobPresetSel">
+            <option value="blockrun_free">BlockRun Free (Без ключа · 300/ч)</option>
+            <option value="kilo_gateway">Kilo Gateway (Без ключа · 200/ч)</option>
+            <option value="groq">Groq LPU (500–1000 т/с · Free)</option>
+            <option value="gemini">Google Gemini Free</option>
+            <option value="nvidia_nim">NVIDIA NIM Free (~40 RPM)</option>
+            <option value="opentyphoon">OpenTyphoon (200 RPM · Без дневн. лим.)</option>
+            <option value="dreamprompting">DreamPrompting (5000/д · Auto)</option>
+            <option value="vaaya">Vaaya AI Free (30 RPM / 200K/д)</option>
+            <option value="requesty">Requesty Free (20 RPM / 200/д)</option>
+            <option value="openrouter">OpenRouter :free</option>
+            <option value="zai_glm">Z.ai / GLM-4.7-Flash ($0)</option>
+            <option value="cohere">Cohere Trial Free</option>
+            <option value="ollama_cloud">Ollama Cloud (Free)</option>
+            <option value="anyapi">AnyAPI Free Gateway</option>
+            <option value="meganova">MegaNova AI Free</option>
+            <option value="fireworks">Fireworks AI ($1 старт)</option>
+            <option value="alibaba_qwen">Alibaba Qwen Intl (Free)</option>
+            <option value="pollinations_key">Pollinations Unified (Ключ)</option>
+            <option value="ovhcloud_free">OVHcloud EU (Без ключа)</option>
+            <option value="pollinations_free">Pollinations (Без ключа)</option>
+            <option value="aihorde_free">AI Horde (Без ключа)</option>
+            <option value="cerebras">Cerebras (1000+ т/с)</option>
+            <option value="sambanova">SambaNova RDU</option>
+            <option value="siliconflow">SiliconFlow (Free Open)</option>
+            <option value="huggingface">Hugging Face Router</option>
+            <option value="mistral">Mistral EU</option>
+            <option value="deepseek">DeepSeek Direct</option>
+            <option value="together">Together AI</option>
+            <option value="openai_official">OpenAI Official (GPT-5 / o4)</option>
+            <option value="xai_grok">xAI Grok API</option>
+            <option value="perplexity_api">Perplexity Sonar API</option>
+            <option value="proxyapi_ru">ProxyAPI.ru (Без VPN из РФ)</option>
+            <option value="vsegpt_ru">VseGPT.ru (Без VPN из РФ)</option>
+            <option value="bothub_ru">BotHub API (Без VPN из РФ)</option>
+            <option value="aitunnel_ru">AITunnel.ru (Без VPN из РФ)</option>
+            <option value="custom_api">🔌 Свой сторонний API URL...</option>
+          </select>
+          <input class="input" id="mobPresetKey" type="password" placeholder="API-ключ (или пусто)" />
+        </div>
+        <input class="input" id="mobCustomUrl" style="display:none" placeholder="Свой URL (напр. https://my-api.com/v1/chat/completions)" />
+        <div style="display:flex;gap:6px">
+          <input class="input" id="mobPresetModel" value="nvidia/nemotron-3.5-lightning" placeholder="ID модели" />
+          <button class="btn" id="btnMobAddCloud" style="white-space:nowrap">➕ Добавить</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>🖥️ Полный пульт ПК (OllamaCode Desktop)</span></div>
+        <div class="muted">Запустите на компьютере (Windows / Linux) команду <code>ollamacode --lan</code> и введите показанный Wi-Fi адрес:</div>
+        <input class="input" id="pcUrlInput" placeholder="http://192.168.1.42:3456" />
+        <button class="btn primary" id="btnOpenPc">🚀 Открыть полный интерфейс ПК</button>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>🤖 Прямое подключение к Ollama (без ПК или по Wi-Fi)</span></div>
+        <div class="muted">Для автономной работы прямо на Android установите Ollama в Termux (<code>http://127.0.0.1:11434</code>) или укажите адрес Ollama в сети:</div>
+        <input class="input" id="ollamaUrlInput" value="http://127.0.0.1:11434" placeholder="http://127.0.0.1:11434" />
+        <button class="btn" id="btnConnectOllama">🔌 Подключить Ollama и загрузить модели</button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+(function () {
+  const hasNative = Boolean(window.OllamaCodeAndroid);
+  const MOB_PRESETS = {
+    blockrun_free: { name: 'BlockRun Free (Без ключа · 300/ч)', url: 'https://blockrun.ai/api/v1/chat/completions', model: 'nvidia/nemotron-3.5-lightning', reqKey: false },
+    kilo_gateway: { name: 'Kilo Gateway (Без ключа · 200/ч)', url: 'https://api.kilo.ai/api/gateway/chat/completions', model: 'kilo-auto/free', reqKey: false },
+    groq: { name: 'Groq LPU', url: 'https://api.groq.com/openai/v1/chat/completions', model: 'openai/gpt-oss-120b', reqKey: true },
+    gemini: { name: 'Google Gemini Free', url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', model: 'gemini-3.6-flash', reqKey: true },
+    nvidia_nim: { name: 'NVIDIA NIM Free', url: 'https://integrate.api.nvidia.com/v1/chat/completions', model: 'deepseek-ai/deepseek-v4.1-flash', reqKey: true },
+    opentyphoon: { name: 'OpenTyphoon (200 RPM)', url: 'https://api.opentyphoon.ai/v1/chat/completions', model: 'typhoon-v2.5-30b-a3b-instruct', reqKey: true },
+    dreamprompting: { name: 'DreamPrompting Auto', url: 'https://dreamprompting.com/api/v1/chat/completions', model: 'auto', reqKey: true },
+    vaaya: { name: 'Vaaya AI Free', url: 'https://vaaya.ai/api/llm/v1/chat/completions', model: 'openai/gpt-oss-120b', reqKey: true },
+    requesty: { name: 'Requesty Free Gateway', url: 'https://router.requesty.ai/v1/chat/completions', model: 'google/gemma-4-31b-it', reqKey: true },
+    openrouter: { name: 'OpenRouter :free', url: 'https://openrouter.ai/api/v1/chat/completions', model: 'openrouter/free', reqKey: true },
+    zai_glm: { name: 'Z.ai GLM-4.7-Flash', url: 'https://api.z.ai/api/paas/v4/chat/completions', model: 'glm-4.7-flash', reqKey: true },
+    cohere: { name: 'Cohere Trial Free', url: 'https://api.cohere.ai/compatibility/v1/chat/completions', model: 'command-a-03-2025', reqKey: true },
+    ollama_cloud: { name: 'Ollama Cloud Free', url: 'https://ollama.com/v1/chat/completions', model: 'qwen3-coder:480b-cloud', reqKey: true },
+    anyapi: { name: 'AnyAPI Free', url: 'https://api.anyapi.ai/v1/chat/completions', model: 'gpt-oss-120b', reqKey: true },
+    meganova: { name: 'MegaNova AI Free', url: 'https://api.meganova.ai/v1/chat/completions', model: 'zai-org/GLM-4.7-Flash', reqKey: true },
+    fireworks: { name: 'Fireworks AI', url: 'https://api.fireworks.ai/inference/v1/chat/completions', model: 'accounts/fireworks/models/gpt-oss-120b', reqKey: true },
+    alibaba_qwen: { name: 'Alibaba Qwen Intl', url: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions', model: 'qwen-plus', reqKey: true },
+    pollinations_key: { name: 'Pollinations Unified', url: 'https://gen.pollinations.ai/v1/chat/completions', model: 'openai-fast', reqKey: true },
+    ovhcloud_free: { name: 'OVHcloud EU (Без ключа)', url: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model: 'gpt-oss-120b', reqKey: false },
+    pollinations_free: { name: 'Pollinations (Без ключа)', url: 'https://text.pollinations.ai/openai/chat/completions', model: 'openai', reqKey: false },
+    aihorde_free: { name: 'AI Horde (Без ключа)', url: 'https://oai.aihorde.net/v1/chat/completions', model: 'auto', reqKey: false, defaultKey: '0000000000' },
+    cerebras: { name: 'Cerebras WSE', url: 'https://api.cerebras.ai/v1/chat/completions', model: 'gpt-oss-120b', reqKey: true },
+    sambanova: { name: 'SambaNova RDU', url: 'https://api.sambanova.ai/v1/chat/completions', model: 'gpt-oss-120b', reqKey: true },
+    siliconflow: { name: 'SiliconFlow Free', url: 'https://api.siliconflow.cn/v1/chat/completions', model: 'Qwen/Qwen3-8B', reqKey: true },
+    huggingface: { name: 'Hugging Face Router', url: 'https://router.huggingface.co/v1/chat/completions', model: 'openai/gpt-oss-120b', reqKey: true },
+    mistral: { name: 'Mistral EU', url: 'https://api.mistral.ai/v1/chat/completions', model: 'mistral-small-latest', reqKey: true },
+    deepseek: { name: 'DeepSeek Direct', url: 'https://api.deepseek.com/v1/chat/completions', model: 'deepseek-chat', reqKey: true },
+    together: { name: 'Together AI', url: 'https://api.together.xyz/v1/chat/completions', model: 'Prism-ML/Ternary-Bonsai-27B', reqKey: true },
+    openai_official: { name: 'OpenAI Official', url: 'https://api.openai.com/v1/chat/completions', model: 'gpt-5.2-mini', reqKey: true },
+    xai_grok: { name: 'xAI Grok', url: 'https://api.x.ai/v1/chat/completions', model: 'grok-3-mini', reqKey: true },
+    perplexity_api: { name: 'Perplexity Sonar', url: 'https://api.perplexity.ai/chat/completions', model: 'sonar', reqKey: true },
+    proxyapi_ru: { name: 'ProxyAPI.ru', url: 'https://api.proxyapi.ru/openai/v1/chat/completions', model: 'gpt-4.1-mini', reqKey: true },
+    vsegpt_ru: { name: 'VseGPT.ru', url: 'https://api.vsegpt.ru/v1/chat/completions', model: 'openai/gpt-4.1-mini', reqKey: true },
+    bothub_ru: { name: 'BotHub API', url: 'https://bothub.chat/api/v2/openai/v1/chat/completions', model: 'gpt-4.1-mini', reqKey: true },
+    aitunnel_ru: { name: 'AITunnel.ru', url: 'https://api.aitunnel.ru/v1/chat/completions', model: 'gpt-4.1-mini', reqKey: true },
+    custom_api: { name: 'Свой сторонний API', url: 'https://api.example.com/v1/chat/completions', model: 'default', reqKey: false },
+  };
+
+  const state = {
+    ollamaUrl: 'http://127.0.0.1:11434',
+    pcUrl: '',
+    model: '',
+    theme: 'dark',
+    turboEnabled: false,
+    cloudNodes: [
+      { id: 'c_block', preset: 'blockrun_free', name: 'BlockRun Free (Без ключа · 300/ч)', url: 'https://blockrun.ai/api/v1/chat/completions', model: 'nvidia/nemotron-3.5-lightning', key: '', cooldownUntil: 0, verifiedAt: 0, latencyMs: null },
+      { id: 'c_kilo', preset: 'kilo_gateway', name: 'Kilo Gateway (Без ключа · 200/ч)', url: 'https://api.kilo.ai/api/gateway/chat/completions', model: 'kilo-auto/free', key: '', cooldownUntil: 0, verifiedAt: 0, latencyMs: null },
+      { id: 'c_ovh', preset: 'ovhcloud_free', name: 'OVHcloud EU (Без ключа)', url: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions', model: 'gpt-oss-120b', key: '', cooldownUntil: 0, verifiedAt: 0, latencyMs: null },
+      { id: 'c_pol', preset: 'pollinations_free', name: 'Pollinations (Без ключа)', url: 'https://text.pollinations.ai/openai/chat/completions', model: 'openai', key: '', cooldownUntil: 0, verifiedAt: 0, latencyMs: null },
+      { id: 'c_horde', preset: 'aihorde_free', name: 'AI Horde (Без ключа)', url: 'https://oai.aihorde.net/v1/chat/completions', model: 'auto', key: '0000000000', cooldownUntil: 0, verifiedAt: 0, latencyMs: null },
+    ],
+    messages: [],
+    pendingImages: [],
+    streaming: false,
+  };
+
+  // Native async bridge helpers
+  const httpPending = new Map();
+  const streamHandlers = new Map();
+  let reqSeq = 1;
+
+  window.__ocHttpResolve = (id, res) => {
+    const fn = httpPending.get(id);
+    if (fn) { httpPending.delete(id); fn(res); }
+  };
+  window.__ocStreamEvent = (id, ev, data) => {
+    const fn = streamHandlers.get(id);
+    if (fn) fn(ev, data);
+  };
+
+  function nativeFetch(url, method = 'GET', bodyObj = null) {
+    const bodyStr = bodyObj ? JSON.stringify(bodyObj) : '';
+    if (hasNative) {
+      return new Promise((resolve) => {
+        const id = 'r' + (reqSeq++);
+        httpPending.set(id, resolve);
+        window.OllamaCodeAndroid.httpRequestAsync(id, url, method, bodyStr);
+      });
+    }
+    return fetch(url, {
+      method,
+      headers: bodyObj ? { 'Content-Type': 'application/json' } : undefined,
+      body: bodyObj ? bodyStr : undefined,
+    })
+      .then(async (r) => ({ ok: r.ok, status: r.status, body: await r.text() }))
+      .catch((e) => ({ ok: false, error: e.message }));
+  }
+
+  function saveState() {
+    const cfg = {
+      ollamaUrl: state.ollamaUrl,
+      pcUrl: state.pcUrl,
+      model: state.model,
+      theme: state.theme,
+      turboEnabled: state.turboEnabled,
+      cloudNodes: state.cloudNodes,
+    };
+    try { localStorage.setItem('oc_mob_cfg', JSON.stringify(cfg)); } catch {}
+    if (hasNative) {
+      try { window.OllamaCodeAndroid.saveConfig(JSON.stringify(cfg)); } catch {}
+    }
+  }
+
+  function loadState() {
+    let raw = '{}';
+    if (hasNative) {
+      try { raw = window.OllamaCodeAndroid.getSavedConfig() || '{}'; } catch {}
+    } else {
+      try { raw = localStorage.getItem('oc_mob_cfg') || '{}'; } catch {}
+    }
+    try {
+      const cfg = JSON.parse(raw);
+      if (cfg.ollamaUrl) state.ollamaUrl = cfg.ollamaUrl;
+      if (cfg.pcUrl) state.pcUrl = cfg.pcUrl;
+      if (cfg.model) state.model = cfg.model;
+      if (cfg.theme) state.theme = cfg.theme;
+      if (typeof cfg.turboEnabled === 'boolean') state.turboEnabled = cfg.turboEnabled;
+      if (Array.isArray(cfg.cloudNodes) && cfg.cloudNodes.length > 0) state.cloudNodes = cfg.cloudNodes;
+    } catch {}
+    document.documentElement.setAttribute('data-theme', state.theme);
+    document.getElementById('ollamaUrlInput').value = state.ollamaUrl;
+    document.getElementById('pcUrlInput').value = state.pcUrl;
+    renderMobileCloudUi();
+  }
+
+  function isMobVerified(n, now = Date.now()) {
+    return Boolean(n && n.verifiedAt && (now - n.verifiedAt) <= 180000 && (!n.cooldownUntil || n.cooldownUntil <= now));
+  }
+
+  async function probeMobNode(n) {
+    const modelsUrl = String(n.url || '').replace(/\/chat\/completions$/i, '/models');
+    const t0 = Date.now();
+    try {
+      const r = await nativeFetch(modelsUrl, 'GET', null);
+      const lat = Math.max(1, Date.now() - t0);
+      if (r && (r.ok || (r.status === 404 && !MOB_PRESETS[n.preset]?.reqKey))) {
+        n.verifiedAt = Date.now();
+        n.cooldownUntil = 0;
+        n.latencyMs = lat;
+        return { id: n.id, ok: true, latencyMs: lat };
+      }
+      // Key-protected /models returns 401/403 when probed without Authorization header — host IS reachable!
+      if (r && (r.status === 401 || r.status === 403) && n.key) {
+        n.verifiedAt = Date.now();
+        n.cooldownUntil = 0;
+        n.latencyMs = lat;
+        return { id: n.id, ok: true, latencyMs: lat };
+      }
+      if (r && (r.status === 401 || r.status === 403 || r.status === 429 || r.status === 502 || r.status === 503 || r.status === 504)) {
+        n.verifiedAt = 0;
+        n.cooldownUntil = Date.now() + (r.status === 401 || r.status === 403 ? 300000 : 45000);
+        return { id: n.id, ok: false, dead: true };
+      }
+      return { id: n.id, ok: false, dead: !r || !r.status };
+    } catch {
+      n.verifiedAt = 0;
+      n.cooldownUntil = Date.now() + 45000;
+      return { id: n.id, ok: false, dead: true };
+    }
+  }
+
+  async function probeAllMobNodes() {
+    const results = await Promise.all(state.cloudNodes.map((n) => probeMobNode(n)));
+    const okList = results.filter((r) => r.ok).sort((a, b) => (a.latencyMs || 9999) - (b.latencyMs || 9999));
+    if (okList.length > 0) {
+      const bestIdx = state.cloudNodes.findIndex((x) => x.id === okList[0].id);
+      if (bestIdx > 0) {
+        const [best] = state.cloudNodes.splice(bestIdx, 1);
+        state.cloudNodes.unshift(best);
+      }
+    }
+    saveState();
+    renderMobileCloudUi();
+    return { results, okCount: okList.length };
+  }
+
+  function renderMobileCloudUi() {
+    const btn = document.getElementById('btnMobTurboToggle');
+    const list = document.getElementById('mobCloudList');
+    const dot = document.getElementById('statusDot');
+    const sel = document.getElementById('modelSelect');
+    const now = Date.now();
+    const verCnt = state.cloudNodes.filter((n) => isMobVerified(n, now)).length;
+    btn.textContent = state.turboEnabled ? 'Отключить' : 'Включить';
+    btn.classList.toggle('primary', !state.turboEnabled);
+    if (state.turboEnabled) {
+      dot.classList.add('ok');
+      let opt = sel.querySelector('option[value="__turbo_cloud__"]');
+      if (!opt) {
+        opt = document.createElement('option');
+        opt.value = '__turbo_cloud__';
+        sel.prepend(opt);
+      }
+      opt.textContent = '⚡ Турбо-Кластер (' + (verCnt > 0 ? ('✓' + verCnt + ' раб. / ') : '') + state.cloudNodes.length + ' серв.)';
+      sel.value = '__turbo_cloud__';
+    }
+    list.innerHTML = '';
+    state.cloudNodes.forEach((n, idx) => {
+      const ver = isMobVerified(n, now);
+      const cool = n.cooldownUntil && n.cooldownUntil > now;
+      const badge = ver ? (' · ✓ рабочий' + (n.latencyMs ? ' ' + n.latencyMs + 'мс' : '')) : (cool ? ' · ⏳ cooldown' : '');
+      const row = document.createElement('div');
+      row.className = 'srv-item';
+      row.innerHTML =
+        '<div class="srv-meta"><strong>' + (idx === 0 && ver ? '★ ' : '') + esc(n.name) + '</strong><span>' + esc(n.model) + (n.key ? ' · 🔑' : '') + esc(badge) + '</span></div>' +
+        '<button class="btn" style="padding:5px 9px;font-size:11px">🗑</button>';
+      row.querySelector('button').onclick = () => {
+        state.cloudNodes.splice(idx, 1);
+        saveState();
+        renderMobileCloudUi();
+      };
+      list.appendChild(row);
+    });
+  }
+
+  function switchPane(paneId) {
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.pane === paneId));
+    document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('active', p.id === paneId));
+  }
+  document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => switchPane(t.dataset.pane)));
+
+  document.getElementById('btnTheme').addEventListener('click', () => {
+    const order = ['dark', 'emerald', 'light'];
+    state.theme = order[(order.indexOf(state.theme) + 1) % order.length];
+    document.documentElement.setAttribute('data-theme', state.theme);
+    saveState();
+  });
+
+  function esc(s) {
+    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function renderMarkdownLite(txt) {
+    const safe = esc(txt);
+    return safe.replace(/```[\w-]*\n([\s\S]*?)```/g, '<pre><code>$1</code></pre>');
+  }
+
+  function renderMessages() {
+    const box = document.getElementById('messages');
+    const hero = document.getElementById('heroBox');
+    if (state.messages.length === 0) {
+      box.innerHTML = '';
+      if (hero) box.appendChild(hero);
+      return;
+    }
+    box.innerHTML = '';
+    for (const m of state.messages) {
+      const div = document.createElement('div');
+      div.className = 'msg ' + (m.role === 'user' ? 'user' : 'assistant');
+      div.innerHTML = m.role === 'user' ? esc(m.content) : renderMarkdownLite(m.content || '...');
+      if (m.role === 'assistant' && m.content) {
+        const acts = document.createElement('div');
+        acts.className = 'msg-acts';
+        const btnSpeak = document.createElement('button');
+        btnSpeak.className = 'mini-btn';
+        btnSpeak.textContent = '🔊 Озвучить';
+        btnSpeak.onclick = () => {
+          if (hasNative) window.OllamaCodeAndroid.speakText(m.content);
+        };
+        const btnCopy = document.createElement('button');
+        btnCopy.className = 'mini-btn';
+        btnCopy.textContent = '📋 Копия';
+        btnCopy.onclick = () => {
+          try { navigator.clipboard.writeText(m.content); } catch {}
+        };
+        acts.appendChild(btnSpeak);
+        acts.appendChild(btnCopy);
+        div.appendChild(acts);
+      }
+      box.appendChild(div);
+    }
+    box.scrollTop = box.scrollHeight;
+  }
+
+  async function connectOllama(url) {
+    const clean = String(url || '').trim().replace(/\/+$/, '');
+    if (!clean) return false;
+    state.ollamaUrl = clean;
+    document.getElementById('ollamaUrlInput').value = clean;
+    const res = await nativeFetch(clean + '/api/tags', 'GET');
+    const dot = document.getElementById('statusDot');
+    const sel = document.getElementById('modelSelect');
+    if (!res.ok) {
+      dot.classList.remove('ok');
+      sel.innerHTML = '<option value="">Не удалось подключиться к ' + esc(clean) + '</option>';
+      return false;
+    }
+    let models = [];
+    try { models = JSON.parse(res.body).models || []; } catch {}
+    dot.classList.add('ok');
+    sel.innerHTML = '';
+    if (models.length === 0) {
+      sel.innerHTML = '<option value="">Ollama подключён, но нет скачанных моделей</option>';
+    } else {
+      for (const m of models) {
+        const o = document.createElement('option');
+        o.value = m.name;
+        o.textContent = m.name;
+        sel.appendChild(o);
+      }
+      if (state.model && models.some((m) => m.name === state.model)) {
+        sel.value = state.model;
+      } else {
+        state.model = models[0].name;
+        sel.value = state.model;
+      }
+    }
+    saveState();
+    return true;
+  }
+
+  function runLanScan() {
+    switchPane('paneServers');
+    const box = document.getElementById('scanResults');
+    const btn = document.getElementById('btnScanLan');
+    btn.disabled = true;
+    box.innerHTML = '<div class="muted">Сканирование телефона и локальной сети Wi-Fi...</div>';
+    if (!hasNative) {
+      box.innerHTML = '<div class="muted">Автосканирование LAN доступно внутри установленного Android APK.</div>';
+      btn.disabled = false;
+      return;
+    }
+    window.__onLanFound = (list) => {
+      btn.disabled = false;
+      box.innerHTML = '';
+      if (!list || list.length === 0) {
+        box.innerHTML = '<div class="muted">Серверы не найдены. Убедитесь, что ПК и телефон в одной Wi-Fi сети, а на ПК запущен <code>ollamacode --lan</code>.</div>';
+        return;
+      }
+      for (const item of list) {
+        const row = document.createElement('div');
+        row.className = 'srv-item';
+        row.innerHTML =
+          '<div class="srv-meta"><strong>' + (item.type === 'ollamacode' ? '🖥️ ' : '🤖 ') + esc(item.name) + '</strong><span>' + esc(item.url) + '</span></div>' +
+          '<button class="btn primary" style="padding:6px 10px;font-size:12px">' + (item.type === 'ollamacode' ? 'Открыть ПК' : 'Выбрать') + '</button>';
+        row.querySelector('button').onclick = async () => {
+          if (item.type === 'ollamacode') {
+            state.pcUrl = item.url;
+            document.getElementById('pcUrlInput').value = item.url;
+            saveState();
+            window.OllamaCodeAndroid.openPcUrl(item.url);
+          } else {
+            await connectOllama(item.url);
+            switchPane('paneChat');
+          }
+        };
+        box.appendChild(row);
+      }
+    };
+    window.OllamaCodeAndroid.scanLanAsync('__onLanFound');
+  }
+
+  function streamUrlOnce(url, payload, headersObj, onLine) {
+    return new Promise((resolve, reject) => {
+      if (hasNative) {
+        const id = 's' + (reqSeq++);
+        streamHandlers.set(id, (ev, data) => {
+          if (ev === 'line') onLine(data);
+          else if (ev === 'error') { streamHandlers.delete(id); reject(new Error(data || 'Stream error')); }
+          else if (ev === 'done') { streamHandlers.delete(id); resolve(); }
+        });
+        if (window.OllamaCodeAndroid.httpStreamWithHeadersAsync) {
+          window.OllamaCodeAndroid.httpStreamWithHeadersAsync(id, url, JSON.stringify(payload), JSON.stringify(headersObj || {}));
+        } else {
+          window.OllamaCodeAndroid.httpStreamChatAsync(id, url, JSON.stringify(payload));
+        }
+      } else {
+        fetch(url, {
+          method: 'POST',
+          headers: Object.assign({ 'Content-Type': 'application/json' }, headersObj || {}),
+          body: JSON.stringify(payload),
+        })
+          .then(async (r) => {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            const reader = r.body.getReader();
+            const dec = new TextDecoder();
+            let buf = '';
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buf += dec.decode(value, { stream: true });
+              const lines = buf.split('\n');
+              buf = lines.pop() || '';
+              for (const l of lines) if (l.trim()) onLine(l);
+            }
+            if (buf.trim()) onLine(buf);
+            resolve();
+          })
+          .catch(reject);
+      }
+    });
+  }
+
+  async function sendMessage() {
+    if (state.streaming) {
+      if (hasNative) window.OllamaCodeAndroid.cancelStream();
+      state.streaming = false;
+      document.getElementById('btnSend').textContent = '➤';
+      return;
+    }
+    const input = document.getElementById('chatInput');
+    const text = input.value.trim();
+    if (!text && state.pendingImages.length === 0) return;
+    const model = document.getElementById('modelSelect').value;
+    if (!model && !state.turboEnabled) {
+      switchPane('paneServers');
+      return;
+    }
+    state.model = model || '__turbo_cloud__';
+    const userMsg = { role: 'user', content: text || 'Опиши изображение' };
+    if (state.pendingImages.length > 0) userMsg.images = state.pendingImages.slice();
+    state.messages.push(userMsg);
+    state.pendingImages = [];
+    document.getElementById('attStrip').classList.remove('show');
+    document.getElementById('attStrip').innerHTML = '';
+    input.value = '';
+
+    const assistantMsg = { role: 'assistant', content: '' };
+    state.messages.push(assistantMsg);
+    renderMessages();
+
+    state.streaming = true;
+    document.getElementById('btnSend').textContent = '■';
+    const t0 = Date.now();
+    let tokens = 0;
+
+    const history = state.messages.slice(0, -1).map((m) => ({
+      role: m.role,
+      content: m.content,
+      ...(m.images ? { images: m.images } : {}),
+    }));
+
+    const finish = () => {
+      state.streaming = false;
+      document.getElementById('btnSend').textContent = '➤';
+      renderMessages();
+    };
+
+    const useCloudMesh = state.turboEnabled || model === '__turbo_cloud__';
+    if (useCloudMesh) {
+      const now = Date.now();
+      // Verified-First ordering: freshly known-working nodes first, then unverified, then cooling!
+      const queue = state.cloudNodes.slice().sort((a, b) => {
+        const aCool = a.cooldownUntil && a.cooldownUntil > now ? 1 : 0;
+        const bCool = b.cooldownUntil && b.cooldownUntil > now ? 1 : 0;
+        if (aCool !== bCool) return aCool - bCool;
+        const aVer = isMobVerified(a, now) ? 0 : 1;
+        const bVer = isMobVerified(b, now) ? 0 : 1;
+        if (aVer !== bVer) return aVer - bVer;
+        return (a.latencyMs || 9999) - (b.latencyMs || 9999);
+      });
+      let ok = false;
+      let rescued = false;
+      const errs = [];
+      for (let i = 0; i < queue.length; i++) {
+        if (!state.streaming) break;
+        const node = queue[i];
+        const tNow = Date.now();
+        if (node.cooldownUntil && node.cooldownUntil > tNow && queue.some((x) => !x.cooldownUntil || x.cooldownUntil <= tNow)) continue;
+        let gotTokens = 0;
+        const headers = {};
+        if (node.key) headers.Authorization = 'Bearer ' + node.key;
+        const oaPayload = {
+          model: node.model,
+          stream: true,
+          messages: history.map((m) => ({ role: m.role, content: m.content })),
+        };
+        try {
+          await streamUrlOnce(node.url, oaPayload, headers, (rawLine) => {
+            const l = rawLine.trim();
+            if (!l || l === 'data: [DONE]') return;
+            const jsonStr = l.startsWith('data:') ? l.slice(5).trim() : l;
+            if (!jsonStr || jsonStr === '[DONE]') return;
+            try {
+              const j = JSON.parse(jsonStr);
+              const chunk = j.choices?.[0]?.delta?.content || j.choices?.[0]?.message?.content || '';
+              if (chunk) {
+                gotTokens++;
+                tokens++;
+                assistantMsg.content += chunk;
+                const sec = Math.max(0.1, (Date.now() - t0) / 1000);
+                document.getElementById('speedBadge').textContent = (tokens / sec).toFixed(1) + ' т/с · ✓' + node.name.split(' ')[0];
+                renderMessages();
+              }
+            } catch {}
+          });
+          if (gotTokens > 0) {
+            node.cooldownUntil = 0;
+            node.verifiedAt = Date.now();
+            // Promote known-working server to position #1!
+            const liveIdx = state.cloudNodes.findIndex((x) => x.id === node.id);
+            if (liveIdx > 0) {
+              const [promoted] = state.cloudNodes.splice(liveIdx, 1);
+              state.cloudNodes.unshift(promoted);
+            }
+            saveState();
+            renderMobileCloudUi();
+            ok = true;
+            break;
+          }
+          throw new Error('Пустой ответ');
+        } catch (e) {
+          node.verifiedAt = 0;
+          node.cooldownUntil = Date.now() + 45000;
+          errs.push(node.name + ': ' + e.message);
+          // Parallel rescue probe of remaining standbys to jump straight to a known-working server!
+          const rem = queue.slice(i + 1);
+          if (!rescued && rem.length > 1 && !rem.some((x) => isMobVerified(x))) {
+            rescued = true;
+            document.getElementById('speedBadge').textContent = '⚡ Поиск рабочего...';
+            const pr = await Promise.all(rem.map((x) => probeMobNode(x)));
+            const alive = new Map(pr.filter((r) => r.ok).map((r) => [r.id, r.latencyMs || 9999]));
+            const dead = new Set(pr.filter((r) => r.dead).map((r) => r.id));
+            const nextList = rem
+              .filter((x) => !dead.has(x.id))
+              .sort((a, b) => (alive.has(a.id) ? 0 : 1) - (alive.has(b.id) ? 0 : 1) || (alive.get(a.id) || 9999) - (alive.get(b.id) || 9999));
+            queue.splice(i + 1, rem.length, ...nextList);
+          }
+        }
+      }
+      // Last-resort fallback to connected local/Wi-Fi Ollama if all clouds failed!
+      if (!ok && state.model && state.model !== '__turbo_cloud__') {
+        try {
+          await streamUrlOnce(state.ollamaUrl + '/api/chat', { model: state.model, stream: true, messages: history }, {}, (line) => {
+            try {
+              const j = JSON.parse(line);
+              const chunk = j.message?.content || '';
+              if (chunk) {
+                assistantMsg.content += chunk;
+                tokens++;
+                document.getElementById('speedBadge').textContent = 'Ollama (резерв)';
+                renderMessages();
+              }
+            } catch {}
+          });
+          if (assistantMsg.content) ok = true;
+        } catch (e2) {
+          errs.push('Ollama: ' + e2.message);
+        }
+      }
+      if (!ok) {
+        assistantMsg.content = '[Все облачные серверы временно заняты:\n' + errs.join('\n') + '\nНажмите «🎯 Найти заведомо рабочий» или добавьте ключ Groq/Gemini/Z.ai во вкладке «📡 ПК / Сеть»]';
+      }
+      finish();
+      return;
+    }
+
+    const payload = { model, stream: true, messages: history };
+    try {
+      await streamUrlOnce(state.ollamaUrl + '/api/chat', payload, {}, (line) => {
+        try {
+          const j = JSON.parse(line);
+          const chunk = j.message?.content || '';
+          if (chunk) {
+            assistantMsg.content += chunk;
+            tokens++;
+            const sec = Math.max(0.1, (Date.now() - t0) / 1000);
+            document.getElementById('speedBadge').textContent = (tokens / sec).toFixed(1) + ' т/с';
+            renderMessages();
+          }
+        } catch {}
+      });
+    } catch (e) {
+      assistantMsg.content = '[Ошибка подключения: ' + e.message + ']';
+    }
+    finish();
+  }
+
+  document.getElementById('btnSend').addEventListener('click', sendMessage);
+  document.getElementById('btnClearChat').addEventListener('click', () => {
+    state.messages = [];
+    renderMessages();
+  });
+  document.getElementById('btnScanLan').addEventListener('click', runLanScan);
+  document.getElementById('heroScanBtn').addEventListener('click', runLanScan);
+  document.getElementById('heroTurboBtn').addEventListener('click', () => {
+    state.turboEnabled = true;
+    saveState();
+    renderMobileCloudUi();
+  });
+  document.getElementById('btnMobTurboToggle').addEventListener('click', () => {
+    state.turboEnabled = !state.turboEnabled;
+    saveState();
+    renderMobileCloudUi();
+    if (state.turboEnabled) {
+      probeAllMobNodes().catch(() => {});
+      switchPane('paneChat');
+    }
+  });
+  document.getElementById('btnMobProbeCloud').addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    btn.textContent = '⏳ Проверка...';
+    try {
+      const r = await probeAllMobNodes();
+      btn.textContent = r.okCount > 0 ? ('✓ Найдено рабочих: ' + r.okCount) : '⚠ Нет ответа';
+      setTimeout(() => { btn.textContent = '🎯 Найти заведомо рабочий'; }, 2400);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  document.getElementById('btnMobResetCloud').addEventListener('click', () => {
+    state.cloudNodes.forEach((n) => { n.cooldownUntil = 0; });
+    saveState();
+    renderMobileCloudUi();
+  });
+  document.getElementById('mobPresetSel').addEventListener('change', (e) => {
+    const p = MOB_PRESETS[e.target.value];
+    if (p) document.getElementById('mobPresetModel').value = p.model;
+    const cu = document.getElementById('mobCustomUrl');
+    if (cu) cu.style.display = e.target.value === 'custom_api' ? 'block' : 'none';
+  });
+  document.getElementById('btnMobAddCloud').addEventListener('click', () => {
+    const pid = document.getElementById('mobPresetSel').value;
+    const p = MOB_PRESETS[pid];
+    if (!p) return;
+    const key = document.getElementById('mobPresetKey').value.trim() || p.defaultKey || '';
+    const model = document.getElementById('mobPresetModel').value.trim() || p.model;
+    let url = p.url;
+    let name = p.name;
+    if (pid === 'custom_api') {
+      const rawUrl = (document.getElementById('mobCustomUrl')?.value || '').trim();
+      if (!rawUrl) { alert('Укажите URL стороннего API'); return; }
+      url = /\/chat\/completions$/i.test(rawUrl) ? rawUrl : rawUrl.replace(/\/+$/, '') + '/chat/completions';
+      try { name = new URL(url).hostname; } catch {}
+    }
+    state.cloudNodes.unshift({
+      id: 'c_' + Date.now().toString(36),
+      preset: pid,
+      name,
+      url,
+      model,
+      key,
+      cooldownUntil: 0,
+    });
+    state.turboEnabled = true;
+    document.getElementById('mobPresetKey').value = '';
+    saveState();
+    renderMobileCloudUi();
+  });
+  document.getElementById('heroLocalBtn').addEventListener('click', () => connectOllama('http://127.0.0.1:11434'));
+  document.getElementById('btnConnectOllama').addEventListener('click', async () => {
+    const ok = await connectOllama(document.getElementById('ollamaUrlInput').value);
+    if (ok) switchPane('paneChat');
+  });
+  document.getElementById('btnOpenPc').addEventListener('click', () => {
+    const url = document.getElementById('pcUrlInput').value.trim();
+    if (!url || !/^https?:\/\//i.test(url)) return;
+    state.pcUrl = url;
+    saveState();
+    if (hasNative) window.OllamaCodeAndroid.openPcUrl(url);
+    else window.location.href = url;
+  });
+  document.getElementById('modelSelect').addEventListener('change', (e) => {
+    state.model = e.target.value;
+    saveState();
+  });
+  document.getElementById('imgInput').addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const b64 = String(reader.result || '').replace(/^data:[^;]+;base64,/, '');
+      if (b64) {
+        state.pendingImages.push(b64);
+        const strip = document.getElementById('attStrip');
+        strip.classList.add('show');
+        const chip = document.createElement('span');
+        chip.className = 'att-chip';
+        chip.textContent = '🖼 ' + file.name;
+        strip.appendChild(chip);
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  });
+
+  loadState();
+  if (hasNative) {
+    try {
+      const dev = JSON.parse(window.OllamaCodeAndroid.getDeviceInfo() || '{}');
+      document.getElementById('deviceInfoTxt').textContent =
+        (dev.manufacturer || '') + ' ' + (dev.model || 'Android') +
+        ' · Android ' + (dev.androidVersion || '?') +
+        ' · ' + (dev.abi || '') +
+        (dev.localIp ? ' · Wi-Fi IP: ' + dev.localIp : '');
+    } catch {}
+  }
+  connectOllama(state.ollamaUrl);
+})();
+</script>
+</body>
+</html>

@@ -17,6 +17,13 @@ import { AgentEngine } from './agent.js';
 import { processDiskFile } from './attachments.js';
 import { MODEL_LIBRARY, shouldShowContextMemoryWarning } from './models-catalog.js';
 import { VoiceManager } from './voice.js';
+import { AppStorage } from './storage.js';
+import { SystemTelemetry } from './telemetry.js';
+import { McpManager } from './mcp.js';
+import { CLOUD_MODES, FREE_PROVIDER_PRESETS, CloudMeshManager, ResilientClientRouter, parseAiApiSnippet } from './cloud-mesh.js';
+import { LocalTurboEngine, RECOMMENDED_8GB_10B_MODELS } from './local-turbo.js';
+import { ExternalApiManager } from './external-apis.js';
+import { ResourceAllocator } from './resource-allocator.js';
 import { openInBrowser, startWebServer } from './web-server.js';
 import {
   LinePrompt,
@@ -41,13 +48,20 @@ import {
   setTheme,
 } from './ui.js';
 
-const VERSION = '1.0.0';
+const VERSION = '1.10.0';
 
 const SLASH_COMMANDS = [
   '/help',
+  '/api',
+  '/cloud',
+  '/turbo',
   '/web',
   '/jarvis',
   '/voice',
+  '/memory',
+  '/persona',
+  '/stats',
+  '/unload',
   '/browser',
   '/github',
   '/attach',
@@ -57,6 +71,7 @@ const SLASH_COMMANDS = [
   '/models',
   '/pull',
   '/perm',
+  '/mcp',
   '/dir',
   '/undo',
   '/diff',
@@ -88,6 +103,9 @@ export function parseCliArgs(argv) {
     web: false,
     cli: false,
     port: 3456,
+    lan: false,
+    bind: null,
+    turbo: false,
     noOpen: false,
     help: false,
     version: false,
@@ -144,6 +162,16 @@ export function parseCliArgs(argv) {
       case '--port':
         if (next && Number.isFinite(Number(next))) { opts.port = Number(next); i++; }
         break;
+      case '--lan':
+        opts.lan = true;
+        break;
+      case '--bind':
+        if (next) { opts.bind = next; i++; }
+        break;
+      case '--turbo':
+      case '--cloud':
+        opts.turbo = true;
+        break;
       case '--no-open':
         opts.noOpen = true;
         break;
@@ -191,6 +219,9 @@ OllamaCode v${VERSION} — быстрый локальный AI-агент по 
   --web                     Запустить удобный визуальный интерфейс в браузере (по умолчанию при двойном клике)
   --cli                     Запустить классический консольный режим в терминале
   --port <число>            Порт локального веб-интерфейса (по умолчанию 3456)
+  --lan                     Открыть доступ по локальной Wi-Fi сети (0.0.0.0) для Android APK / телефона
+  --bind <ip>               Явный IP-адрес для веб-сервера (по умолчанию 127.0.0.1)
+  --turbo, --cloud          Сразу включить бесперебойный Турбо-Кластер бесплатных серверов (Failover)
   --no-open                 Не открывать браузер автоматически в режиме --web
   -h, --help                Показать справку
   -v, --version             Показать версию
@@ -199,6 +230,7 @@ OllamaCode v${VERSION} — быстрый локальный AI-агент по 
 
 function printSlashHelp() {
   const lines = [
+    `${paint.cyan('/cloud')} ${paint.gray('[turbo|local|probe|add <preset> <key> [model]]')} ⚡ Бесперебойный Турбо-Кластер бесплатных серверов`,
     `${paint.cyan('/web')}                     Открыть десктопный визуальный интерфейс`,
     `${paint.cyan('/jarvis')} / ${paint.cyan('/voice')} ${paint.gray('[on|off|say <текст>|status]')} Голосовой режим Джарвис`,
     `${paint.cyan('/browser')} ${paint.gray('[url|close|headless|visible]')} Управление встроенным браузером`,
@@ -207,6 +239,7 @@ function printSlashHelp() {
     `${paint.cyan('/model')} ${paint.gray('[имя]')}             Выбрать модель Ollama (стрелки ↑/↓ + автопрогрев)`,
     `${paint.cyan('/pull')} ${paint.gray('<модель>')}           Скачать модель из Ollama (напр.: /pull qwen2.5-coder:7b)`,
     `${paint.cyan('/perm')} ${paint.gray('[режим]')}            Настроить права доступа к ПК (workspace | ask | full | readonly)`,
+    `${paint.cyan('/mcp')} ${paint.gray('[pc|presets|add|off]')} Подключить MCP программ или всего ПК (/mcp pc — в 1 команду!)`,
     `${paint.cyan('/dir')} ${paint.gray('<путь>')}              Сменить рабочую папку`,
     `${paint.cyan('/undo')} ${paint.gray('[list]')}             Откатить последнее изменение файла (или история правок)`,
     `${paint.cyan('/diff')}                    Показать цветные diff всех изменений за сессию`,
@@ -620,17 +653,29 @@ async function runWebLauncher(opts) {
     permMode: permMapped,
     think: opts.think,
     port: opts.port,
+    lan: opts.lan,
+    bindHost: opts.bind,
+    turbo: opts.turbo,
     version: VERSION,
   });
   sp.stop();
 
   const opened = opts.noOpen ? false : openInBrowser(web.url);
 
+  const lanLines = web.lanEnabled
+    ? [
+        `${paint.green('✓')} Режим Wi-Fi / Android APK: ${paint.bold(paint.cyan((web.lanUrls || []).join('  |  ') || `http://<IP-ПК>:${web.port}`))}`,
+      ]
+    : [
+        `${paint.gray('•')} Для подключения с телефона (ollamacode.apk) запустите с флагом ${paint.cyan('--lan')}`,
+      ];
+
   console.log(
     renderPanel(
-      'OLLAMACODE DESKTOP ЗАПУЩЕН',
+      `OLLAMACODE DESKTOP v${VERSION} (${process.platform}/${process.arch})`,
       [
         `${paint.green('✓')} Локальный адрес:  ${paint.bold(paint.cyan(web.url))}`,
+        ...lanLines,
         opened
           ? `${paint.green('✓')} Окно приложения OllamaCode Desktop открыто автоматически`
           : `${paint.gray('•')} Скопируйте ссылку выше и откройте её в любом браузере`,
@@ -733,7 +778,10 @@ export async function runCli(argv = process.argv.slice(2)) {
 
   const permissions = new PermissionManager({ workspaceDir: opts.dir });
   const undoManager = new UndoManager();
-  const tools = new ToolExecutor({ permissions, undoManager });
+  const mcpManager = new McpManager({ workspaceDir: opts.dir });
+  mcpManager.autoConnectSaved().catch(() => {});
+  const externalApis = new ExternalApiManager();
+  const tools = new ToolExecutor({ permissions, undoManager, mcp: mcpManager, externalApis });
 
   const prompt = new LinePrompt({
     completer: buildCompleter(permissions),
@@ -797,18 +845,44 @@ export async function runCli(argv = process.argv.slice(2)) {
   const client = discovery.client;
   let allModels = discovery.models || [];
   let activeModel = initialModel;
+  const cloudMesh = new CloudMeshManager();
+  const localTurbo = new LocalTurboEngine();
+  const sysTelemetry = new SystemTelemetry();
+  const resourceAlloc = new ResourceAllocator({ telemetry: sysTelemetry });
+  localTurbo.setResourceAllocator(resourceAlloc);
+  if (opts.turbo) cloudMesh.quickEnableTurbo();
+  const routerClient = new ResilientClientRouter({
+    cloudMesh,
+    localTurbo,
+    getLocalClient: () => client,
+    getLocalConnected: () => Boolean(discovery.connected),
+    getLocalModelName: () => activeModel?.name || null,
+    getLocalModelSize: () => activeModel?.size || 0,
+    onFailover: (ev) => {
+      if (ev?.message) console.log(`\n  ${paint.yellow(ev.message)}`);
+    },
+  });
 
-  const context = new ContextManager({ numCtx: initialCtx });
+  const effectiveInitialCtx = resourceAlloc.config.enabled
+    ? resourceAlloc.config.targetNumCtx
+    : initialCtx;
+  const context = new ContextManager({ numCtx: effectiveInitialCtx, ssdTier: resourceAlloc.ssdTier, sessionId: 'cli' });
+  const appStorage = new AppStorage();
+  tools.storage = appStorage;
+  const effectiveModel = activeModel || cloudMesh.getVirtualModelInfo(null);
   const agent = new AgentEngine({
-    client,
+    client: routerClient,
     permissions,
     tools,
     context,
-    model: activeModel,
+    model: effectiveModel,
     mode: opts.mode,
     requestedProtocol: opts.protocol,
     think: opts.think,
-    numCtx: initialCtx,
+    numCtx: effectiveModel?.isCloudVirtual ? 32768 : initialCtx,
+    storage: appStorage,
+    persona: appStorage.getActivePersona(),
+    lowRam: localTurbo.hw.ramTier === 'ultra_low_ram' || (localTurbo.isEnabled() && localTurbo.config.maxLocalCtx <= 2048),
   });
 
   if (activeModel) {
@@ -873,6 +947,238 @@ export async function runCli(argv = process.argv.slice(2)) {
         if (cmd === '/exit' || cmd === '/quit' || cmd === '/q') {
           console.log(paint.gray('До встречи!'));
           break;
+        }
+
+        if (cmd === '/resources' || cmd === '/ram' || cmd === '/vram') {
+          const parts = (argStr || '').trim().split(/\s+/).filter(Boolean);
+          const sub = (parts[0] || 'status').toLowerCase();
+          if (sub === 'preset' && parts[1]) {
+            const st = await resourceAlloc.applyPreset(parts[1], {
+              modelName: activeModel?.name || '',
+              modelSizeBytes: activeModel?.size || 0,
+            });
+            agent.setNumCtx(st.config.targetNumCtx);
+            console.log(paint.green(`  ✓ Пресет «${parts[1]}» применён! Контекст: ${st.config.targetNumCtx} ток. (${st.plan.performance.modeSummary})`));
+            continue;
+          }
+          if (sub === 'ctx' && parts[1]) {
+            const val = Number(parts[1]);
+            if (Number.isFinite(val) && val >= 1024) {
+              resourceAlloc.updateConfig({ targetNumCtx: val, enabled: true });
+              agent.setNumCtx(resourceAlloc.config.targetNumCtx);
+              console.log(paint.green(`  ✓ Контекст обновлён: num_ctx = ${resourceAlloc.config.targetNumCtx} ток.`));
+            }
+            continue;
+          }
+          if (sub === 'vram' && parts[1]) {
+            resourceAlloc.updateConfig({ vramBudgetPct: Number(parts[1]), enabled: true });
+            console.log(paint.green(`  ✓ Бюджет VRAM установлен: ${resourceAlloc.config.vramBudgetPct}%`));
+            continue;
+          }
+          if (sub === 'ram' && parts[1]) {
+            resourceAlloc.updateConfig({ ramBudgetPct: Number(parts[1]), enabled: true });
+            console.log(paint.green(`  ✓ Бюджет RAM установлен: ${resourceAlloc.config.ramBudgetPct}%`));
+            continue;
+          }
+          if (sub === 'ssd' && parts[1]) {
+            resourceAlloc.updateConfig({ ssdBudgetGb: Number(parts[1]), enabled: true });
+            console.log(paint.green(`  ✓ Бюджет SSD установлен: ${resourceAlloc.config.ssdBudgetGb} ГБ`));
+            continue;
+          }
+          if (sub === 'bench') {
+            const b = resourceAlloc.runSsdBenchmark({ sizeMb: 16 });
+            console.log(paint.green(`  💿 SSD (${b.tier}): чтение ${b.readMbSec} МБ/с · запись ${b.writeMbSec} МБ/с`));
+            continue;
+          }
+          const st = await resourceAlloc.getStatus({
+            modelName: activeModel?.name || '',
+            modelSizeBytes: activeModel?.size || 0,
+            sessionId: 'cli',
+          });
+          const p = st.plan;
+          console.log(paint.cyan(`\n  🎛️ Распределение VRAM / RAM / SSD (${p.model.name} · ${p.model.weightsGb} ГБ):`));
+          console.log(`    • Режим: ${p.performance.modeSummary} (~${p.performance.estimatedTokPerSec} ток/с)`);
+          console.log(`    • 🟣 VRAM: ${p.tiers.vram.layers}/${p.model.totalLayers} слоёв (${p.tiers.vram.usedGb}/${p.tiers.vram.budgetGb} ГБ)`);
+          console.log(`    • 🟢 RAM:  ${p.tiers.ram.layers}/${p.model.totalLayers} слоёв (${p.tiers.ram.usedGb}/${p.tiers.ram.budgetGb} ГБ)`);
+          console.log(`    • 🟠 SSD:  ${p.tiers.ssd.layers} слоёв mmap (${p.tiers.ssd.weightsSpillGb} ГБ) · архив контекста ${st.ssdContext.session.chunks} фрагм. (${st.ssdContext.session.tokens} ток.)`);
+          console.log(`    • 📏 Контекст: ${p.context.targetNumCtx} ток. (макс. безопасно: ${p.context.maxSafeNumCtx}, с SSD: ${p.context.effectiveContextTokens} ток., KV=${p.context.kvCacheType})`);
+          console.log(paint.gray('\n  Команды: /resources preset <balanced|max_speed|max_context|eco_background|giant_model_overflow> | /resources ctx <N> | /resources vram <%> | /resources ram <%> | /resources ssd <GB> | /resources bench\n'));
+          continue;
+        }
+
+        if (cmd === '/api') {
+          const parts = (argStr || '').trim().split(/\s+/).filter(Boolean);
+          const sub = (parts[0] || 'list').toLowerCase();
+          if (sub === 'add' && parts[1]) {
+            try {
+              const snippet = parts.slice(1).join(' ');
+              const draft = /^curl\b|^https?:\/\/|^sk-|^gsk_|^AIza|^xai-|^nvapi-|^pplx-/i.test(snippet)
+                ? parseAiApiSnippet(snippet)
+                : { baseUrl: parts[1], apiKey: parts[2] || '', model: parts[3] || 'default', apiProtocol: parts[4] || 'openai' };
+              const saved = cloudMesh.saveNode(draft);
+              console.log(paint.green(`  ✓ Подключён сторонний AI API: ${saved.node.name} [${saved.node.apiProtocol}] (${saved.node.model})`));
+            } catch (e) {
+              console.log(paint.red(`  ✗ ${e.message}`));
+            }
+            continue;
+          }
+          if (sub === 'rest' && parts[1] && parts[2]) {
+            try {
+              const saved = externalApis.saveApi({ name: parts[1], baseUrl: parts[2], apiKey: parts[3] || '', authType: parts[3] ? 'bearer' : 'none' });
+              agent.refreshWorkspacePrompt();
+              console.log(paint.green(`  ✓ Подключён сторонний REST API: ${saved.name} (${saved.id}) → ${saved.baseUrl}`));
+            } catch (e) {
+              console.log(paint.red(`  ✗ ${e.message}`));
+            }
+            continue;
+          }
+          const cs = cloudMesh.getStatus();
+          const es = externalApis.getStatus();
+          console.log(paint.cyan(`\n  🔌 Подключённые AI API (${cs.nodes.length}):`));
+          for (const n of cs.nodes) {
+            console.log(`    • ${n.name} [${n.apiProtocol || 'openai'}] — ${n.model} (${n.baseUrl})`);
+          }
+          console.log(paint.cyan(`\n  🌐 Сторонние REST API для Агента (${es.apis.length}):`));
+          if (es.apis.length === 0) console.log(paint.gray('    (пока нет — добавьте через /api rest <имя> <url> [ключ] или в UI)'));
+          for (const a of es.apis) {
+            console.log(`    • ${a.id} (${a.name}) — ${a.baseUrl} [${a.authType}]`);
+          }
+          console.log(paint.gray('\n  Команды: /api list | /api add <url|key|curl> | /api rest <имя> <url> [ключ]\n'));
+          continue;
+        }
+
+        if (cmd === '/boost' || (cmd === '/turbo' && ['8gb', '10b', 'env', 'unload', 'bench', 'models', 'boost', 'status'].includes((argStr || '').split(/\s+/)[0]))) {
+          const parts = argStr ? argStr.split(/\s+/) : [];
+          const sub = parts[0] || 'status';
+          if (sub === '8gb' || sub === '10b' || sub === 'boost') {
+            const st = localTurbo.applyPreset('8gb_10b_extreme');
+            console.log(paint.green(`  🔥 Экстрим-разгон 8GB RAM + 10B ВКЛЮЧЁН! (${st.config.numThread} физ. ядер, ctx=${st.config.maxLocalCtx}, batch=${st.config.numBatch}, KV=${st.config.kvCacheType}, облачное сжатие контекста ON)`));
+          } else if (sub === 'env') {
+            const res = localTurbo.applyOllamaEnvVars({ persistToOs: true });
+            console.log(paint.green('  ⚙️ Применены Turbo env-переменные Ollama:'));
+            for (const [k, v] of Object.entries(res.env)) console.log(`    ${paint.bold(k)}=${v}`);
+            console.log(paint.gray(`  Скрипты запуска: ${res.batPath} | ${res.shPath}`));
+            console.log(paint.yellow(`  ${res.restartHint}`));
+          } else if (sub === 'unload') {
+            const out = await localTurbo.unloadAllLocalModels(client);
+            console.log(paint.green(`  🧹 Выгружено моделей: ${out.count}. Свободно RAM: ${out.freeRamGb} GB.`));
+          } else if (sub === 'bench') {
+            if (!activeModel) {
+              console.log(paint.yellow('  ⚠ Локальная модель Ollama не выбрана.'));
+            } else {
+              console.log(paint.cyan(`  📊 Замер скорости локальной модели ${activeModel.name}...`));
+              const b = await localTurbo.benchmarkLocalModel(client, activeModel.name, activeModel.size || 0);
+              console.log(paint.green(`  ⚡ Скорость: ${b.genTokPerSec} ток/с | Prompt Eval: ${b.promptEvalTokPerSec} ток/с | TTFT: ${b.ttftMs} мс | Потоки: ${b.appliedOptions.num_thread} | RAM до/после: ${b.freeBeforeGb}→${b.freeAfterGb} GB`));
+            }
+          } else if (sub === 'models') {
+            console.log(
+              renderPanel(
+                '🚀 10B-КЛАСС МОДЕЛИ ДЛЯ 8 GB RAM (БЕЗ SWAP)',
+                RECOMMENDED_8GB_10B_MODELS.map((m) => `${paint.bold(m.id)} — ${m.sizeGb} GB · ${m.expectedTokSec7430u} · ${m.badge}`),
+                c.primary
+              )
+            );
+          } else {
+            const st = localTurbo.getStatus({
+              currentModelName: activeModel?.name || '',
+              currentModelSizeBytes: activeModel?.size || 0,
+            });
+            console.log(
+              renderPanel(
+                '🚀 РАЗГОН ЛОКАЛЬНОГО ИИ (LOW-RAM / 10B BOOSTER)',
+                [
+                  `CPU: ${st.hardware.cpuModel} (${st.hardware.physicalCores} физ. ядер / ${st.hardware.logicalCores} пот.)`,
+                  `RAM: свободно ${st.hardware.freeRamGb} / ${st.hardware.totalRamGb} GB  |  Профиль: ${st.hardware.ramTierLabel}`,
+                  `Статус: ${st.config.enabled ? paint.green('ВКЛЮЧЁН') : paint.gray('ВЫКЛ')}  |  Режим: ${st.config.acceleratorMode}  |  Потоки: ${st.config.numThread}  |  ctx: ${st.config.maxLocalCtx}  |  KV: ${st.config.kvCacheType}`,
+                  `Оценка RAM для модели: ${st.ramFit.statusLabel} (~${st.ramFit.modelFootprintGb} GB, прогноз ~${st.ramFit.estimatedTokSec} ток/с)`,
+                  '',
+                  paint.gray('Команды: /boost 8gb | /boost env | /boost unload | /boost bench | /boost models'),
+                ],
+                c.primary
+              )
+            );
+          }
+          continue;
+        }
+
+        if (cmd === '/cloud' || cmd === '/turbo') {
+          const parts = argStr ? argStr.split(/\s+/) : [];
+          const sub = cmd === '/turbo' ? (parts[0] || 'toggle') : (parts[0] || 'status');
+          if (sub === 'toggle') {
+            if (cloudMesh.isCloudActive()) {
+              cloudMesh.updateConfig({ mode: CLOUD_MODES.LOCAL_ONLY });
+              console.log(paint.gray('  Режим переключён на локальную Ollama (local_only).'));
+            } else {
+              cloudMesh.quickEnableTurbo();
+              console.log(paint.green('  ⚡ Бесперебойный Турбо-Кластер бесплатных серверов ВКЛЮЧЁН!'));
+            }
+          } else if (sub === 'turbo' || sub === 'on') {
+            cloudMesh.quickEnableTurbo();
+            console.log(paint.green('  ⚡ Режим turbo_failover включён (бесплатные облака → локальная Ollama).'));
+          } else if (sub === 'local' || sub === 'off') {
+            cloudMesh.updateConfig({ mode: CLOUD_MODES.LOCAL_ONLY });
+            console.log(paint.gray('  Режим local_only (только локальная Ollama).'));
+          } else if (sub === 'probe' || sub === 'test') {
+            console.log(paint.cyan('  Проверка доступности всех серверов кластера...'));
+            const pr = await cloudMesh.probeAllNodes();
+            for (const r of pr.results) {
+              console.log(
+                r.ok
+                  ? `  ${paint.green('✓ Заведомо рабочий')} ${r.name} — ${r.latencyMs} мс (${r.modelsCount || 0} моделей)`
+                  : `  ${paint.red('✗ Недоступен')} ${r.name} — ${r.error}`
+              );
+            }
+          } else if (sub === 'find' || sub === 'working') {
+            console.log(paint.cyan('  Поиск самого быстрого заведомо рабочего сервера...'));
+            const out = await cloudMesh.findBestVerifiedNode();
+            if (out.ok && out.best) {
+              console.log(paint.green(`  🎯 Закреплён заведомо рабочий сервер: ${out.best.name} (${out.best.latencyMs} мс, живых всего: ${out.verifiedCount})`));
+            } else {
+              console.log(paint.yellow('  ⚠ Ни один облачный узел не ответил — при генерации сработает резерв на локальную Ollama.'));
+            }
+          } else if (sub === 'list' || sub === 'presets') {
+            console.log(
+              renderPanel(
+                `КАТАЛОГ БЕСПЛАТНЫХ И БЫСТРЫХ СЕРВЕРОВ (${FREE_PROVIDER_PRESETS.length})`,
+                FREE_PROVIDER_PRESETS.map((p) => `${paint.bold(p.id.padEnd(18))} ${p.name} — ${p.badge}`),
+                c.primary
+              )
+            );
+          } else if (sub === 'add' && parts[1]) {
+            try {
+              const presetId = parts[1];
+              const apiKey = parts[2] || '';
+              const model = parts[3] || undefined;
+              const saved = cloudMesh.saveNode({ presetId, apiKey, ...(model ? { model } : {}), enabled: true });
+              if (!cloudMesh.isCloudActive()) cloudMesh.updateConfig({ mode: CLOUD_MODES.TURBO_FAILOVER });
+              console.log(paint.green(`  ✓ Добавлен узел ${saved.node.name} (${saved.node.model}) и активирован Турбо-Кластер!`));
+            } catch (e) {
+              console.log(paint.red(`  ✗ ${e.message}`));
+            }
+          } else {
+            const st = cloudMesh.getStatus();
+            console.log(
+              renderPanel(
+                '⚡ БЕСПЕРЕБОЙНЫЙ ТУРБО-КЛАСТЕР (FREE FAST FAILOVER)',
+                [
+                  `Режим: ${paint.bold(st.mode)}  |  Стратегия: ${st.strategy}  |  Заведомо рабочих: ${st.verifiedCount}/${st.readyCount}`,
+                  '',
+                  ...st.nodes.map((n, i) => {
+                    const tag = n.health.verified ? '✓ ЗАВЕДОМО РАБОЧИЙ' : n.health.status;
+                    const star = n.isActiveWorking ? '★ ' : '';
+                    return `${i + 1}. ${star}[${tag}] ${n.name} (${n.model}) ${n.health.avgTokPerSec ? `⚡ ${n.health.avgTokPerSec} т/с` : n.speedHint}`;
+                  }),
+                  '',
+                  paint.gray('Команды: /cloud turbo | /cloud find | /cloud probe | /cloud list | /cloud add <id> <API_KEY> [model]'),
+                  paint.gray('Примеры ID: groq, gemini, nvidia_nim, openrouter, zai_glm, cohere, ovhcloud_free, fireworks, alibaba_qwen, anyapi, meganova'),
+                ],
+                c.primary
+              )
+            );
+          }
+          const nextEff = activeModel || cloudMesh.getVirtualModelInfo(null);
+          if (nextEff) agent.setModel(nextEff, nextEff.isCloudVirtual ? 32768 : agent.numCtx);
+          continue;
         }
 
         if (cmd === '/help' || cmd === '/h') {
@@ -1147,6 +1453,58 @@ export async function runCli(argv = process.argv.slice(2)) {
           continue;
         }
 
+        if (cmd === '/mcp') {
+          const parts = argStr.split(/\s+/).filter(Boolean);
+          const sub = (parts[0] || '').toLowerCase();
+          mcpManager.setWorkspaceDir(permissions.workspaceDir);
+          if (!sub || sub === 'status' || sub === 'list') {
+            const st = mcpManager.getStatus();
+            const rows = st.servers.length
+              ? st.servers.map(
+                  (s) =>
+                    `  ${s.connected ? paint.green('●') : paint.gray('○')} ${paint.bold(s.id)} (${s.name}) — ${
+                      s.connected ? `${s.toolCount} инстр.` : s.error ? paint.red(s.error) : 'отключён'
+                    }`
+                )
+              : ['  Нет подключённых MCP. Быстрый старт: /mcp pc (весь ПК) или /mcp presets'];
+            console.log(renderPanel('🔌 MCP HUB (Программы и Весь ПК)', rows, c.primary));
+          } else if (sub === 'pc' || sub === 'full') {
+            const sv = await mcpManager.connectPreset('pc-full');
+            agent.refreshWorkspacePrompt();
+            console.log(`${paint.green('✓')} Подключён Full PC MCP (${sv.toolCount} системных инструментов)!`);
+          } else if (sub === 'presets') {
+            const rows = mcpManager.getStatus().presets.map(
+              (p) => `  ${paint.cyan(p.id.padEnd(16))} ${p.icon} ${paint.bold(p.name)} — ${p.description}`
+            );
+            console.log(renderPanel('КАТАЛОГ MCP ПРЕСЕТОВ (/mcp connect <id>)', rows, c.primary));
+          } else if (sub === 'connect' && parts[1]) {
+            const targetId = parts[1];
+            const isPreset = mcpManager.getStatus().presets.some((p) => p.id === targetId);
+            const sv = isPreset ? await mcpManager.connectPreset(targetId) : await mcpManager.connect(targetId);
+            agent.refreshWorkspacePrompt();
+            console.log(`${paint.green('✓')} MCP "${sv.name}" подключён (${sv.toolCount} инстр.).`);
+          } else if ((sub === 'off' || sub === 'disconnect') && parts[1]) {
+            mcpManager.disconnect(parts[1], true);
+            agent.refreshWorkspacePrompt();
+            console.log(`${paint.yellow('○')} MCP "${parts[1]}" отключён.`);
+          } else if (sub === 'add' && parts.length >= 3) {
+            const name = parts[1];
+            const target = parts[2];
+            const isUrl = /^https?:\/\//i.test(target);
+            const rec = mcpManager.upsertServer(
+              isUrl
+                ? { name, transport: 'http', url: target, autoConnect: true }
+                : { name, transport: 'stdio', command: target, args: parts.slice(3), autoConnect: true }
+            );
+            const sv = await mcpManager.connect(rec.id);
+            agent.refreshWorkspacePrompt();
+            console.log(`${paint.green('✓')} MCP "${sv.name}" добавлен и подключён (${sv.toolCount} инстр.).`);
+          } else {
+            console.log(paint.gray('Использование: /mcp | /mcp pc | /mcp presets | /mcp connect <id> | /mcp off <id> | /mcp add <имя> <cmd|url> [args]'));
+          }
+          continue;
+        }
+
         if (cmd === '/undo') {
           if (argStr === 'list') {
             const hist = undoManager.getHistory();
@@ -1368,6 +1726,86 @@ export async function runCli(argv = process.argv.slice(2)) {
           continue;
         }
 
+        if (cmd === '/memory') {
+          const sub = rest.trim();
+          if (!sub || sub === 'list') {
+            const items = appStorage.listMemories();
+            if (items.length === 0) {
+              console.log(`${paint.gray('Долговременная память пуста. Добавьте факт:')} ${paint.cyan('/memory add <факт>')}`);
+            } else {
+              const lines = items.slice(0, 20).map((m) => `${paint.cyan(m.id)} ${paint.gray(`[${m.category}]`)} ${m.text}`);
+              console.log(renderPanel(`ДОЛГОВРЕМЕННАЯ ПАМЯТЬ (${items.length})`, lines, c.primary));
+            }
+          } else if (sub.startsWith('add ')) {
+            const added = appStorage.addMemory({ text: sub.slice(4).trim(), category: 'cli' });
+            agent.refreshWorkspacePrompt();
+            console.log(`${paint.green('✓')} Запомнено [${added.item.id}]: ${added.item.text}`);
+          } else if (sub.startsWith('del ')) {
+            const ok = appStorage.deleteMemory(sub.slice(4).trim());
+            agent.refreshWorkspacePrompt();
+            console.log(ok ? `${paint.green('✓')} Запись удалена.` : `${paint.yellow('!')} Запись не найдена.`);
+          } else if (sub === 'clear') {
+            const n = appStorage.clearMemories();
+            agent.refreshWorkspacePrompt();
+            console.log(`${paint.green('✓')} Очищено записей памяти: ${n}`);
+          } else {
+            const added = appStorage.addMemory({ text: sub, category: 'cli' });
+            agent.refreshWorkspacePrompt();
+            console.log(`${paint.green('✓')} Запомнено [${added.item.id}]: ${added.item.text}`);
+          }
+          continue;
+        }
+
+        if (cmd === '/persona') {
+          const personas = appStorage.listPersonas();
+          const arg = rest.trim().toLowerCase();
+          if (!arg) {
+            const activeId = agent.persona?.id || 'default';
+            const lines = personas.map((p) => `${p.id === activeId ? paint.green('●') : paint.gray('○')} ${p.emoji} ${paint.bold(p.id)} — ${p.name}`);
+            lines.push(paint.gray('Переключить: /persona <id>'));
+            console.log(renderPanel('ПЕРСОНЫ ИИ', lines, c.accent));
+          } else {
+            const found = personas.find((p) => p.id.toLowerCase() === arg || p.name.toLowerCase().includes(arg));
+            if (!found) {
+              console.log(`${paint.yellow('!')} Персона не найдена: ${rest}`);
+            } else {
+              appStorage.selectPersona(found.id);
+              agent.setPersona(found);
+              console.log(`${paint.green('✓')} Активная персона: ${found.emoji} ${paint.bold(found.name)}`);
+            }
+          }
+          continue;
+        }
+
+        if (cmd === '/stats') {
+          const t = await sysTelemetry.collect({ ollamaClient: client });
+          const lines = [
+            `${paint.gray('CPU:     ')} ${paint.bold(`${t.cpu.usagePct}%`)} ${paint.gray(`(${t.cpu.model}, ${t.cpu.cores} потоков)`)}`,
+            `${paint.gray('RAM:     ')} ${paint.bold(`${t.ram.usedHuman} / ${t.ram.totalHuman}`)} (${t.ram.pct}%)`,
+          ];
+          for (const g of t.gpus) {
+            lines.push(`${paint.gray('GPU:     ')} ${paint.cyan(g.name)} — ${g.utilPct}%, VRAM ${g.vramUsedMb}/${g.vramTotalMb} МБ (${g.vramPct}%)${g.tempC !== null ? `, ${g.tempC}°C` : ''}`);
+          }
+          if (t.runningModels.length > 0) {
+            lines.push(`${paint.gray('В VRAM:  ')} ${t.runningModels.map((m) => `${m.name} (${m.sizeVramHuman})`).join(', ')}`);
+          } else {
+            lines.push(`${paint.gray('В VRAM:  ')} нет загруженных моделей`);
+          }
+          console.log(renderPanel('МОНИТОР ПК & VRAM', lines, c.secondary));
+          continue;
+        }
+
+        if (cmd === '/unload') {
+          const target = rest.trim() || activeModel?.name;
+          if (!target) {
+            console.log(`${paint.yellow('!')} Укажите имя модели: /unload <model>`);
+          } else {
+            const r = await client.unloadModel(target);
+            console.log(r.ok ? `${paint.green('✓')} Модель ${target} выгружена из VRAM.` : `${paint.red('✗')} ${r.error}`);
+          }
+          continue;
+        }
+
         if (cmd === '/status') {
           const stats = context.getUsageStats();
           const lines = [
@@ -1519,6 +1957,13 @@ export async function runCli(argv = process.argv.slice(2)) {
             ensureCleanLine();
             console.log(`  ${paint.yellow('!')} ${paint.gray(msg)}`);
           },
+          onLoopReset: () => {
+            spinner.stop();
+            ensureCleanLine();
+            cliSpokenText = '';
+            inThinkingBlock = false;
+            spinner.start('Перезапуск ответа (анти-зацикливание)...');
+          },
           onCompacted: ({ before, after }) => {
             spinner.stop();
             ensureCleanLine();
@@ -1552,6 +1997,7 @@ export async function runCli(argv = process.argv.slice(2)) {
     }
   } finally {
     if (webHandle) await webHandle.close().catch(() => {});
+    mcpManager.closeAll();
     await tools.closeBrowser().catch(() => {});
     prompt.close();
     client.destroy();

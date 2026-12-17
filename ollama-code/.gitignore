@@ -1,0 +1,10 @@
+# Multi-platform release artifacts (built automatically in CI and attached to GitHub Releases)
+release/ollamacode-win-x64.exe
+release/ollamacode-win-x86.exe
+release/ollamacode-linux-x64
+release/ollamacode-linux-arm64
+release/*.deb
+release/*.apk
+release/*.idsig
+android/build/
+android/release-key.jks

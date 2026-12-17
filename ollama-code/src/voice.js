@@ -213,16 +213,24 @@ export function matchWakeWord(transcript, wakeWords = DEFAULT_VOICE_CONFIG.wakeW
 /**
  * Select a prebuilt whisper.cpp release archive for the current platform/arch.
  */
-export function selectWhisperReleaseAsset(assets = [], { platform = process.platform, arch = process.arch } = {}) {
+export function selectWhisperReleaseAsset(assets = [], { platform = process.platform, arch = process.arch, isWow64 = Boolean(process.env.PROCESSOR_ARCHITEW6432) } = {}) {
   const list = Array.isArray(assets) ? assets : [];
   const lower = list.map((a) => ({ raw: a, name: String(a?.name || '').toLowerCase() }));
 
   if (platform === 'win32') {
+    if (arch === 'ia32' && !isWow64) {
+      // Pure 32-bit Windows 10 x32: must prefer Win32/x86 binary
+      const pick32 =
+        lower.find((a) => a.name.includes('whisper-bin') && (a.name.includes('win32') || a.name.includes('x86')) && !a.name.includes('x64') && a.name.endsWith('.zip')) ||
+        lower.find((a) => (a.name.includes('win32') || a.name.includes('x86')) && !a.name.includes('x64') && a.name.endsWith('.zip'));
+      if (pick32) return pick32.raw;
+    }
     const isArm = arch === 'arm64';
     const wantArch = isArm ? 'arm64' : 'x64';
     const pick =
       lower.find((a) => a.name.includes('whisper-bin') && a.name.includes(wantArch) && a.name.endsWith('.zip')) ||
       lower.find((a) => a.name.includes('win') && a.name.includes(wantArch) && a.name.endsWith('.zip')) ||
+      lower.find((a) => a.name.includes('win32') && a.name.endsWith('.zip')) ||
       lower.find((a) => a.name.includes('win') && a.name.endsWith('.zip'));
     return pick?.raw || null;
   }
@@ -232,7 +240,13 @@ export function selectWhisperReleaseAsset(assets = [], { platform = process.plat
       null;
     return pick?.raw || null;
   }
+  // Linux x64 / arm64
+  if (arch === 'arm64') {
+    const armPick = lower.find((a) => a.name.includes('linux') && (a.name.includes('arm64') || a.name.includes('aarch64')) && a.name.endsWith('.zip'));
+    if (armPick) return armPick.raw;
+  }
   const pick =
+    lower.find((a) => a.name.includes('linux') && !a.name.includes('arm64') && !a.name.includes('aarch64') && a.name.endsWith('.zip')) ||
     lower.find((a) => a.name.includes('linux') && a.name.endsWith('.zip')) ||
     null;
   return pick?.raw || null;

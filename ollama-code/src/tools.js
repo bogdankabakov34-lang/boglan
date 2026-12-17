@@ -4,6 +4,9 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { BrowserController, normalizeBrowserAction, READ_ONLY_BROWSER_ACTIONS } from './browser.js';
 import { GitHubManager } from './github.js';
+import { AppStorage } from './storage.js';
+import { McpManager } from './mcp.js';
+import { ExternalApiManager } from './external-apis.js';
 
 const READ_ONLY_GITHUB_ACTIONS = new Set([
   'status',
@@ -427,11 +430,35 @@ export class UndoManager {
 }
 
 export class ToolExecutor {
-  constructor({ permissions, undoManager = new UndoManager(), browser = null, github = null }) {
+  constructor({ permissions, undoManager = new UndoManager(), browser = null, github = null, storage = null, mcp = null, externalApis = null }) {
     this.permissions = permissions;
     this.undo = undoManager;
     this.browser = browser;
     this.github = github;
+    this.storage = storage;
+    this.mcp = mcp;
+    this.externalApis = externalApis;
+  }
+
+  getExternalApis() {
+    if (!this.externalApis) {
+      this.externalApis = new ExternalApiManager();
+    }
+    return this.externalApis;
+  }
+
+  getMcp() {
+    if (!this.mcp) {
+      this.mcp = new McpManager({ workspaceDir: this.permissions.workspaceDir });
+    }
+    return this.mcp;
+  }
+
+  getStorage() {
+    if (!this.storage) {
+      this.storage = new AppStorage();
+    }
+    return this.storage;
   }
 
   getGitHub() {
@@ -479,6 +506,24 @@ export class ToolExecutor {
       case 'github': {
         const sub = String(args.action || 'status').toLowerCase();
         return READ_ONLY_GITHUB_ACTIONS.has(sub) ? 'github_read' : 'github_act';
+      }
+      case 'memory': {
+        const sub = String(args.action || 'list').toLowerCase();
+        return sub === 'list' || sub === 'search' ? 'memory_read' : 'memory_write';
+      }
+      case 'mcp': {
+        const sub = String(args.action || (args.tool ? 'call' : 'list')).toLowerCase();
+        if (sub === 'list') return 'mcp_read';
+        const mgr = this.mcp;
+        if (mgr && mgr.isToolReadOnly(args.server, args.tool)) return 'mcp_read';
+        return 'mcp_act';
+      }
+      case 'http_api': {
+        const apiRef = args.api || args.api_id || args.id || '';
+        const sub = String(args.action || ((apiRef || args.url) ? 'call' : 'list')).toLowerCase();
+        if (sub === 'list') return 'browser_read';
+        const m = String(args.method || 'GET').toUpperCase();
+        return m === 'GET' || m === 'HEAD' ? 'browser_read' : 'browser_act';
       }
       default: return 'run';
     }
@@ -537,6 +582,20 @@ export class ToolExecutor {
         displayPath: targetDesc || sub,
         url: args.url || this.browser?.currentUrl || '',
         summary: labelMap[sub] || `Браузер: ${sub}`,
+        diff: null,
+      };
+    }
+
+    if (toolName === 'http_api') {
+      const apiRef = args.api || args.api_id || args.id || '';
+      const sub = String(args.action || ((apiRef || args.url) ? 'call' : 'list')).toLowerCase();
+      const method = String(args.method || 'GET').toUpperCase();
+      const target = apiRef ? `${apiRef}${args.path ? ` ${args.path}` : ''}` : (args.url || 'список API');
+      return {
+        action,
+        targetPath: this.permissions.workspaceDir,
+        displayPath: target,
+        summary: sub === 'list' ? 'Сторонние API: список подключений' : `HTTP API ${method}: ${target}`,
         diff: null,
       };
     }
@@ -676,6 +735,36 @@ export class ToolExecutor {
       };
     }
 
+    if (toolName === 'memory') {
+      const sub = String(args.action || 'list').toLowerCase();
+      const labels = {
+        save: `Память ИИ: запомнить «${String(args.text || '').slice(0, 80)}»`,
+        list: 'Память ИИ: просмотр сохранённых фактов',
+        search: `Память ИИ: поиск «${args.query || args.text || ''}»`,
+        delete: `Память ИИ: удалить запись ${args.id || args.query || ''}`.trim(),
+      };
+      return {
+        action,
+        targetPath: this.permissions.workspaceDir,
+        displayPath: 'Долговременная память',
+        summary: labels[sub] || `Память ИИ: ${sub}`,
+        diff: null,
+      };
+    }
+
+    if (toolName === 'mcp') {
+      const sub = String(args.action || (args.tool ? 'call' : 'list')).toLowerCase();
+      return {
+        action,
+        targetPath: this.permissions.workspaceDir,
+        displayPath: args.server ? `${args.server} / ${args.tool || 'list'}` : (args.tool || 'MCP'),
+        summary: sub === 'list'
+          ? 'MCP: список подключённых серверов и инструментов'
+          : `MCP [${args.server || 'auto'}]: ${args.tool || 'tool'}`,
+        diff: null,
+      };
+    }
+
     if (toolName === 'run_command') {
       return {
         action,
@@ -714,8 +803,125 @@ export class ToolExecutor {
       case 'run_command': return this._runCommand(args, signal);
       case 'browser': return this._browser(args);
       case 'github': return this._github(args);
+      case 'memory': return this._memory(args);
+      case 'mcp': return this._mcp(args);
+      case 'http_api': return this._httpApi(args);
       default:
         return { ok: false, output: `Неизвестный инструмент: ${toolName}` };
+    }
+  }
+
+  async _httpApi(args = {}) {
+    const mgr = this.getExternalApis();
+    const apiRef = args.api || args.api_id || args.id || '';
+    const sub = String(args.action || ((apiRef || args.url) ? 'call' : 'list')).toLowerCase();
+    if (sub === 'list') {
+      const st = mgr.getStatus();
+      if (st.apis.length === 0) {
+        return { ok: true, output: 'Нет подключённых сторонних REST API. Добавьте их в «☁ Облако → 🔌 Сторонние API».' };
+      }
+      const lines = st.apis.map((a) => `• ${a.id} (${a.name})${a.enabled ? '' : ' [выкл]'}: ${a.baseUrl}${a.description ? ` — ${a.description}` : ''}`);
+      return { ok: true, output: `Подключённые сторонние REST API (${st.apis.length}):\n${lines.join('\n')}` };
+    }
+    try {
+      const res = await mgr.callApi({
+        api: apiRef,
+        url: args.url || '',
+        method: args.method || 'GET',
+        reqPath: args.path || '',
+        query: args.query || null,
+        headers: args.headers || null,
+        body: args.body !== undefined ? args.body : null,
+      });
+      const bodyStr = res.json !== null ? JSON.stringify(res.json, null, 2) : String(res.text || '');
+      const clipped = bodyStr.length > 5000 ? `${bodyStr.slice(0, 5000)}\n...[обрезано ${bodyStr.length - 5000} симв.]` : bodyStr;
+      return {
+        ok: res.ok,
+        output: `HTTP ${res.statusCode} (${res.latencyMs} мс) ${res.requestMethod} ${res.displayUrl}\n${clipped || '(пустой ответ)'}`,
+      };
+    } catch (err) {
+      return { ok: false, output: `Ошибка запроса к стороннему API: ${err.message}` };
+    }
+  }
+
+  async _mcp(args = {}) {
+    const mgr = this.getMcp();
+    mgr.setWorkspaceDir(this.permissions.workspaceDir);
+    const sub = String(args.action || (args.tool ? 'call' : 'list')).toLowerCase();
+    if (sub === 'list') {
+      const st = mgr.getStatus();
+      const connected = st.servers.filter((s) => s.status === 'connected');
+      if (connected.length === 0) {
+        return { ok: true, output: 'Нет подключённых MCP-серверов. Подключите их в панели 🔌 MCP.' };
+      }
+      const lines = connected.map(
+        (s) => `• ${s.id} (${s.name}): ${s.tools.map((t) => t.name).join(', ')}`
+      );
+      return { ok: true, output: `Подключённые MCP-серверы (${connected.length}):\n${lines.join('\n')}` };
+    }
+    const toolArgs =
+      typeof args.args === 'string'
+        ? (() => { try { return JSON.parse(args.args); } catch { return { input: args.args }; } })()
+        : (args.args && typeof args.args === 'object' ? args.args : {});
+    const res = await mgr.callTool(args.server || '', args.tool || '', toolArgs);
+    const outText = String(res.text || '').slice(0, 6000);
+    return {
+      ok: Boolean(res.ok),
+      mcpServer: args.server || '',
+      mcpTool: args.tool || '',
+      output: outText || (res.ok ? 'Выполнено' : 'Ошибка MCP'),
+    };
+  }
+
+  async _memory(args = {}) {
+    const store = this.getStorage();
+    const sub = String(args.action || (args.text ? 'save' : 'list')).toLowerCase();
+    try {
+      if (sub === 'save' || sub === 'add' || sub === 'remember') {
+        const text = String(args.text || args.fact || args.content || '').trim();
+        if (!text) return { ok: false, output: 'Укажите текст факта (text) для сохранения в память.' };
+        const res = store.addMemory({
+          text,
+          category: args.category || 'general',
+          source: 'ai',
+        });
+        return {
+          ok: true,
+          memoryChanged: true,
+          output: res.duplicate
+            ? `Факт уже есть в памяти [${res.item.id}]: ${res.item.text}`
+            : `Запомнено навсегда [${res.item.id}]: ${res.item.text}`,
+        };
+      }
+      if (sub === 'delete' || sub === 'remove' || sub === 'forget') {
+        const id = String(args.id || '').trim();
+        if (!id && args.query) {
+          const matches = store.searchMemories(args.query);
+          if (matches.length === 0) return { ok: false, output: `В памяти ничего не найдено по запросу «${args.query}».` };
+          store.deleteMemory(matches[0].id);
+          return { ok: true, memoryChanged: true, output: `Удалено из памяти: ${matches[0].text}` };
+        }
+        const ok = store.deleteMemory(id);
+        return ok
+          ? { ok: true, memoryChanged: true, output: `Запись ${id} удалена из памяти.` }
+          : { ok: false, output: `Запись ${id} не найдена.` };
+      }
+      if (sub === 'search' || sub === 'find') {
+        const items = store.searchMemories(args.query || args.text || '');
+        if (items.length === 0) return { ok: true, output: 'Подходящих записей в долговременной памяти нет.' };
+        return {
+          ok: true,
+          output: items.slice(0, 20).map((m) => `[${m.id}] (${m.category}) ${m.text}`).join('\n'),
+        };
+      }
+      const items = store.listMemories();
+      if (items.length === 0) return { ok: true, output: 'Долговременная память пока пуста.' };
+      return {
+        ok: true,
+        output: `Записей в памяти (${items.length}):\n` + items.slice(0, 25).map((m) => `[${m.id}] (${m.category}) ${m.text}`).join('\n'),
+      };
+    } catch (err) {
+      return { ok: false, output: `Ошибка памяти: ${err.message}` };
     }
   }
 

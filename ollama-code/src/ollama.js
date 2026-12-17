@@ -540,12 +540,18 @@ export class OllamaClient {
   }
 
   /**
-   * Pre-warm model into VRAM/RAM with the exact fixed num_ctx we will use in chat.
-   * Keeping num_ctx identical prevents Ollama from unloading & reloading weights!
+   * Pre-warm model into VRAM/RAM with the exact fixed runner options we will use in chat.
+   * Keeping num_ctx / num_thread / num_batch / low_vram identical prevents Ollama from
+   * killing the runner and reloading the entire model from SSD on turn 1!
    */
-  async warmupModel(modelName, numCtx = 8192, keepAlive = '30m') {
+  async warmupModel(modelName, numCtxOrOptions = 8192, keepAlive = '30m') {
     if (!modelName) return { ok: false };
-    if (this.warmedModels.get(modelName) === numCtx) {
+    const options =
+      numCtxOrOptions && typeof numCtxOrOptions === 'object'
+        ? { ...numCtxOrOptions }
+        : { num_ctx: Number(numCtxOrOptions) || 8192 };
+    const sig = JSON.stringify(options);
+    if (this.warmedModels.get(modelName) === sig) {
       return { ok: true, cached: true };
     }
     const t0 = performance.now();
@@ -557,12 +563,47 @@ export class OllamaClient {
           model: modelName,
           messages: [],
           keep_alive: keepAlive,
-          options: { num_ctx: numCtx },
+          options,
         },
-        { timeoutMs: 45000 }
+        { timeoutMs: 90000 }
       );
-      this.warmedModels.set(modelName, numCtx);
+      this.warmedModels.set(modelName, sig);
       return { ok: true, cached: false, ms: Math.round(performance.now() - t0) };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  }
+
+  /**
+   * Return currently loaded models in Ollama VRAM / RAM via GET /api/ps.
+   */
+  async listRunningModels() {
+    try {
+      const data = await this.requestJson('GET', '/api/ps', null, { timeoutMs: 3000 });
+      return Array.isArray(data?.models) ? data.models : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Immediately unload a model from VRAM / RAM (keep_alive = 0).
+   */
+  async unloadModel(modelName) {
+    if (!modelName) return { ok: false, error: 'Не указано имя модели.' };
+    try {
+      await this.requestJson(
+        'POST',
+        '/api/chat',
+        {
+          model: modelName,
+          messages: [],
+          keep_alive: 0,
+        },
+        { timeoutMs: 12000 }
+      );
+      this.warmedModels.delete(modelName);
+      return { ok: true, model: modelName };
     } catch (err) {
       return { ok: false, error: err.message };
     }

@@ -257,6 +257,60 @@ export const NATIVE_TOOLS = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'memory',
+      description: 'Save, list, search, or delete persistent long-term facts about the user across sessions',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', description: 'save | list | search | delete' },
+          text: { type: 'string', description: 'Fact to remember' },
+          category: { type: 'string', description: 'Optional category (profile, stack, prefs, project)' },
+          query: { type: 'string' },
+          id: { type: 'string' },
+        },
+        required: ['action'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'mcp',
+      description: 'Call any connected MCP server tool (full PC control, apps, Obsidian, Blender, SQLite, etc.) or list connected MCP tools',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', description: 'call | list' },
+          server: { type: 'string', description: 'MCP server id (e.g. pc-full, pc-fs-all, obsidian)' },
+          tool: { type: 'string', description: 'Tool name on that MCP server' },
+          args: { type: 'object', description: 'Arguments object for the MCP tool' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'http_api',
+      description: 'Call a connected third-party REST/HTTP API (Telegram, Discord, Notion, Weather, Webhook, custom backend) or list connected APIs',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['list', 'call'] },
+          api: { type: 'string', description: 'Connected API id or name' },
+          method: { type: 'string', enum: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] },
+          path: { type: 'string', description: 'Endpoint path (e.g. /sendMessage)' },
+          url: { type: 'string', description: 'Optional direct http(s) URL' },
+          body: { type: 'object', description: 'Optional JSON request body' },
+          headers: { type: 'object', description: 'Optional extra headers' },
+          query: { type: 'object', description: 'Optional query params' },
+        },
+      },
+    },
+  },
 ];
 
 const KNOWN_TOOL_NAMES = new Set(NATIVE_TOOLS.map((t) => t.function.name));
@@ -265,29 +319,52 @@ const KNOWN_TOOL_NAMES = new Set(NATIVE_TOOLS.map((t) => t.function.name));
  * Build a 100% STATIC, compact system prompt so Ollama's KV cache
  * reuses the prefix across every turn without re-evaluating prompt tokens.
  */
-export function buildSystemPrompt({ protocol = 'native', mode = 'agent', workspaceDir = '', systemPaths = null } = {}) {
+export function buildSystemPrompt({
+  protocol = 'native',
+  mode = 'agent',
+  workspaceDir = '',
+  systemPaths = null,
+  personaPrompt = '',
+  memoryBlock = '',
+  mcpBlock = '',
+  externalApiBlock = '',
+} = {}) {
   const sys = systemPaths || getSystemPaths(workspaceDir || process.cwd());
+  const extras = [];
+  if (personaPrompt && String(personaPrompt).trim()) {
+    extras.push(`РОЛЬ И СТИЛЬ:\n${String(personaPrompt).trim()}`);
+  }
+  if (memoryBlock && String(memoryBlock).trim()) {
+    extras.push(String(memoryBlock).trim());
+  }
+  if (mcpBlock && String(mcpBlock).trim()) {
+    extras.push(String(mcpBlock).trim());
+  }
+  if (externalApiBlock && String(externalApiBlock).trim()) {
+    extras.push(String(externalApiBlock).trim());
+  }
+  const suffix = extras.length > 0 ? `\n\n${extras.join('\n\n')}` : '';
 
   if (mode === 'chat') {
-    return 'Ты — быстрый и точный AI-помощник программиста. Отвечай кратко, по делу и на языке пользователя.';
+    return `Ты — быстрый и точный AI-помощник программиста. Отвечай кратко, по делу и на языке пользователя.${suffix}`;
   }
 
   const envLine = `Система: ${sys.osLabel} | Папка: ${sys.workspace} | Рабочий стол: ${sys.desktop} | Документы: ${sys.documents} | Загрузки: ${sys.downloads}`;
 
   if (protocol === 'native') {
     return [
-      'Ты — локальный AI-агент с полным доступом к ПК, браузеру и GitHub. Отвечай кратко на языке пользователя.',
+      'Ты — локальный AI-агент с доступом к ПК, браузеру, GitHub и памяти. Отвечай кратко на языке пользователя.',
       envLine,
       'ПРАВИЛА:',
-      '- Для файлов, папок, команд ОС, сайтов и GitHub-проектов ОБЯЗАТЕЛЬНО вызывай инструменты (tools, включая browser и github).',
-      '- В браузере используй [ref] из snapshot; в GitHub используй github (connect/status/commit/push/pull/prs/issues).',
-      '- НИКОГДА не пиши «готово / создал / запушил», если не вызвал инструмент и не получил результат! Перед edit_file вызывай read_file.',
-    ].join('\n');
+      '- Для файлов, папок, команд, сайтов, GitHub и памяти (memory) ОБЯЗАТЕЛЬНО вызывай инструменты.',
+      '- Браузер: используй [ref] из snapshot; GitHub: github; факты о пользователе: memory (save/list/search/delete).',
+      '- Не пиши «готово/создал/запомнил» без вызова инструмента! Перед edit_file вызывай read_file.',
+    ].join('\n') + suffix;
   }
 
   // Fast Tag Protocol with concrete examples so even 3B non-tool models ALWAYS emit real tags!
   return [
-    'Ты — AI-агент с доступом к ПК, браузеру и GitHub. Отвечай кратко на языке пользователя.',
+    'Ты — AI-агент (ПК, браузер, GitHub, память). Отвечай кратко на языке пользователя.',
     envLine,
     'Для действий выводи теги (без ```):',
     '<mkdir path="путь" /> | <delete path="путь" /> | <ls path="." /> | <grep query="текст" path="." />',
@@ -295,10 +372,11 @@ export function buildSystemPrompt({ protocol = 'native', mode = 'agent', workspa
     '<write path="файл">\nтекст\n</write>',
     '<edit path="файл">\n<old>\nстарый\n</old>\n<new>\nновый\n</new>\n</edit>',
     '<run>команда</run>',
-    '<browser action="open|search|click|type|scroll|screenshot|eval|tabs|download" url="..." query="..." ref="1" value="..." />',
-    '<github action="status|repos|connect|commit|push|pull|branches|prs|issues|actions" repo="owner/repo" message="..." />',
-    'ПРАВИЛО: НЕ пиши «готово/нет интернета» без вызова тега и [Результат ...].',
-  ].join('\n');
+    '<browser action="open|search|click|type|scroll|screenshot|eval|tabs" url="..." query="..." ref="1" value="..." />',
+    '<github action="status|repos|connect|commit|push|pull|branches|prs|issues" repo="owner/repo" message="..." />',
+    '<memory action="save|list|search|delete">факт</memory>',
+    'ПРАВИЛО: НЕ пиши «готово/запомнил» без тега и [Результат ...].',
+  ].join('\n') + suffix;
 }
 
 /**
@@ -309,12 +387,114 @@ export function buildSystemPrompt({ protocol = 'native', mode = 'agent', workspa
  *   and execute filesystem actions reliably instead of hallucinating "Готово!".
  * - Non-tool models & `fast` mode use our ultra-light Tag Protocol with concrete examples.
  */
-export function chooseProtocol({ requested = 'auto', mode = 'agent', model = null } = {}) {
+export function chooseProtocol({ requested = 'auto', mode = 'agent', model = null, lowRam = false } = {}) {
   if (mode === 'chat') return 'none';
   if (requested === 'tag' || requested === 'native') return requested;
   if (mode === 'fast') return 'tag';
+  // On <=8GB RAM / low-RAM local models, NATIVE_TOOLS adds ~1,850 tokens of JSON schemas per request
+  // (taking 2-3 minutes of CPU prompt-eval and overflowing num_ctx=2048). Use compact 285-token Tag protocol!
+  if (lowRam && !model?.isCloudVirtual) return 'tag';
   if (model && model.supportsTools) return 'native';
   return 'tag';
+}
+
+/**
+ * Detect pure conversational / greeting / Q&A inputs that need ZERO tool schemas.
+ * Bypassing the 1,850-token NATIVE_TOOLS payload on messages like "привет." cuts
+ * local CPU prompt-eval time from 2-4 minutes down to 1-4 seconds!
+ */
+export function isCasualConversationInput(userInput) {
+  if (!userInput || typeof userInput !== 'string') return false;
+  const raw = userInput.trim();
+  if (!raw || raw.length > 220) return false;
+  if (detectActionIntent(raw)) return false;
+
+  // Anything referencing paths, URLs, file extensions, @mentions, code blocks, or system/MCP keywords is NOT casual
+  if (
+    /[\\/@`]|https?:\/\/|```/.test(raw) ||
+    /\.[a-z0-9]{1,5}\b/i.test(raw) ||
+    /(файл|папк|каталог|директор|диск|скрипт|код|проект|терминал|консол|команд|браузер|сайт|гит|git|github|репозитор|mcp|obsidian|рабоч\w*\s+стол|памят|скриншот|картинк|изображен|нарисуй|сгенерируй\s+фото|file|folder|dir|code|script|command|shell|browser|repo|image|draw)/i.test(
+      raw
+    )
+  ) {
+    return false;
+  }
+
+  const lower = raw.toLowerCase().replace(/[!?.…,;:\s]+$/g, '').trim();
+  // Explicit greetings, acknowledgments, and short small-talk
+  if (
+    /^(привет|приветик|прив|здравствуй|здравствуйте|здарова|здаров|хай|хей|ку|салют|йо|добрый\s+(?:день|вечер|утро)|доброе\s+утро|доброй\s+ночи|hi|hello|hey|yo|sup|good\s+(?:morning|afternoon|evening)|спасибо|спс|благодарю|thanks|thank\s+you|ок|окей|ok|okay|понял|понятно|ясно|да|нет|ага|угу|пока|до\s+свидания|bye|тест|проверка|test|ping|как\s+дела|как\s+ты|что\s+нового|кто\s+ты|что\s+ты\s+умеешь|как\s+тебя\s+зовут)(?:[\s,!?.]+(?:как\s+дела|как\s+ты|бро|дружище|друг|чат|бот|ии|ai))?$/i.test(
+      lower
+    )
+  ) {
+    return true;
+  }
+
+  // Short plain-text conversational questions with no action/file/tool markers
+  if (raw.length <= 120 && !/\b(exec|eval|bash|powershell|cmd|npm|node|python|pip|curl|wget|docker)\b/i.test(raw)) {
+    return true;
+  }
+
+  return false;
+}
+
+const HEAVY_DOMAIN_TOOL_PATTERNS = {
+  browser:
+    /(https?:\/\/|\.(?:com|ru|org|net|io|dev|ai|рф)\b|браузер|сайт|страниц|интернет|гугл|погугл|загугл|youtube|яндекс|поиск\s+в\s+сети|кликни|скриншот|вкладк|куки|browser|website|webpage|google|search\s+online|screenshot|click|navigate|http)/i,
+  github:
+    /(github|гитхаб|\bgit\b|гит|репозитор|коммит|ветк|пулл|ишью|релиз|actions|\bpr\b|\bissue\b|commit|branch|push|pull|clone|merge|repo)/i,
+  memory:
+    /(запомни|памят|забудь|предпочтен|remember|memory|forget|recall)/i,
+  mcp:
+    /(mcp|obsidian|обсидиан|заметк|диски|разделы|процесс|железо|датчик|реестр|служб|pc-full|pc-fs|vault|note|plugin|server)/i,
+  http_api:
+    /(\bapi\b|апи|webhook|вебхук|endpoint|эндпоинт|\brest\b|telegram|телеграм|discord|дискорд|погод|weather|notion|ноушн|coingecko|крипт|биткоин|курс\s|crm|http_api|отправ\w+\s+(?:в|на)\s+(?:api|бот|канал|вебхук)|вызов\w*\s+api)/i,
+};
+
+/**
+ * Dynamic intent-based tool-subset selector (keeps ALL 14 tools available without deleting any,
+ * while trimming up to ~918 tokens of unused heavy schemas like browser/github/mcp/memory on local CPU turns).
+ */
+export function selectRelevantNativeTools(
+  userInput = '',
+  allTools = NATIVE_TOOLS,
+  { history = [], isCloudVirtual = false, includeAll = false } = {}
+) {
+  if (!Array.isArray(allTools) || allTools.length === 0) return allTools;
+  if (includeAll || isCloudVirtual) return allTools;
+
+  const recentContext = [
+    String(userInput || ''),
+    ...(Array.isArray(history)
+      ? history
+          .slice(-4)
+          .map((m) => (typeof m?.content === 'string' ? m.content.slice(0, 400) : ''))
+      : []),
+  ].join('\n');
+
+  const keepHeavy = new Set();
+  for (const [toolName, re] of Object.entries(HEAVY_DOMAIN_TOOL_PATTERNS)) {
+    if (re.test(recentContext)) {
+      keepHeavy.add(toolName);
+    }
+  }
+  // Also keep any heavy tool already called in recent history so multi-step loops stay consistent
+  if (Array.isArray(history)) {
+    for (const m of history.slice(-6)) {
+      if (Array.isArray(m?.tool_calls)) {
+        for (const tc of m.tool_calls) {
+          const n = tc?.function?.name || tc?.name;
+          if (n && n in HEAVY_DOMAIN_TOOL_PATTERNS) keepHeavy.add(n);
+        }
+      }
+    }
+  }
+
+  return allTools.filter((t) => {
+    const name = t?.function?.name;
+    if (!name || !(name in HEAVY_DOMAIN_TOOL_PATTERNS)) return true;
+    return keepHeavy.has(name);
+  });
 }
 
 /**
@@ -347,6 +527,15 @@ export function detectActionIntent(userInput) {
     return true;
   }
 
+  // Direct Long-Term Memory intents
+  if (
+    /(?:^|[\s,.;:!?])(запомни(?:\s|$|,)|сохрани\s+в\s+памят|забудь\s+(?:что|факт|обо)|удали\s+из\s+памят|что\s+ты\s+помнишь|remember\s+that|save\s+to\s+memory)/i.test(
+      text
+    )
+  ) {
+    return true;
+  }
+
   // Exclude pure conceptual questions unless they also explicitly mention an action verb
   const explicitActionVerbs = [
     /(?:^|[\s,.;:!?])(создай|создать|сделай|сделать|запиши|записать|сохрани|сохранить|добавь|добавить|допиши|дописать|удали|удалить|убери|сотри|переименуй|переименовать|перемести|переместить|перенеси|скопируй|скопировать|измени|изменить|отредактируй|редактируй|поправь|исправь|перезапиши|прочитай|прочти|открой|открыть|запусти|запустить|выполни|выполнить|установи|скачай|очисти|покажи\s+(?:файлы|папк|содержимое|диск|процесс)|найди\s+(?:файл|папк))/i,
@@ -368,7 +557,7 @@ export function detectActionIntent(userInput) {
 }
 
 const EMPTY_TAGS = new Set(['read', 'ls', 'grep', 'delete', 'mkdir', 'move', 'copy']);
-const BLOCK_TAGS = new Set(['write', 'edit', 'run', 'browser', 'github', 'tool', 'tool_call']);
+const BLOCK_TAGS = new Set(['write', 'edit', 'run', 'browser', 'github', 'memory', 'mcp', 'http_api', 'tool', 'tool_call']);
 const ALL_TAGS = [...EMPTY_TAGS, ...BLOCK_TAGS];
 
 /**
@@ -521,6 +710,64 @@ function buildToolCallFromTag(tagName, attrs, body = '') {
       return {
         name: 'github',
         arguments: args,
+      };
+    }
+    case 'memory': {
+      const args = { ...attrs };
+      const bodyClean = stripOuterSingleNewlines(body).trim();
+      if (!args.action) {
+        if (bodyClean || args.text) args.action = 'save';
+        else if (args.query) args.action = 'search';
+        else if (args.id) args.action = 'delete';
+        else args.action = 'list';
+      }
+      if (bodyClean && !args.text) {
+        if (args.action === 'search') args.query = args.query || bodyClean;
+        else args.text = bodyClean;
+      }
+      return {
+        name: 'memory',
+        arguments: args,
+      };
+    }
+    case 'mcp': {
+      const args = { ...attrs };
+      const bodyClean = stripOuterSingleNewlines(body).trim();
+      if (!args.action) args.action = args.tool ? 'call' : 'list';
+      let parsedArgs = {};
+      if (typeof args.args === 'string' && args.args.trim()) {
+        try { parsedArgs = JSON.parse(args.args); } catch { parsedArgs = { input: args.args }; }
+      } else if (bodyClean) {
+        try { parsedArgs = JSON.parse(bodyClean); } catch { parsedArgs = { input: bodyClean }; }
+      }
+      return {
+        name: 'mcp',
+        arguments: {
+          action: args.action,
+          server: args.server || args.id || '',
+          tool: args.tool || args.name || '',
+          args: parsedArgs,
+        },
+      };
+    }
+    case 'http_api': {
+      const args = { ...attrs };
+      const bodyClean = stripOuterSingleNewlines(body).trim();
+      if (!args.action) args.action = (args.api || args.url || args.path) ? 'call' : 'list';
+      let parsedBody = undefined;
+      if (bodyClean) {
+        try { parsedBody = JSON.parse(bodyClean); } catch { parsedBody = bodyClean; }
+      }
+      return {
+        name: 'http_api',
+        arguments: {
+          action: args.action,
+          api: args.api || args.id || '',
+          method: (args.method || (parsedBody ? 'POST' : 'GET')).toUpperCase(),
+          path: args.path || args.endpoint || '',
+          url: args.url || '',
+          ...(parsedBody !== undefined ? { body: parsedBody } : {}),
+        },
       };
     }
     case 'edit': {
@@ -679,6 +926,13 @@ export function normalizeToolAlias(name) {
     clone_repo: 'github',
     create_pr: 'github',
     create_issue: 'github',
+    memory: 'memory',
+    remember: 'memory',
+    save_memory: 'memory',
+    recall: 'memory',
+    mcp: 'mcp',
+    mcp_call: 'mcp',
+    mcp_tool: 'mcp',
   };
   return aliases[n] || n;
 }

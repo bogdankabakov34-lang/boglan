@@ -2,6 +2,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
@@ -32,6 +33,13 @@ import {
 import { ImageGenManager } from './image-gen.js';
 import { GitHubManager } from './github.js';
 import { VoiceManager } from './voice.js';
+import { AppStorage, exportSessionContent } from './storage.js';
+import { SystemTelemetry } from './telemetry.js';
+import { McpManager, discoverExternalMcpConfigs } from './mcp.js';
+import { CloudMeshManager, ResilientClientRouter, parseAiApiSnippet } from './cloud-mesh.js';
+import { LocalTurboEngine } from './local-turbo.js';
+import { ExternalApiManager, parseCurlCommand } from './external-apis.js';
+import { ResourceAllocator } from './resource-allocator.js';
 import { buildWebUiHtml } from './web-ui.js';
 
 const MAX_JSON_BODY = 75 * 1024 * 1024; // 75 MB (~50 MB file in base64)
@@ -77,10 +85,67 @@ function sendSse(res, event, data) {
   res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
-function isAllowedHostHeader(hostHeader) {
+function isPrivateLanHost(clean) {
+  const hostOnly = clean.replace(/:\d+$/, '');
+  return (
+    /^192\.168\.\d{1,3}\.\d{1,3}$/.test(hostOnly) ||
+    /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostOnly) ||
+    /^172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(hostOnly) ||
+    /^[a-z0-9-]+\.local$/.test(hostOnly)
+  );
+}
+
+export function isAllowedHostHeader(hostHeader, allowLan = false) {
   if (!hostHeader) return true;
   const clean = String(hostHeader).toLowerCase().trim();
-  return /^127\.0\.0\.1(:\d+)?$/.test(clean) || /^localhost(:\d+)?$/.test(clean) || /^\[::1\](:\d+)?$/.test(clean);
+  if (/^127\.0\.0\.1(:\d+)?$/.test(clean) || /^localhost(:\d+)?$/.test(clean) || /^\[::1\](:\d+)?$/.test(clean)) {
+    return true;
+  }
+  if (allowLan && isPrivateLanHost(clean)) return true;
+  return false;
+}
+
+export function getLocalLanAddresses() {
+  const out = [];
+  try {
+    const nets = os.networkInterfaces();
+    for (const [name, addrs] of Object.entries(nets || {})) {
+      for (const a of addrs || []) {
+        if (!a || a.internal) continue;
+        if (a.family === 'IPv4' || a.family === 4) {
+          out.push({ iface: name, address: a.address });
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return out;
+}
+
+function findLinuxAppBrowser() {
+  const candidates = [
+    'google-chrome',
+    'google-chrome-stable',
+    'chromium',
+    'chromium-browser',
+    'brave-browser',
+    'microsoft-edge',
+    'microsoft-edge-stable',
+    'vivaldi-stable',
+  ];
+  const pathDirs = (process.env.PATH || '/usr/bin:/usr/local/bin:/snap/bin').split(path.delimiter).filter(Boolean);
+  for (const bin of candidates) {
+    for (const dir of pathDirs) {
+      const full = path.join(dir, bin);
+      try {
+        if (fs.existsSync(full) && fs.statSync(full).isFile()) return full;
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return null;
 }
 
 function findWindowsAppBrowser() {
@@ -103,7 +168,7 @@ function findWindowsAppBrowser() {
 }
 
 /**
- * Open the UI as a clean native-looking standalone Desktop App window (--app mode via Edge/Chrome),
+ * Open the UI as a clean native-looking standalone Desktop App window (--app mode via Edge/Chrome/Chromium),
  * falling back seamlessly to the default system browser if no Chromium browser is found.
  */
 export function openInBrowser(url) {
@@ -136,7 +201,15 @@ export function openInBrowser(url) {
         child = spawn('open', [url], { detached: true, stdio: 'ignore' });
       }
     } else {
-      child = spawn('xdg-open', [url], { detached: true, stdio: 'ignore' });
+      const linuxBrowser = findLinuxAppBrowser();
+      if (linuxBrowser) {
+        child = spawn(linuxBrowser, [`--app=${url}`, '--window-size=1280,820', '--new-window'], {
+          detached: true,
+          stdio: 'ignore',
+        });
+      } else {
+        child = spawn('xdg-open', [url], { detached: true, stdio: 'ignore' });
+      }
     }
     child.on('error', () => {});
     child.unref();
@@ -147,7 +220,7 @@ export function openInBrowser(url) {
 }
 
 /**
- * Start the local loopback Web UI server powering OllamaCode's native-style desktop interface.
+ * Start the local loopback (or LAN Wi-Fi for Android APK) Web UI server powering OllamaCode's native-style desktop interface.
  */
 export async function startWebServer({
   workspaceDir = process.cwd(),
@@ -159,11 +232,22 @@ export async function startWebServer({
   permMode = null,
   think = false,
   port = 3456,
-  version = '1.0.0',
+  lan = false,
+  bindHost = null,
+  version = '1.10.0',
+  turbo = false,
+  cloudMesh = null,
+  localTurbo = null,
+  resourceAllocator = null,
+  enableHealthMonitor = null,
   browser = null,
   imageGen = null,
   github = null,
   voice = null,
+  storage = null,
+  storageDir = null,
+  mcp = null,
+  persistSessionsEnabled = true,
 } = {}) {
   const sessionToken = crypto.randomBytes(24).toString('hex');
   const htmlPage = Buffer.from(buildWebUiHtml({ sessionToken, version }), 'utf8');
@@ -175,10 +259,56 @@ export async function startWebServer({
   let permissionConfirmed = Boolean(permMode);
 
   const undo = new UndoManager();
+  const store = storage || new AppStorage(storageDir ? { baseDir: storageDir } : {});
+  const telemetry = new SystemTelemetry();
+  const mcpMgr =
+    mcp ||
+    new McpManager({
+      configPath: storageDir ? path.join(storageDir, 'mcp.json') : null,
+      workspaceDir,
+    });
+  const cloudMgr =
+    cloudMesh ||
+    new CloudMeshManager({
+      configPath: storageDir ? path.join(storageDir, 'cloud-mesh.json') : null,
+    });
+  const turboMgr =
+    localTurbo ||
+    new LocalTurboEngine({
+      configPath: storageDir ? path.join(storageDir, 'local-turbo.json') : null,
+    });
+  const resourceAlloc =
+    resourceAllocator ||
+    new ResourceAllocator({
+      storageDir: storageDir || null,
+      telemetry,
+    });
+  turboMgr.setResourceAllocator(resourceAlloc);
+  if (turbo) {
+    cloudMgr.quickEnableTurbo();
+  }
+  const bgMonitorActive = enableHealthMonitor !== null ? Boolean(enableHealthMonitor) : !storageDir;
+  if (bgMonitorActive) {
+    cloudMgr.startHealthMonitor({ immediate: cloudMgr.isCloudActive() });
+  }
   const ghMgr = github || new GitHubManager();
-  const tools = new ToolExecutor({ permissions, undoManager: undo, browser, github: ghMgr });
-  const imgGen = imageGen || new ImageGenManager();
+  const extApiMgr = new ExternalApiManager({
+    storageDir: storageDir || null,
+  });
+  const tools = new ToolExecutor({
+    permissions,
+    undoManager: undo,
+    browser,
+    github: ghMgr,
+    storage: store,
+    mcp: mcpMgr,
+    externalApis: extApiMgr,
+  });
+  const imgGen = imageGen || new ImageGenManager({ ...(storageDir ? { baseDir: storageDir } : {}), telemetry });
   const voiceMgr = voice || new VoiceManager();
+
+  // Auto-connect any saved MCP servers in background
+  mcpMgr.autoConnectSaved().catch(() => {});
 
   let discovery = await discoverOllama({ explicitHost });
   let client = discovery.client;
@@ -198,39 +328,155 @@ export async function startWebServer({
   };
 
   activeModel = selectBestModel(explicitModel);
-  const initialNumCtx = calculateOptimalNumCtx(activeModel, explicitCtx);
+  const effectiveInitialModel = activeModel || cloudMgr.getVirtualModelInfo(null);
+  const computeOptimalCtx = (modelObj) => {
+    if (!modelObj || modelObj.isCloudVirtual) return 32768;
+    if (resourceAlloc.config.enabled) {
+      const cap = modelObj.maxContext > 0 ? Math.min(131072, modelObj.maxContext) : 131072;
+      return Math.max(1024, Math.min(cap, Number(resourceAlloc.config.targetNumCtx) || 4096));
+    }
+    const baseCtx = calculateOptimalNumCtx(modelObj, explicitCtx);
+    if (turboMgr.isEnabled()) {
+      const opt = turboMgr.getOptimalOllamaOptions(
+        { num_ctx: baseCtx },
+        { modelName: modelObj.name, modelSizeBytes: modelObj.size || 0 }
+      );
+      if (opt.num_ctx) return opt.num_ctx;
+    }
+    return baseCtx;
+  };
+  const isLowRamMode = () =>
+    turboMgr.hw.ramTier === 'ultra_low_ram' ||
+    (turboMgr.isEnabled() && Number(turboMgr.config.maxLocalCtx || 0) <= 2048);
+  const buildWarmupOptions = (modelObj, numCtx) => {
+    if (!modelObj || modelObj.isCloudVirtual) return { num_ctx: numCtx };
+    if (resourceAlloc.config.enabled) {
+      return resourceAlloc.applyToOllamaOptions(
+        { num_ctx: numCtx },
+        { modelName: modelObj.name, modelSizeBytes: modelObj.size || 0, modelMaxContext: modelObj.maxContext || 0 }
+      );
+    }
+    if (turboMgr.isEnabled()) {
+      return turboMgr.getOptimalOllamaOptions(
+        { num_ctx: numCtx },
+        { modelName: modelObj.name, modelSizeBytes: modelObj.size || 0 }
+      );
+    }
+    return { num_ctx: numCtx };
+  };
+  const warmupModelConsistent = (modelObj, numCtx) => {
+    if (!client || !modelObj || modelObj.isCloudVirtual) return null;
+    const opts = buildWarmupOptions(modelObj, numCtx);
+    const keepAlive = resourceAlloc.config.enabled
+      ? resourceAlloc.config.keepAlive
+      : turboMgr.isEnabled()
+        ? turboMgr.config.keepAlive
+        : '30m';
+    return client.warmupModel(modelObj.name, opts, keepAlive).catch(() => {});
+  };
+  const initialNumCtx = computeOptimalCtx(effectiveInitialModel);
 
-  // Multi-session tabs registry! Each tab owns its own ContextManager & UI transcript.
+  // Multi-session tabs registry with automatic disk persistence!
   const sessions = new Map();
   let sessionSeq = 1;
 
-  const createSession = (title = null) => {
-    const id = `s_${crypto.randomBytes(5).toString('hex')}`;
+  const createSession = (title = null, { id = null, createdAt = null, messages = [], history = [], personaId = null } = {}) => {
+    const sid = id || `s_${crypto.randomBytes(5).toString('hex')}`;
     const num = sessionSeq++;
+    const ctx = new ContextManager({ numCtx: initialNumCtx, ssdTier: resourceAlloc.ssdTier, sessionId: sid });
+    if (Array.isArray(history) && history.length > 0) {
+      ctx.importHistory(history);
+    }
     const session = {
-      id,
+      id: sid,
       title: title || (num === 1 ? 'Сессия' : `Сессия ${num}`),
-      createdAt: new Date().toISOString(),
-      context: new ContextManager({ numCtx: initialNumCtx }),
-      messages: [], // lightweight UI messages for seamless tab switching
+      createdAt: createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      personaId: personaId || store.getActivePersona().id,
+      context: ctx,
+      messages: Array.isArray(messages) ? messages : [],
     };
-    sessions.set(id, session);
+    sessions.set(sid, session);
     return session;
   };
 
-  let activeSession = createSession('Сессия');
+  let activeSession = null;
+  if (persistSessionsEnabled) {
+    const saved = store.loadSessions();
+    if (saved.sessions.length > 0) {
+      for (const s of saved.sessions.slice(0, 30)) {
+        createSession(s.title, {
+          id: s.id,
+          createdAt: s.createdAt,
+          messages: Array.isArray(s.messages) ? s.messages : [],
+          history: Array.isArray(s.history) ? s.history : [],
+          personaId: s.personaId || null,
+        });
+      }
+      activeSession = (saved.activeSessionId && sessions.get(saved.activeSessionId)) || Array.from(sessions.values())[0];
+    }
+  }
+  if (!activeSession) {
+    activeSession = createSession('Сессия');
+  }
+
+  const buildPersistPayload = () => ({
+    activeSessionId: activeSession?.id || null,
+    savedAt: new Date().toISOString(),
+    sessions: Array.from(sessions.values())
+      .slice(-30)
+      .map((s) => ({
+        id: s.id,
+        title: s.title,
+        createdAt: s.createdAt,
+        updatedAt: s.updatedAt || s.createdAt,
+        personaId: s.personaId || 'default',
+        messages: (s.messages || []).slice(-120),
+        history: s.context.exportHistory(),
+      })),
+  });
+
+  const persistSessions = (immediate = false) => {
+    if (!persistSessionsEnabled) return;
+    if (immediate) store.flushSessions(buildPersistPayload);
+    else store.scheduleSaveSessions(buildPersistPayload, 180);
+  };
+
+  const routerClient = new ResilientClientRouter({
+    cloudMesh: cloudMgr,
+    localTurbo: turboMgr,
+    getLocalClient: () => client,
+    getLocalConnected: () => Boolean(discovery.connected),
+    getLocalModelName: () => activeModel?.name || null,
+    getLocalModelSize: () => activeModel?.size || 0,
+  });
 
   const agent = new AgentEngine({
-    client,
+    client: routerClient,
     permissions,
     tools,
     context: activeSession.context,
-    model: activeModel,
+    model: effectiveInitialModel,
     mode,
     requestedProtocol: protocol,
     think,
     numCtx: initialNumCtx,
+    storage: store,
+    persona: store.getActivePersona(),
+    lowRam: isLowRamMode(),
   });
+
+  const syncEffectiveModel = () => {
+    const effective = activeModel || cloudMgr.getVirtualModelInfo(null);
+    if (effective) {
+      const nextCtx = computeOptimalCtx(effective);
+      agent.setLowRam(isLowRamMode());
+      agent.setModel(effective, nextCtx);
+    } else {
+      agent.setModel(null);
+    }
+    return effective;
+  };
 
   const switchToSession = (sessionId) => {
     const target = sessions.get(sessionId);
@@ -238,6 +484,7 @@ export async function startWebServer({
     activeSession = target;
     agent.context = activeSession.context;
     agent.refreshWorkspacePrompt();
+    persistSessions();
     return activeSession;
   };
 
@@ -246,12 +493,19 @@ export async function startWebServer({
       id: s.id,
       title: s.title,
       createdAt: s.createdAt,
+      updatedAt: s.updatedAt || s.createdAt,
       messageCount: s.messages.length,
+      preview:
+        (s.messages.find((m) => m.role === 'user')?.text || '')
+          .replace(/\s+/g, ' ')
+          .slice(0, 70),
     }));
 
-  // Warm up active model in VRAM immediately in background!
+  // Warm up active model in VRAM/RAM immediately in background with the EXACT same
+  // Turbo options used in chatStream so Ollama never kills & reloads the runner on turn 1!
+  let pendingWarmup = null;
   if (discovery.connected && activeModel && client) {
-    client.warmupModel(activeModel.name, initialNumCtx, '30m').catch(() => {});
+    pendingWarmup = warmupModelConsistent(activeModel, initialNumCtx);
   }
 
   const uploadedAttachments = new Map();
@@ -279,24 +533,25 @@ export async function startWebServer({
     }
     client = discovery.client;
     models = discovery.models || [];
-    agent.client = client;
+    agent.client = routerClient;
     const prevName = activeModel?.name || explicitModel;
     activeModel = selectBestModel(prevName);
-    if (activeModel) {
-      const nextCtx = calculateOptimalNumCtx(activeModel, explicitCtx);
-      agent.setModel(activeModel, nextCtx);
-      if (client) client.warmupModel(activeModel.name, nextCtx, '30m').catch(() => {});
-    } else {
-      agent.setModel(null);
+    syncEffectiveModel();
+    if (activeModel && client) {
+      warmupModelConsistent(activeModel, agent.numCtx);
     }
   };
+
+  const effectiveBind = bindHost || (lan ? '0.0.0.0' : '127.0.0.1');
+  const isLanEnabled = Boolean(lan) || effectiveBind === '0.0.0.0';
+  let actualPort = port;
 
   const server = http.createServer(async (req, res) => {
     if (req.socket && typeof req.socket.setNoDelay === 'function') {
       req.socket.setNoDelay(true);
     }
 
-    if (!isAllowedHostHeader(req.headers.host)) {
+    if (!isAllowedHostHeader(req.headers.host, isLanEnabled)) {
       sendJson(res, 403, { error: 'Forbidden host header' });
       return;
     }
@@ -304,22 +559,48 @@ export async function startWebServer({
     const parsed = new URL(req.url || '/', 'http://127.0.0.1');
     const pathname = parsed.pathname;
 
-    // Serve single-page Desktop Web UI
+    // Public lightweight discovery ping (used by Android APK LAN auto-scanner; exposes no secrets)
+    if (req.method === 'GET' && pathname === '/api/ping') {
+      const payload = Buffer.from(
+        JSON.stringify({
+          ok: true,
+          app: 'ollamacode',
+          version,
+          hostname: os.hostname(),
+          platform: process.platform,
+          arch: process.arch,
+          lan: isLanEnabled,
+        }),
+        'utf8'
+      );
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': payload.length,
+        'Cache-Control': 'no-store',
+        ...(isLanEnabled ? { 'Access-Control-Allow-Origin': '*' } : {}),
+      });
+      res.end(payload);
+      return;
+    }
+
+    // Serve single-page Desktop / Mobile Web UI
     if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Content-Length': htmlPage.length,
         'Cache-Control': 'no-store',
-        'X-Frame-Options': 'DENY',
+        'X-Frame-Options': 'SAMEORIGIN',
       });
       res.end(htmlPage);
       return;
     }
 
-    // All /api/* endpoints require per-session token header (or query token for <img> screenshot/gallery loads)
+    // All /api/* endpoints require per-session token header (or query token for <img> / direct downloads)
     if (pathname.startsWith('/api/')) {
       const allowQueryToken =
-        pathname.startsWith('/api/browser/shot/') || pathname.startsWith('/api/imagegen/file/');
+        pathname.startsWith('/api/browser/shot/') ||
+        pathname.startsWith('/api/imagegen/file/') ||
+        pathname === '/api/sessions/export';
       const token = req.headers['x-ollamacode-token'] || (allowQueryToken ? parsed.searchParams.get('token') : null);
       if (token !== sessionToken) {
         sendJson(res, 401, { error: 'Недействительный токен сессии.' });
@@ -328,6 +609,639 @@ export async function startWebServer({
     }
 
     try {
+      // GET /api/lan/info — network URLs & platform info for connecting Android APK over Wi-Fi
+      if (req.method === 'GET' && pathname === '/api/lan/info') {
+        const lanAddrs = getLocalLanAddresses();
+        sendJson(res, 200, {
+          ok: true,
+          lanEnabled: isLanEnabled,
+          bindHost: effectiveBind,
+          port: actualPort,
+          localUrl: `http://127.0.0.1:${actualPort}`,
+          lanUrls: lanAddrs.map((a) => ({ iface: a.iface, ip: a.address, url: `http://${a.address}:${actualPort}` })),
+          hostname: os.hostname(),
+          platform: process.platform,
+          arch: process.arch,
+          is32Bit: process.arch === 'ia32',
+          isWow64: Boolean(process.env.PROCESSOR_ARCHITEW6432),
+          version,
+        });
+        return;
+      }
+
+      // ===================== UNINTERRUPTED FREE HIGH-SPEED CLOUD MESH API =====================
+      if (req.method === 'GET' && pathname === '/api/cloud/status') {
+        sendJson(res, 200, {
+          ok: true,
+          cloud: cloudMgr.getStatus(),
+          activeModel: agent.model,
+          canServe: cloudMgr.canServe(discovery.connected, activeModel),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/config') {
+        const body = await readJsonBody(req);
+        const wasActive = cloudMgr.isCloudActive();
+        const cloud = cloudMgr.updateConfig(body || {});
+        syncEffectiveModel();
+        if (bgMonitorActive && !wasActive && cloudMgr.isCloudActive()) {
+          cloudMgr.probeAllNodes({ silent: true, timeoutMs: 4500 }).catch(() => {});
+        }
+        sendJson(res, 200, {
+          ok: true,
+          cloud,
+          activeModel: agent.model,
+          canServe: cloudMgr.canServe(discovery.connected, activeModel),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/quick-enable') {
+        const cloud = cloudMgr.quickEnableTurbo();
+        syncEffectiveModel();
+        if (bgMonitorActive) {
+          cloudMgr.probeAllNodes({ silent: true, timeoutMs: 4500 }).catch(() => {});
+        }
+        sendJson(res, 200, {
+          ok: true,
+          cloud,
+          activeModel: agent.model,
+          canServe: cloudMgr.canServe(discovery.connected, activeModel),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/find-working') {
+        const body = await readJsonBody(req);
+        const out = await cloudMgr.findBestVerifiedNode({ timeoutMs: Number(body.timeoutMs) || 5000 });
+        syncEffectiveModel();
+        sendJson(res, 200, {
+          ok: out.ok,
+          best: out.best,
+          verifiedCount: out.verifiedCount,
+          results: out.results,
+          cloud: out.status,
+          activeModel: agent.model,
+          canServe: cloudMgr.canServe(discovery.connected, activeModel),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/node/save') {
+        const body = await readJsonBody(req);
+        try {
+          const out = cloudMgr.saveNode(body || {});
+          syncEffectiveModel();
+          sendJson(res, 200, {
+            ok: true,
+            node: out.node,
+            cloud: out.status,
+            activeModel: agent.model,
+            canServe: cloudMgr.canServe(discovery.connected, activeModel),
+          });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/node/delete') {
+        const body = await readJsonBody(req);
+        try {
+          const cloud = cloudMgr.deleteNode(body.id);
+          syncEffectiveModel();
+          sendJson(res, 200, {
+            ok: true,
+            cloud,
+            activeModel: agent.model,
+            canServe: cloudMgr.canServe(discovery.connected, activeModel),
+          });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/node/reorder') {
+        const body = await readJsonBody(req);
+        try {
+          const cloud = cloudMgr.reorderNode(body.id, body.direction === 'down' ? 'down' : 'up');
+          sendJson(res, 200, { ok: true, cloud });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/node/reset') {
+        const body = await readJsonBody(req);
+        const cloud = cloudMgr.resetHealth(body.id || null);
+        sendJson(res, 200, { ok: true, cloud });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/probe') {
+        const body = await readJsonBody(req);
+        if (body.id) {
+          const single = await cloudMgr.probeNode(body.id);
+          sendJson(res, 200, { ok: true, results: [single], cloud: cloudMgr.getStatus() });
+        } else {
+          const out = await cloudMgr.probeAllNodes();
+          sendJson(res, 200, { ok: true, results: out.results, cloud: out.status });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/models') {
+        const body = await readJsonBody(req);
+        const out = await cloudMgr.fetchModelsForNode(body || {});
+        sendJson(res, 200, out);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/parse-snippet') {
+        const body = await readJsonBody(req);
+        try {
+          const parsed = parseAiApiSnippet(body.input || body.snippet || '');
+          sendJson(res, 200, { ok: true, parsed });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/export') {
+        const body = await readJsonBody(req);
+        const exported = cloudMgr.exportNodesJson({ includeKeys: body.includeKeys === true });
+        sendJson(res, 200, { ok: true, exported });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cloud/import') {
+        const body = await readJsonBody(req);
+        try {
+          const out = cloudMgr.importNodesJson(body.json ?? body.nodes ?? body);
+          syncEffectiveModel();
+          sendJson(res, 200, { ok: true, imported: out.imported, cloud: out.status });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      // ===================== THIRD-PARTY EXTERNAL REST / HTTP APIs =====================
+      if (req.method === 'GET' && pathname === '/api/external-apis/status') {
+        sendJson(res, 200, { ok: true, externalApis: extApiMgr.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/external-apis/save') {
+        const body = await readJsonBody(req);
+        try {
+          const saved = extApiMgr.saveApi(body || {});
+          agent.refreshWorkspacePrompt();
+          sendJson(res, 200, { ok: true, api: saved, externalApis: extApiMgr.getStatus() });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/external-apis/delete') {
+        const body = await readJsonBody(req);
+        extApiMgr.deleteApi(String(body.id || ''));
+        agent.refreshWorkspacePrompt();
+        sendJson(res, 200, { ok: true, externalApis: extApiMgr.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/external-apis/parse-curl') {
+        const body = await readJsonBody(req);
+        const parsed = parseCurlCommand(body.curl || body.input || '');
+        if (!parsed) {
+          sendJson(res, 400, { error: 'Не удалось разобрать команду cURL. Убедитесь, что в ней есть http(s) URL.' });
+          return;
+        }
+        sendJson(res, 200, { ok: true, parsed });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/external-apis/test') {
+        const body = await readJsonBody(req);
+        try {
+          const result = await extApiMgr.callApi({
+            api: body.id || body.api || '',
+            draft: body.draft || null,
+            url: body.url || '',
+            method: body.method || 'GET',
+            reqPath: body.path || '',
+            query: body.query || null,
+            headers: body.headers || null,
+            body: body.body !== undefined ? body.body : null,
+            timeoutMs: body.timeoutMs || 15000,
+          });
+          sendJson(res, 200, {
+            ok: true,
+            result: {
+              ok: result.ok,
+              statusCode: result.statusCode,
+              statusMessage: result.statusMessage,
+              latencyMs: result.latencyMs,
+              displayUrl: result.displayUrl,
+              requestMethod: result.requestMethod,
+              text: String(result.text || '').slice(0, 12000),
+              json: result.json,
+              truncated: result.truncated,
+            },
+            externalApis: extApiMgr.getStatus(),
+          });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      // ===================== LOCAL AI TURBO ACCELERATOR (8GB RAM / 10B BOOSTER) =====================
+      if (req.method === 'GET' && pathname === '/api/turbo/status') {
+        sendJson(res, 200, {
+          ok: true,
+          turbo: turboMgr.getStatus({
+            currentModelName: activeModel?.name || '',
+            currentModelSizeBytes: activeModel?.size || 0,
+          }),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/turbo/config') {
+        const body = await readJsonBody(req);
+        turboMgr.updateConfig(body || {});
+        agent.setLowRam(isLowRamMode());
+        if (turboMgr.isEnabled() && activeModel && !agent.model?.isCloudVirtual) {
+          const opt = turboMgr.getOptimalOllamaOptions({ num_ctx: agent.numCtx }, {
+            modelName: activeModel.name,
+            modelSizeBytes: activeModel.size || 0,
+          });
+          if (opt.num_ctx && opt.num_ctx < agent.numCtx) {
+            agent.setNumCtx(opt.num_ctx);
+          }
+        }
+        sendJson(res, 200, {
+          ok: true,
+          turbo: turboMgr.getStatus({
+            currentModelName: activeModel?.name || '',
+            currentModelSizeBytes: activeModel?.size || 0,
+          }),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/turbo/apply-preset') {
+        const body = await readJsonBody(req);
+        turboMgr.applyPreset(String(body.preset || '8gb_10b_extreme'));
+        agent.setLowRam(isLowRamMode());
+        if (turboMgr.isEnabled() && activeModel && !agent.model?.isCloudVirtual) {
+          const opt = turboMgr.getOptimalOllamaOptions({ num_ctx: agent.numCtx }, {
+            modelName: activeModel.name,
+            modelSizeBytes: activeModel.size || 0,
+          });
+          if (opt.num_ctx) agent.setNumCtx(opt.num_ctx);
+        }
+        sendJson(res, 200, {
+          ok: true,
+          turbo: turboMgr.getStatus({
+            currentModelName: activeModel?.name || '',
+            currentModelSizeBytes: activeModel?.size || 0,
+          }),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/turbo/apply-env') {
+        const body = await readJsonBody(req);
+        try {
+          const applied = turboMgr.applyOllamaEnvVars({
+            persistToOs: body.persistToOs !== false,
+            scriptDir: storageDir || null,
+          });
+          let restart = null;
+          if (body.restartOllama === true) {
+            restart = await turboMgr.restartOllamaWithTurboEnv(client);
+            if (restart.online) {
+              await refreshDiscovery({ autoStart: false }).catch(() => {});
+            }
+          }
+          sendJson(res, 200, {
+            ok: true,
+            applied,
+            restart,
+            turbo: turboMgr.getStatus({
+              currentModelName: activeModel?.name || '',
+              currentModelSizeBytes: activeModel?.size || 0,
+            }),
+          });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/turbo/unload-models') {
+        const out = await turboMgr.unloadAllLocalModels(client);
+        sendJson(res, 200, {
+          ok: true,
+          ...out,
+          turbo: turboMgr.getStatus({
+            currentModelName: activeModel?.name || '',
+            currentModelSizeBytes: activeModel?.size || 0,
+          }),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/turbo/benchmark') {
+        if (!client || !discovery.connected || !activeModel) {
+          sendJson(res, 400, { error: 'Локальная Ollama не подключена или модель не выбрана.' });
+          return;
+        }
+        try {
+          const result = await turboMgr.benchmarkLocalModel(client, activeModel.name, activeModel.size || 0);
+          sendJson(res, 200, {
+            ok: true,
+            benchmark: result,
+            turbo: turboMgr.getStatus({
+              currentModelName: activeModel?.name || '',
+              currentModelSizeBytes: activeModel?.size || 0,
+            }),
+          });
+        } catch (err) {
+          sendJson(res, 500, { error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/turbo/create-modelfile') {
+        if (!client || !discovery.connected || !activeModel) {
+          sendJson(res, 400, { error: 'Локальная Ollama не подключена или модель не выбрана.' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        try {
+          const created = await turboMgr.createTurboModelfile(
+            client,
+            body.baseModel || activeModel.name,
+            body.targetTag || null
+          );
+          // Refresh model list so new :turbo-8gb model appears immediately
+          try {
+            models = await client.listModels();
+          } catch {}
+          sendJson(res, 200, {
+            ok: true,
+            created,
+            models,
+            turbo: turboMgr.getStatus({
+              currentModelName: activeModel?.name || '',
+              currentModelSizeBytes: activeModel?.size || 0,
+            }),
+          });
+        } catch (err) {
+          sendJson(res, 500, { error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/turbo/diagnose') {
+        const diagnosis = await turboMgr.diagnoseLiveOllama(client, activeModel);
+        sendJson(res, 200, {
+          ok: true,
+          diagnosis,
+          turbo: turboMgr.getStatus({
+            currentModelName: activeModel?.name || '',
+            currentModelSizeBytes: activeModel?.size || 0,
+          }),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/turbo/full-boost') {
+        const body = await readJsonBody(req);
+        try {
+          const preset = body.offlineOnly === true ? 'privacy_local' : (body.preset || '8gb_10b_extreme');
+          turboMgr.applyPreset(preset);
+          if (typeof body.enableVulkan === 'boolean') {
+            turboMgr.updateConfig({ enableVulkan: body.enableVulkan });
+          } else if (turboMgr.hw.gpuVendor === 'amd_igpu' && body.autoVulkan !== false) {
+            turboMgr.updateConfig({ enableVulkan: true });
+          }
+          agent.setLowRam(isLowRamMode());
+          if (activeModel && !agent.model?.isCloudVirtual) {
+            agent.setNumCtx(computeOptimalCtx(activeModel));
+          }
+          let unloaded = null;
+          if (client && discovery.connected) {
+            unloaded = await turboMgr.unloadAllLocalModels(client).catch(() => null);
+          }
+          const applied = turboMgr.applyOllamaEnvVars({
+            persistToOs: body.persistToOs !== false,
+            scriptDir: storageDir || null,
+          });
+          let restart = null;
+          if (body.restartOllama !== false) {
+            restart = await turboMgr.restartOllamaWithTurboEnv(client);
+            if (restart.online) {
+              await refreshDiscovery({ autoStart: false }).catch(() => {});
+            }
+          }
+          const diagnosis = await turboMgr.diagnoseLiveOllama(client, activeModel);
+          sendJson(res, 200, {
+            ok: true,
+            preset,
+            unloaded,
+            applied,
+            restart,
+            diagnosis,
+            activeProtocol: agent.activeProtocol,
+            numCtx: agent.numCtx,
+            turbo: turboMgr.getStatus({
+              currentModelName: activeModel?.name || '',
+              currentModelSizeBytes: activeModel?.size || 0,
+            }),
+          });
+        } catch (err) {
+          sendJson(res, 500, { error: err.message });
+        }
+        return;
+      }
+
+      // ===================== 3-TIER RESOURCE ALLOCATOR (VRAM / RAM / SSD + CONTEXT EXPANDER) =====================
+      if (req.method === 'GET' && pathname === '/api/resources/status') {
+        const status = await resourceAlloc.getStatus({
+          modelName: activeModel?.name || '',
+          modelSizeBytes: activeModel?.size || 0,
+          modelMaxContext: activeModel?.maxContext || 0,
+          sessionId: activeSession?.id || 'default',
+        });
+        sendJson(res, 200, { ok: true, resources: status, numCtx: agent.numCtx });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/resources/plan') {
+        const body = await readJsonBody(req);
+        const plan = await resourceAlloc.computePlan({
+          configPatch: body.config || body || {},
+          modelName: body.modelName || activeModel?.name || '',
+          modelSizeBytes: Number(body.modelSizeBytes) || activeModel?.size || 0,
+          modelMaxContext: Number(body.modelMaxContext) || activeModel?.maxContext || 0,
+        });
+        sendJson(res, 200, { ok: true, plan });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/resources/config') {
+        const body = await readJsonBody(req);
+        resourceAlloc.updateConfig(body || {});
+        // Sync KV/batch/Vulkan back to LocalTurbo so both drawers stay unified
+        turboMgr.updateConfig({
+          kvCacheType: resourceAlloc.config.kvCacheType,
+          maxLocalCtx: resourceAlloc.config.targetNumCtx,
+          numBatch: resourceAlloc.config.numBatch,
+          numThread: resourceAlloc.config.numThread,
+          numParallel: resourceAlloc.config.numParallel,
+          maxLoadedModels: resourceAlloc.config.maxLoadedModels,
+          keepAlive: resourceAlloc.config.keepAlive,
+          enableVulkan: resourceAlloc.config.enableVulkan,
+        });
+        if (activeModel && !agent.model?.isCloudVirtual) {
+          const nextCtx = computeOptimalCtx(activeModel);
+          agent.setNumCtx(nextCtx);
+          for (const s of sessions.values()) s.context.setNumCtx(nextCtx);
+        }
+        const status = await resourceAlloc.getStatus({
+          modelName: activeModel?.name || '',
+          modelSizeBytes: activeModel?.size || 0,
+          modelMaxContext: activeModel?.maxContext || 0,
+          sessionId: activeSession?.id || 'default',
+        });
+        sendJson(res, 200, {
+          ok: true,
+          resources: status,
+          numCtx: agent.numCtx,
+          contextUsage: activeSession.context.getUsageStats(),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/resources/preset') {
+        const body = await readJsonBody(req);
+        const status = await resourceAlloc.applyPreset(body.presetId || 'balanced', {
+          modelName: activeModel?.name || '',
+          modelSizeBytes: activeModel?.size || 0,
+          modelMaxContext: activeModel?.maxContext || 0,
+        });
+        turboMgr.updateConfig({
+          kvCacheType: resourceAlloc.config.kvCacheType,
+          maxLocalCtx: resourceAlloc.config.targetNumCtx,
+          numBatch: resourceAlloc.config.numBatch,
+          numThread: resourceAlloc.config.numThread,
+          numParallel: resourceAlloc.config.numParallel,
+          maxLoadedModels: resourceAlloc.config.maxLoadedModels,
+          keepAlive: resourceAlloc.config.keepAlive,
+          enableVulkan: resourceAlloc.config.enableVulkan,
+        });
+        if (activeModel && !agent.model?.isCloudVirtual) {
+          const nextCtx = computeOptimalCtx(activeModel);
+          agent.setNumCtx(nextCtx);
+          for (const s of sessions.values()) s.context.setNumCtx(nextCtx);
+        }
+        sendJson(res, 200, {
+          ok: true,
+          resources: status,
+          numCtx: agent.numCtx,
+          contextUsage: activeSession.context.getUsageStats(),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/resources/apply') {
+        const body = await readJsonBody(req);
+        try {
+          if (body.config && typeof body.config === 'object') {
+            resourceAlloc.updateConfig({ ...body.config, enabled: true });
+          } else if (!resourceAlloc.config.enabled) {
+            resourceAlloc.updateConfig({ enabled: true });
+          }
+          if (activeModel && !agent.model?.isCloudVirtual) {
+            const nextCtx = computeOptimalCtx(activeModel);
+            agent.setNumCtx(nextCtx);
+            for (const s of sessions.values()) s.context.setNumCtx(nextCtx);
+          }
+          let unloaded = null;
+          if (client && discovery.connected) {
+            unloaded = await turboMgr.unloadAllLocalModels(client).catch(() => null);
+          }
+          const applied = turboMgr.applyOllamaEnvVars({
+            persistToOs: body.persistToOs !== false,
+            scriptDir: storageDir || null,
+          });
+          let restart = null;
+          if (body.restartOllama === true) {
+            restart = await turboMgr.restartOllamaWithTurboEnv(client);
+            if (restart.online) {
+              await refreshDiscovery({ autoStart: false }).catch(() => {});
+            }
+          }
+          const status = await resourceAlloc.getStatus({
+            modelName: activeModel?.name || '',
+            modelSizeBytes: activeModel?.size || 0,
+            modelMaxContext: activeModel?.maxContext || 0,
+            sessionId: activeSession?.id || 'default',
+          });
+          sendJson(res, 200, {
+            ok: true,
+            applied,
+            unloaded,
+            restart,
+            resources: status,
+            numCtx: agent.numCtx,
+            contextUsage: activeSession.context.getUsageStats(),
+          });
+        } catch (err) {
+          sendJson(res, 500, { error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/resources/ssd-benchmark') {
+        const body = await readJsonBody(req);
+        try {
+          const bench = resourceAlloc.runSsdBenchmark({ sizeMb: Number(body.sizeMb) || 16 });
+          const status = await resourceAlloc.getStatus({
+            modelName: activeModel?.name || '',
+            modelSizeBytes: activeModel?.size || 0,
+            modelMaxContext: activeModel?.maxContext || 0,
+            sessionId: activeSession?.id || 'default',
+          });
+          sendJson(res, 200, { ok: true, benchmark: bench, resources: status });
+        } catch (err) {
+          sendJson(res, 500, { error: err.message });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/resources/ssd-clear') {
+        const cleared = resourceAlloc.ssdTier.clearAll();
+        const status = await resourceAlloc.getStatus({
+          modelName: activeModel?.name || '',
+          modelSizeBytes: activeModel?.size || 0,
+          modelMaxContext: activeModel?.maxContext || 0,
+          sessionId: activeSession?.id || 'default',
+        });
+        sendJson(res, 200, { ok: true, cleared, resources: status, contextUsage: activeSession.context.getUsageStats() });
+        return;
+      }
+
       // GET /api/imagegen/file/:id — serve generated PNG safely
       if (req.method === 'GET' && pathname.startsWith('/api/imagegen/file/')) {
         const imgId = decodeURIComponent(pathname.slice('/api/imagegen/file/'.length));
@@ -354,6 +1268,38 @@ export async function startWebServer({
           imageUrl: `/api/imagegen/file/${encodeURIComponent(g.id)}?token=${sessionToken}`,
         }));
         sendJson(res, 200, { ok: true, imageGen: st });
+        return;
+      }
+
+      // GET /api/imagegen/hardware — detect CPU, RAM, all GPUs & recommended resource profile
+      if (req.method === 'GET' && pathname === '/api/imagegen/hardware') {
+        const hardware = await imgGen.detectHardwareProfile();
+        sendJson(res, 200, { ok: true, hardware, settings: imgGen.getSettings() });
+        return;
+      }
+
+      // POST /api/imagegen/settings — save engine choice & CPU/RAM/VRAM resource sliders
+      if (req.method === 'POST' && pathname === '/api/imagegen/settings') {
+        const body = await readJsonBody(req);
+        const settings = imgGen.saveSettings(body || {});
+        const st = await imgGen.getStatus();
+        st.gallery = (st.gallery || []).map((g) => ({
+          ...g,
+          imageUrl: `/api/imagegen/file/${encodeURIComponent(g.id)}?token=${sessionToken}`,
+        }));
+        sendJson(res, 200, { ok: true, settings, imageGen: st });
+        return;
+      }
+
+      // POST /api/imagegen/auto-config — 1-click auto-tune sliders & backend for user's PC hardware
+      if (req.method === 'POST' && pathname === '/api/imagegen/auto-config') {
+        const out = await imgGen.applyHardwareAutoConfig();
+        const st = await imgGen.getStatus();
+        st.gallery = (st.gallery || []).map((g) => ({
+          ...g,
+          imageUrl: `/api/imagegen/file/${encodeURIComponent(g.id)}?token=${sessionToken}`,
+        }));
+        sendJson(res, 200, { ok: true, ...out, imageGen: st });
         return;
       }
 
@@ -409,11 +1355,47 @@ export async function startWebServer({
         return;
       }
 
+      // DELETE /api/imagegen/file/:id — delete a single generated image
+      if (req.method === 'DELETE' && pathname.startsWith('/api/imagegen/file/')) {
+        const imgId = decodeURIComponent(pathname.slice('/api/imagegen/file/'.length));
+        try {
+          const out = await imgGen.deleteGeneratedImage(imgId);
+          const st = await imgGen.getStatus();
+          st.gallery = (st.gallery || []).map((g) => ({
+            ...g,
+            imageUrl: `/api/imagegen/file/${encodeURIComponent(g.id)}?token=${sessionToken}`,
+          }));
+          sendJson(res, 200, { ...out, imageGen: st });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
+        return;
+      }
+
       // POST /api/imagegen/delete-model
       if (req.method === 'POST' && pathname === '/api/imagegen/delete-model') {
         const body = await readJsonBody(req);
         const out = await imgGen.deleteModel(body.filename);
         sendJson(res, 200, out);
+        return;
+      }
+
+      // POST /api/imagegen/delete-image — delete one generated image ({ id }) or clear entire gallery ({ all: true })
+      if (req.method === 'POST' && pathname === '/api/imagegen/delete-image') {
+        const body = await readJsonBody(req);
+        try {
+          const out = body.all
+            ? await imgGen.clearGeneratedImages()
+            : await imgGen.deleteGeneratedImage(body.id);
+          const st = await imgGen.getStatus();
+          st.gallery = (st.gallery || []).map((g) => ({
+            ...g,
+            imageUrl: `/api/imagegen/file/${encodeURIComponent(g.id)}?token=${sessionToken}`,
+          }));
+          sendJson(res, 200, { ...out, imageGen: st });
+        } catch (err) {
+          sendJson(res, 400, { error: err.message });
+        }
         return;
       }
 
@@ -437,13 +1419,22 @@ export async function startWebServer({
             steps: body.steps,
             cfg: body.cfg ?? body.cfgScale,
             seed: body.seed,
+            settingsOverride: body.settings && typeof body.settings === 'object' ? body.settings : null,
+            onBeforeGpuGen: async () => {
+              if (!client || typeof client.listRunningModels !== 'function') return;
+              const running = await client.listRunningModels().catch(() => []);
+              for (const rm of running) {
+                const name = rm.name || rm.model;
+                if (name) await client.unloadModel(name).catch(() => {});
+              }
+            },
             onProgress: (ev) => sendSse(res, 'progress', ev),
             signal: ctrl.signal,
           });
           out.imageUrl = `/api/imagegen/file/${encodeURIComponent(out.id)}?token=${sessionToken}`;
           sendSse(res, 'done', out);
         } catch (err) {
-          sendSse(res, 'error', { message: err.message });
+          sendSse(res, 'error', { message: err.message, diagnosis: err.diagnosis || null });
         } finally {
           if (!res.writableEnded) res.end();
         }
@@ -909,6 +1900,14 @@ export async function startWebServer({
           numCtx: agent.numCtx,
           contextMemoryWarning: shouldShowContextMemoryWarning(agent.model, agent.numCtx),
           think: agent.think,
+          autoResetOnLoop: agent.autoResetOnLoop,
+          generationOptions: agent.generationOptions,
+          activePersonaId: agent.persona?.id || 'default',
+          personas: store.listPersonas(),
+          memoryEnabled: store.isMemoryEnabled(),
+          memoryCount: store.listMemories().length,
+          prompts: store.listPrompts(),
+          arenaStats: store.getArenaStats(),
           undoCount: undo.getHistory().length,
           undoHistory: undo.getHistory().slice(-15).reverse().map((u) => ({
             id: u.id,
@@ -923,6 +1922,20 @@ export async function startWebServer({
           browser: browserSummary,
           github: githubSummary,
           voice: voiceMgr.config,
+          mcp: mcpMgr.getStatus(),
+          cloud: cloudMgr.getStatus(),
+          externalApis: extApiMgr.getStatus(),
+          resources: await resourceAlloc.getStatus({
+            modelName: activeModel?.name || '',
+            modelSizeBytes: activeModel?.size || 0,
+            modelMaxContext: activeModel?.maxContext || 0,
+            sessionId: activeSession?.id || 'default',
+          }),
+          localTurbo: turboMgr.getStatus({
+            currentModelName: activeModel?.name || '',
+            currentModelSizeBytes: activeModel?.size || 0,
+          }),
+          canServe: cloudMgr.canServe(discovery.connected, activeModel),
         });
         return;
       }
@@ -932,6 +1945,7 @@ export async function startWebServer({
         const body = await readJsonBody(req);
         const created = createSession(body.title || null);
         switchToSession(created.id);
+        persistSessions();
         sendJson(res, 200, {
           ok: true,
           session: { id: created.id, title: created.title },
@@ -967,8 +1981,80 @@ export async function startWebServer({
         const s = sessions.get(body.sessionId);
         if (s && typeof body.title === 'string' && body.title.trim()) {
           s.title = body.title.trim().slice(0, 48);
+          s.updatedAt = new Date().toISOString();
+          persistSessions();
         }
         sendJson(res, 200, { ok: true, sessions: serializeSessions() });
+        return;
+      }
+
+      // POST /api/sessions/duplicate — fork/clone a session with full history
+      if (req.method === 'POST' && pathname === '/api/sessions/duplicate') {
+        const body = await readJsonBody(req);
+        const src = sessions.get(body.sessionId) || activeSession;
+        const cloned = createSession(`${src.title} (копия)`.slice(0, 48), {
+          messages: JSON.parse(JSON.stringify(src.messages || [])),
+          history: src.context.exportHistory(),
+          personaId: src.personaId,
+        });
+        switchToSession(cloned.id);
+        persistSessions();
+        sendJson(res, 200, {
+          ok: true,
+          session: { id: cloned.id, title: cloned.title },
+          sessions: serializeSessions(),
+          activeSessionId: activeSession.id,
+          activeMessages: activeSession.messages,
+          contextUsage: activeSession.context.getUsageStats(),
+        });
+        return;
+      }
+
+      // POST /api/sessions/truncate — trim conversation from messageIndex (for edit / regenerate)
+      if (req.method === 'POST' && pathname === '/api/sessions/truncate') {
+        const body = await readJsonBody(req);
+        const target = (body.sessionId && sessions.get(body.sessionId)) || activeSession;
+        const idx = Math.max(0, Math.min(target.messages.length, Number(body.messageIndex) || 0));
+
+        // Count how many user messages appear BEFORE `idx` so ContextManager trims synchronously
+        let userTurnsBefore = 0;
+        for (let i = 0; i < idx; i++) {
+          if (target.messages[i]?.role === 'user') userTurnsBefore++;
+        }
+        target.messages = target.messages.slice(0, idx);
+        target.context.truncateBeforeUserTurn(userTurnsBefore);
+        target.updatedAt = new Date().toISOString();
+        persistSessions();
+
+        sendJson(res, 200, {
+          ok: true,
+          activeSessionId: target.id,
+          activeMessages: target.messages,
+          contextUsage: target.context.getUsageStats(),
+          sessions: serializeSessions(),
+        });
+        return;
+      }
+
+      // GET /api/sessions/export?sessionId=...&format=md|json|html
+      if (req.method === 'GET' && pathname === '/api/sessions/export') {
+        const sid = parsed.searchParams.get('sessionId') || activeSession.id;
+        const fmt = parsed.searchParams.get('format') || 'md';
+        const target = sessions.get(sid) || activeSession;
+        const exported = exportSessionContent(target, fmt);
+        const utf8Name = (target.title || 'session')
+          .replace(/[^\p{L}\p{N}_-]+/gu, '_')
+          .replace(/^_+|_+$/g, '')
+          .slice(0, 40) || 'ollamacode_chat';
+        const asciiName = utf8Name.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'ollamacode_chat';
+        const buf = Buffer.from(exported.content, 'utf8');
+        res.writeHead(200, {
+          'Content-Type': exported.mime,
+          'Content-Length': buf.length,
+          'Content-Disposition': `attachment; filename="${asciiName}.${exported.ext}"; filename*=UTF-8''${encodeURIComponent(`${utf8Name}.${exported.ext}`)}`,
+          'Cache-Control': 'no-store',
+        });
+        res.end(buf);
         return;
       }
 
@@ -985,12 +2071,443 @@ export async function startWebServer({
           const next = Array.from(sessions.values())[sessions.size - 1];
           switchToSession(next.id);
         }
+        persistSessions();
         sendJson(res, 200, {
           ok: true,
           sessions: serializeSessions(),
           activeSessionId: activeSession.id,
           activeMessages: activeSession.messages,
           contextUsage: activeSession.context.getUsageStats(),
+        });
+        return;
+      }
+
+      // POST /api/compact — manually compact active session context now
+      if (req.method === 'POST' && pathname === '/api/compact') {
+        const body = await readJsonBody(req);
+        const keep = Math.max(2, Math.min(20, Number(body.keepRecent) || 6));
+        const resCompact = activeSession.context.compact(keep);
+        persistSessions();
+        sendJson(res, 200, {
+          ok: true,
+          ...resCompact,
+          contextUsage: activeSession.context.getUsageStats(),
+        });
+        return;
+      }
+
+      // ===================== LONG-TERM AI MEMORY API =====================
+      if (req.method === 'GET' && pathname === '/api/memory') {
+        const q = parsed.searchParams.get('q') || '';
+        sendJson(res, 200, {
+          ok: true,
+          enabled: store.isMemoryEnabled(),
+          items: q ? store.searchMemories(q) : store.listMemories(),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/memory') {
+        const body = await readJsonBody(req);
+        const added = store.addMemory({
+          text: body.text,
+          category: body.category || 'general',
+          source: 'user',
+        });
+        agent.refreshWorkspacePrompt();
+        sendJson(res, 200, {
+          ok: true,
+          item: added.item,
+          duplicate: added.duplicate,
+          items: store.listMemories(),
+          memoryCount: store.listMemories().length,
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/memory/toggle') {
+        const body = await readJsonBody(req);
+        const enabled = store.setMemoryEnabled(Boolean(body.enabled));
+        agent.refreshWorkspacePrompt();
+        sendJson(res, 200, { ok: true, enabled });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/memory/clear') {
+        const count = store.clearMemories();
+        agent.refreshWorkspacePrompt();
+        sendJson(res, 200, { ok: true, count, items: [], memoryCount: 0 });
+        return;
+      }
+
+      if (req.method === 'DELETE' && pathname.startsWith('/api/memory/')) {
+        const id = decodeURIComponent(pathname.slice('/api/memory/'.length));
+        const deleted = store.deleteMemory(id);
+        if (deleted) agent.refreshWorkspacePrompt();
+        sendJson(res, deleted ? 200 : 404, {
+          ok: deleted,
+          items: store.listMemories(),
+          memoryCount: store.listMemories().length,
+          ...(deleted ? {} : { error: 'Запись памяти не найдена.' }),
+        });
+        return;
+      }
+
+      // ===================== PERSONAS STUDIO API =====================
+      if (req.method === 'GET' && pathname === '/api/personas') {
+        sendJson(res, 200, {
+          ok: true,
+          activePersonaId: agent.persona?.id || 'default',
+          personas: store.listPersonas(),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/personas') {
+        const body = await readJsonBody(req);
+        const saved = store.saveCustomPersona(body || {});
+        if (body.activate) {
+          store.selectPersona(saved.id);
+          agent.setPersona(saved);
+          activeSession.personaId = saved.id;
+          persistSessions();
+        }
+        sendJson(res, 200, {
+          ok: true,
+          persona: saved,
+          activePersonaId: agent.persona?.id || 'default',
+          personas: store.listPersonas(),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/personas/select') {
+        const body = await readJsonBody(req);
+        const picked = store.selectPersona(body.id || 'default');
+        agent.setPersona(picked);
+        activeSession.personaId = picked.id;
+        persistSessions();
+        sendJson(res, 200, {
+          ok: true,
+          persona: picked,
+          activePersonaId: picked.id,
+          personas: store.listPersonas(),
+        });
+        return;
+      }
+
+      if (req.method === 'DELETE' && pathname.startsWith('/api/personas/')) {
+        const id = decodeURIComponent(pathname.slice('/api/personas/'.length));
+        const deleted = store.deleteCustomPersona(id);
+        if (agent.persona?.id === id) {
+          agent.setPersona(store.getActivePersona());
+        }
+        sendJson(res, deleted ? 200 : 404, {
+          ok: deleted,
+          activePersonaId: agent.persona?.id || 'default',
+          personas: store.listPersonas(),
+          ...(deleted ? {} : { error: 'Персона не найдена.' }),
+        });
+        return;
+      }
+
+      // ===================== QUICK PROMPTS / MACROS API =====================
+      if (req.method === 'GET' && pathname === '/api/prompts') {
+        sendJson(res, 200, { ok: true, prompts: store.listPrompts() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/prompts') {
+        const body = await readJsonBody(req);
+        const item = store.addPrompt(body || {});
+        sendJson(res, 200, { ok: true, prompt: item, prompts: store.listPrompts() });
+        return;
+      }
+
+      if (req.method === 'DELETE' && pathname.startsWith('/api/prompts/')) {
+        const id = decodeURIComponent(pathname.slice('/api/prompts/'.length));
+        const deleted = store.deletePrompt(id);
+        sendJson(res, deleted ? 200 : 404, {
+          ok: deleted,
+          prompts: store.listPrompts(),
+          ...(deleted ? {} : { error: 'Шаблон не найден.' }),
+        });
+        return;
+      }
+
+      // ===================== MODEL ARENA (2-MODEL SIDE-BY-SIDE BATTLE) =====================
+      if (req.method === 'GET' && pathname === '/api/arena/stats') {
+        sendJson(res, 200, { ok: true, stats: store.getArenaStats() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/arena/vote') {
+        const body = await readJsonBody(req);
+        const stats = store.recordArenaVote(body || {});
+        sendJson(res, 200, { ok: true, stats });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/arena/stream') {
+        const body = await readJsonBody(req);
+        if (!discovery.connected || !client) {
+          sendJson(res, 503, { error: 'Ollama не подключена.' });
+          return;
+        }
+        const modelA = String(body.modelA || '').trim();
+        const modelB = String(body.modelB || '').trim();
+        const prompt = String(body.prompt || '').trim();
+        const systemPrompt =
+          String(body.systemPrompt || '').trim() ||
+          'Отвечай точно, наглядно и по делу на языке пользователя.';
+
+        if (!modelA || !modelB) {
+          sendJson(res, 400, { error: 'Выберите две модели для сравнения на Арене.' });
+          return;
+        }
+        if (!prompt) {
+          sendJson(res, 400, { error: 'Введите промпт для сравнения моделей.' });
+          return;
+        }
+
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+          'X-Accel-Buffering': 'no',
+        });
+
+        const arenaAbort = new AbortController();
+        res.on('close', () => {
+          if (!res.writableEnded) arenaAbort.abort();
+        });
+
+        const messages = [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: prompt },
+        ];
+        const temp = Number.isFinite(Number(body.temperature)) ? Number(body.temperature) : 0.4;
+        const ctxSize = Number.isFinite(Number(body.numCtx)) ? Math.max(2048, Number(body.numCtx)) : 4096;
+
+        const runSide = async (slot, modelName) => {
+          const t0 = performance.now();
+          let ttftMs = null;
+          try {
+            const r = await client.chatStream({
+              model: modelName,
+              messages,
+              options: { num_ctx: ctxSize, temperature: temp, repeat_penalty: 1.08 },
+              keepAlive: '15m',
+              signal: arenaAbort.signal,
+              onThinking: (chunk) => {
+                if (ttftMs === null) ttftMs = Math.round(performance.now() - t0);
+                sendSse(res, `thinking_${slot}`, { chunk });
+              },
+              onToken: (chunk) => {
+                if (ttftMs === null) ttftMs = Math.round(performance.now() - t0);
+                sendSse(res, `token_${slot}`, { chunk });
+              },
+              onProgress: (p) => {
+                sendSse(res, `progress_${slot}`, {
+                  tokPerSec: p.tokPerSec,
+                  tokens: p.tokens,
+                  elapsedSec: p.elapsedSec,
+                });
+              },
+            });
+            const elapsedMs = Math.round(performance.now() - t0);
+            const tokPerSec = Number(r.metrics?.tokPerSec || 0);
+            const tokens = Number(r.metrics?.evalCount || 0);
+            sendSse(res, `done_${slot}`, {
+              model: modelName,
+              text: r.content || '',
+              thinking: r.thinking || '',
+              tokPerSec,
+              tokens,
+              ttftMs: ttftMs ?? elapsedMs,
+              elapsedMs,
+            });
+            return { ok: true, tokPerSec, tokens, elapsedMs };
+          } catch (err) {
+            sendSse(res, `error_${slot}`, {
+              model: modelName,
+              message: err.name === 'AbortError' ? 'Остановлено' : err.message,
+            });
+            return { ok: false, error: err.message };
+          }
+        };
+
+        try {
+          const [resA, resB] = await Promise.all([runSide('a', modelA), runSide('b', modelB)]);
+          sendSse(res, 'all_done', { ok: true, a: resA, b: resB });
+        } finally {
+          if (!res.writableEnded) res.end();
+        }
+        return;
+      }
+
+      // ===================== SYSTEM HARDWARE & VRAM TELEMETRY =====================
+      if (req.method === 'GET' && pathname === '/api/system/telemetry') {
+        const data = await telemetry.collect({ ollamaClient: client });
+        sendJson(res, 200, { ok: true, telemetry: data });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/ollama/unload') {
+        const body = await readJsonBody(req);
+        if (!client) {
+          sendJson(res, 503, { error: 'Ollama не подключена.' });
+          return;
+        }
+        const modelName = String(body.model || agent.model?.name || '').trim();
+        if (!modelName) {
+          sendJson(res, 400, { error: 'Укажите модель для выгрузки.' });
+          return;
+        }
+        if (pendingWarmup) {
+          await pendingWarmup.catch(() => {});
+          pendingWarmup = null;
+        }
+        const result = await client.unloadModel(modelName);
+        sendJson(res, result.ok ? 200 : 500, result);
+        return;
+      }
+
+      // ===================== MCP HUB API (Quick Connect PC & Apps) =====================
+      if (req.method === 'GET' && pathname === '/api/mcp/status') {
+        mcpMgr.setWorkspaceDir(permissions.workspaceDir);
+        sendJson(res, 200, { ok: true, mcp: mcpMgr.getStatus() });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/mcp/discover') {
+        const discovered = discoverExternalMcpConfigs();
+        sendJson(res, 200, { ok: true, discovered });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/mcp/preset') {
+        const body = await readJsonBody(req);
+        mcpMgr.setWorkspaceDir(permissions.workspaceDir);
+        const env = body.env && typeof body.env === 'object' ? { ...body.env } : {};
+        // Auto-inject saved GitHub PAT when connecting official GitHub MCP
+        if (body.presetId === 'github-mcp' && !env.GITHUB_PERSONAL_ACCESS_TOKEN && ghMgr.hasToken()) {
+          env.GITHUB_PERSONAL_ACCESS_TOKEN = ghMgr.state.token;
+        }
+        const serverView = await mcpMgr.connectPreset(body.presetId, env);
+        agent.refreshWorkspacePrompt();
+        sendJson(res, 200, { ok: true, server: serverView, mcp: mcpMgr.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/mcp/add') {
+        const body = await readJsonBody(req);
+        mcpMgr.setWorkspaceDir(permissions.workspaceDir);
+        const rec = mcpMgr.upsertServer(body || {});
+        let connectError = null;
+        if (body.connectNow !== false) {
+          try {
+            await mcpMgr.connect(rec.id);
+          } catch (err) {
+            connectError = err.message;
+          }
+        }
+        agent.refreshWorkspacePrompt();
+        sendJson(res, 200, {
+          ok: !connectError,
+          error: connectError,
+          server: mcpMgr.getServerView(rec.id),
+          mcp: mcpMgr.getStatus(),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/mcp/import') {
+        const body = await readJsonBody(req);
+        mcpMgr.setWorkspaceDir(permissions.workspaceDir);
+        let added = [];
+        if (body.rawJson) {
+          added = mcpMgr.importFromJson(body.rawJson);
+        } else if (body.server && typeof body.server === 'object') {
+          added = [mcpMgr.upsertServer({ ...body.server, autoConnect: true })];
+        } else {
+          sendJson(res, 400, { error: 'Передайте rawJson или объект server для импорта.' });
+          return;
+        }
+        const results = [];
+        for (const s of added) {
+          if (body.connectNow !== false) {
+            try {
+              await mcpMgr.connect(s.id);
+              results.push({ id: s.id, ok: true });
+            } catch (err) {
+              results.push({ id: s.id, ok: false, error: err.message });
+            }
+          } else {
+            results.push({ id: s.id, ok: true });
+          }
+        }
+        agent.refreshWorkspacePrompt();
+        sendJson(res, 200, { ok: true, imported: results, mcp: mcpMgr.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/mcp/connect') {
+        const body = await readJsonBody(req);
+        mcpMgr.setWorkspaceDir(permissions.workspaceDir);
+        const serverView = await mcpMgr.connect(body.id);
+        agent.refreshWorkspacePrompt();
+        sendJson(res, 200, { ok: true, server: serverView, mcp: mcpMgr.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/mcp/disconnect') {
+        const body = await readJsonBody(req);
+        mcpMgr.disconnect(body.id, true);
+        agent.refreshWorkspacePrompt();
+        sendJson(res, 200, { ok: true, mcp: mcpMgr.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/mcp/remove') {
+        const body = await readJsonBody(req);
+        mcpMgr.removeServer(body.id);
+        agent.refreshWorkspacePrompt();
+        sendJson(res, 200, { ok: true, mcp: mcpMgr.getStatus() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/mcp/call') {
+        const body = await readJsonBody(req);
+        mcpMgr.setWorkspaceDir(permissions.workspaceDir);
+        const result = await mcpMgr.callTool(body.server || '', body.tool || '', body.args || {});
+        sendJson(res, result.ok ? 200 : 400, { ok: result.ok, output: result.text });
+        return;
+      }
+
+      // ===================== SAVE LIVE CODE / ARTIFACT TO DISK =====================
+      if (req.method === 'POST' && pathname === '/api/artifacts/save') {
+        const body = await readJsonBody(req);
+        const rawFilename = String(body.filename || '').trim() || `artifact_${Date.now()}.html`;
+        const content = typeof body.content === 'string' ? body.content : '';
+        if (!content) {
+          sendJson(res, 400, { error: 'Пустое содержимое артефакта.' });
+          return;
+        }
+        if (permissions.mode === PERMISSION_MODES.READ_ONLY) {
+          sendJson(res, 403, { error: 'Режим «Только чтение»: сохранение файлов отключено.' });
+          return;
+        }
+        // Safe filename inside workspace (strip directory escapes)
+        const cleanBase = path.basename(rawFilename).replace(/[<>:"|?*\x00-\x1f]/g, '_') || 'artifact.txt';
+        const targetPath = path.join(permissions.workspaceDir, cleanBase);
+        await fsp.mkdir(path.dirname(targetPath), { recursive: true });
+        await fsp.writeFile(targetPath, content, 'utf8');
+        sendJson(res, 200, {
+          ok: true,
+          path: targetPath,
+          displayPath: permissions.formatDisplayPath(targetPath),
+          size: Buffer.byteLength(content, 'utf8'),
         });
         return;
       }
@@ -1100,7 +2617,7 @@ export async function startWebServer({
             return;
           }
           activeModel = found;
-          const nextCtx = body.numCtx ? Number(body.numCtx) : calculateOptimalNumCtx(activeModel, explicitCtx);
+          const nextCtx = body.numCtx ? Number(body.numCtx) : computeOptimalCtx(activeModel);
           agent.setModel(activeModel, nextCtx);
         } else if (body.numCtx) {
           agent.setNumCtx(Number(body.numCtx));
@@ -1111,11 +2628,20 @@ export async function startWebServer({
         if (typeof body.think === 'boolean') {
           agent.setThink(body.think);
         }
+        if (typeof body.autoResetOnLoop === 'boolean') {
+          agent.setAutoResetOnLoop(body.autoResetOnLoop);
+        }
+        if (body.generationOptions && typeof body.generationOptions === 'object') {
+          agent.setGenerationOptions(body.generationOptions);
+        }
+        if ('temperature' in body || 'topP' in body || 'repeatPenalty' in body || 'seed' in body) {
+          agent.setGenerationOptions(body);
+        }
         if (body.mode && ['agent', 'fast', 'chat'].includes(body.mode)) {
           agent.setMode(body.mode);
         }
         if (client && agent.model) {
-          client.warmupModel(agent.model.name, agent.numCtx, '30m').catch(() => {});
+          warmupModelConsistent(agent.model, agent.numCtx);
         }
         sendJson(res, 200, {
           ok: true,
@@ -1123,6 +2649,8 @@ export async function startWebServer({
           numCtx: agent.numCtx,
           contextMemoryWarning: shouldShowContextMemoryWarning(agent.model, agent.numCtx),
           activeProtocol: agent.activeProtocol,
+          autoResetOnLoop: agent.autoResetOnLoop,
+          generationOptions: agent.generationOptions,
         });
         return;
       }
@@ -1159,18 +2687,19 @@ export async function startWebServer({
         return;
       }
 
-      // POST /api/chat (SSE Streaming with Real-Time Token/Sec Speed!)
+      // POST /api/chat (SSE Streaming with Real-Time Token/Sec Speed & Uninterrupted Cloud Failover!)
       if (req.method === 'POST' && pathname === '/api/chat') {
         const body = await readJsonBody(req);
         if (body.sessionId && sessions.has(body.sessionId)) {
           switchToSession(body.sessionId);
         }
-        if (!discovery.connected || !client) {
-          sendJson(res, 503, { error: 'Ollama не подключена. Запустите Ollama и нажмите обновить.' });
+        syncEffectiveModel();
+        if (!cloudMgr.canServe(discovery.connected, activeModel)) {
+          sendJson(res, 503, { error: 'Нет доступных серверов. Запустите Ollama или включите «⚡ Турбо-кластер» для бесплатных высокоскоростных серверов.' });
           return;
         }
         if (!agent.model) {
-          sendJson(res, 400, { error: 'Модель Ollama не выбрана. Выберите или скачайте модель.' });
+          sendJson(res, 400, { error: 'Модель не выбрана. Выберите модель Ollama или включите «⚡ Турбо-кластер».' });
           return;
         }
 
@@ -1241,6 +2770,13 @@ export async function startWebServer({
         });
 
         try {
+          routerClient.setTurnFailoverHandler((ev) => {
+            if (ev?.message) {
+              assistantRecord.notices.push(ev.message);
+              sendSse(res, 'failover', ev);
+              sendSse(res, 'notice', { message: ev.message });
+            }
+          });
           const result = await agent.runTurn(messageText, {
             attachments,
             voiceMode: Boolean(body.voiceMode),
@@ -1298,6 +2834,11 @@ export async function startWebServer({
               assistantRecord.notices.push(msg);
               sendSse(res, 'notice', { message: msg });
             },
+            onLoopReset: (info) => {
+              assistantRecord.text = '';
+              assistantRecord.thinking = '';
+              sendSse(res, 'loop_reset', info);
+            },
             onCompacted: ({ before, after }) => {
               const msg = `Автосжатие контекста для сохранения скорости: ~${before} → ~${after} токенов`;
               assistantRecord.notices.push(msg);
@@ -1306,12 +2847,16 @@ export async function startWebServer({
           });
 
           assistantRecord.metrics = result.metrics;
+          activeSession.updatedAt = new Date().toISOString();
+          persistSessions();
           const brAfter = tools.browser;
           const ghRepoAfter = await ghMgr.inspectLocalRepo(permissions.workspaceDir).catch(() => ({ isGitRepo: false }));
           sendSse(res, 'done', {
             metrics: result.metrics,
             contextUsage: result.contextUsage,
             toolExecutions: result.toolExecutions,
+            loopResets: result.loopResets || 0,
+            memoryCount: store.listMemories().length,
             undoCount: undo.getHistory().length,
             workspaceDir: permissions.workspaceDir,
             sessions: serializeSessions(),
@@ -1330,6 +2875,7 @@ export async function startWebServer({
               branch: ghRepoAfter.branch || '',
               changesCount: ghRepoAfter.files?.length || 0,
             },
+            cloud: cloudMgr.getStatus(),
           });
         } catch (err) {
           if (err.name === 'AbortError') {
@@ -1341,12 +2887,14 @@ export async function startWebServer({
               toolExecutions: 0,
               undoCount: undo.getHistory().length,
               sessions: serializeSessions(),
+              cloud: cloudMgr.getStatus(),
             });
           } else {
             assistantRecord.notices.push(err.message);
-            sendSse(res, 'error', { message: err.message });
+            sendSse(res, 'error', { message: err.message, cloud: cloudMgr.getStatus() });
           }
         } finally {
+          routerClient.setTurnFailoverHandler(null);
           activeAbortController = null;
           if (!res.writableEnded) res.end();
         }
@@ -1424,22 +2972,25 @@ export async function startWebServer({
       if (req.method === 'POST' && pathname === '/api/clear') {
         activeSession.context.clear();
         activeSession.messages = [];
+        activeSession.updatedAt = new Date().toISOString();
+        persistSessions();
         sendJson(res, 200, { ok: true, sessions: serializeSessions() });
         return;
       }
 
       // POST /api/bench
       if (req.method === 'POST' && pathname === '/api/bench') {
-        if (!client || !agent.model) {
-          sendJson(res, 400, { error: 'Нет подключённой модели для теста скорости.' });
+        syncEffectiveModel();
+        if (!cloudMgr.canServe(discovery.connected, activeModel) || !agent.model) {
+          sendJson(res, 400, { error: 'Нет подключённой модели или облачного кластера для теста скорости.' });
           return;
         }
-        const bench = await client.runSpeedBenchmark({
+        const bench = await routerClient.runSpeedBenchmark({
           model: agent.model.name,
           numCtx: agent.numCtx,
           systemPrompt: activeSession.context.systemPrompt,
         });
-        sendJson(res, 200, { ok: true, model: agent.model.name, bench });
+        sendJson(res, 200, { ok: true, model: agent.model.name, bench, cloud: cloudMgr.getStatus() });
         return;
       }
 
@@ -1462,10 +3013,9 @@ export async function startWebServer({
       };
       server.once('error', onError);
       server.once('listening', onListening);
-      server.listen(p, '127.0.0.1');
+      server.listen(p, effectiveBind);
     });
 
-  let actualPort;
   try {
     actualPort = await listenOnPort(port);
   } catch (err) {
@@ -1477,17 +3027,24 @@ export async function startWebServer({
   }
 
   const url = `http://127.0.0.1:${actualPort}`;
+  const lanUrls = isLanEnabled ? getLocalLanAddresses().map((a) => `http://${a.address}:${actualPort}`) : [];
 
   return {
     server,
     port: actualPort,
     url,
+    lanEnabled: isLanEnabled,
+    lanUrls,
     sessionToken,
     close() {
       return new Promise((resolve) => {
+        persistSessions(true);
+        cloudMgr.stopHealthMonitor();
+        mcpMgr.closeAll();
         if (activeAbortController) activeAbortController.abort();
         if (client) client.destroy();
         tools.closeBrowser().finally(() => {
+          if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
           server.close(() => resolve());
         });
       });

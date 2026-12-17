@@ -5,13 +5,162 @@ import {
   chooseProtocol,
   detectActionIntent,
   extractFallbackToolCalls,
+  isCasualConversationInput,
   normalizeNativeToolCalls,
+  selectRelevantNativeTools,
 } from './protocol.js';
 import {
   buildAttachmentPayload,
   detectInlineFilesInMessage,
 } from './attachments.js';
 import { buildJarvisVoicePromptHint } from './voice.js';
+
+/**
+ * Detect pathological text repetition loops common in small local 3B-10B LLMs:
+ * 1) Character spam ("????????????..." or "aaaaaaaaaaaa...")
+ * 2) Single-word stutter ("да да да да да да да")
+ * 3) Repeating phrase / block suffix ("Я помогу вам. Я помогу вам. Я помогу вам. Я помогу вам.")
+ * 4) Repeating identical non-trivial lines (or 2-line pairs) in prose, code, or <think> blocks
+ *
+ * Designed to avoid false positives on normal code indentation, markdown dividers, or closing braces.
+ */
+export function detectTextRepetitionLoop(rawText) {
+  if (!rawText || typeof rawText !== 'string' || rawText.length < 64) return null;
+
+  // Analyze only the trailing window so runtime stays O(1) even on long outputs
+  const tail = rawText.length > 2400 ? rawText.slice(-2400) : rawText;
+
+  // 1. Character repetition spam (ignore short markdown dividers like ---- or ====)
+  const charMatch = tail.match(/(\S)\1{39,}$/);
+  if (charMatch) {
+    const ch = charMatch[1];
+    const isDecorative = /[-=*_#~.]/.test(ch);
+    if (!isDecorative || charMatch[0].length >= 80) {
+      return {
+        kind: 'char',
+        reason: `повтор символа «${ch}» (${charMatch[0].length}× подряд)`,
+        pattern: ch.repeat(Math.min(12, charMatch[0].length)),
+      };
+    }
+  }
+
+  // 2. Repeated single word/token stutter (7+ times in a row at tail)
+  const wordMatch = tail.match(/([\p{L}\p{N}_]{2,32})(?:[\s,.;:!?/-]+\1){6,}[\s,.;:!?/-]*$/iu);
+  if (wordMatch) {
+    return {
+      kind: 'word',
+      reason: `зацикливание слова «${wordMatch[1]}»`,
+      pattern: wordMatch[1],
+    };
+  }
+
+  // 3. Exact suffix phrase/block repetition (period L = 10..220 chars)
+  const trimmedTail = tail.replace(/[ \t]+$/, '');
+  const tLen = trimmedTail.length;
+  const maxPeriod = Math.min(220, Math.floor(tLen / 3));
+  for (let period = 10; period <= maxPeriod; period++) {
+    const unit = trimmedTail.slice(tLen - period);
+    // Require meaningful content (at least 3 letters/digits) so blank/punctuation blocks don't trigger
+    const alnum = unit.match(/[\p{L}\p{N}]/gu);
+    if (!alnum || alnum.length < 3) continue;
+
+    let reps = 1;
+    let pos = tLen - period * 2;
+    while (pos >= 0 && trimmedTail.slice(pos, pos + period) === unit) {
+      reps++;
+      pos -= period;
+      if (reps >= 6) break;
+    }
+
+    const neededReps = period < 25 ? 4 : 3;
+    const minTotalChars = period < 25 ? 48 : 80;
+    if (reps >= neededReps && reps * period >= minTotalChars) {
+      const preview = unit.replace(/\s+/g, ' ').trim().slice(0, 60);
+      return {
+        kind: 'phrase',
+        reason: `повтор фрагмента «${preview}» (${reps}× подряд)`,
+        pattern: preview,
+        period,
+        reps,
+      };
+    }
+  }
+
+  // 4. Repeating identical non-trivial lines (or alternating 2-line loop) in the last 12 lines
+  const lines = tail
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length >= 12 && /[\p{L}\p{N}]{3,}/u.test(l));
+
+  if (lines.length >= 4) {
+    const recent = lines.slice(-10);
+    const lastLine = recent[recent.length - 1];
+    let sameCount = 0;
+    for (const l of recent) {
+      if (l === lastLine) sameCount++;
+    }
+    if (sameCount >= 4) {
+      return {
+        kind: 'line',
+        reason: `повтор строки «${lastLine.slice(0, 60)}» (${sameCount}×)`,
+        pattern: lastLine.slice(0, 60),
+      };
+    }
+
+    // 2-line alternating loop (A, B, A, B, A, B)
+    if (recent.length >= 6) {
+      const n = recent.length;
+      if (
+        recent[n - 1] === recent[n - 3] &&
+        recent[n - 3] === recent[n - 5] &&
+        recent[n - 2] === recent[n - 4] &&
+        recent[n - 4] === recent[n - 6]
+      ) {
+        return {
+          kind: 'line_pair',
+          reason: `повтор пары строк «${recent[n - 2].slice(0, 50)}»`,
+          pattern: recent[n - 2].slice(0, 50),
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Stateful low-overhead streaming loop detector checked incrementally during token streaming.
+ */
+export class StreamLoopDetector {
+  constructor({ maxWindow = 2600, checkEveryChars = 18 } = {}) {
+    this.maxWindow = maxWindow;
+    this.checkEveryChars = checkEveryChars;
+    this.buffer = '';
+    this.sinceCheck = 0;
+    this.detected = null;
+  }
+
+  push(chunk) {
+    if (!chunk || this.detected) return this.detected;
+    this.buffer += chunk;
+    if (this.buffer.length > this.maxWindow * 1.5) {
+      this.buffer = this.buffer.slice(-this.maxWindow);
+    }
+    this.sinceCheck += chunk.length;
+    if (this.sinceCheck >= this.checkEveryChars || chunk.includes('\n')) {
+      this.sinceCheck = 0;
+      const hit = detectTextRepetitionLoop(this.buffer);
+      if (hit) this.detected = hit;
+    }
+    return this.detected;
+  }
+
+  reset() {
+    this.buffer = '';
+    this.sinceCheck = 0;
+    this.detected = null;
+  }
+}
 
 export class AgentEngine {
   constructor({
@@ -25,6 +174,11 @@ export class AgentEngine {
     think = false,
     numCtx = 8192,
     maxSteps = 14,
+    autoResetOnLoop = true,
+    storage = null,
+    persona = null,
+    generationOptions = null,
+    lowRam = false,
   }) {
     this.client = client;
     this.permissions = permissions;
@@ -36,7 +190,23 @@ export class AgentEngine {
     this.think = think;
     this.numCtx = numCtx;
     this.maxSteps = maxSteps;
-    this.activeProtocol = chooseProtocol({ requested: requestedProtocol, mode, model });
+    this.autoResetOnLoop = autoResetOnLoop !== false;
+    this.storage = storage;
+    this.persona = persona || (storage ? storage.getActivePersona() : null);
+    this.lowRam = Boolean(lowRam);
+    this.generationOptions = {
+      temperature: null, // null = inherit persona / mode default
+      topP: null,
+      repeatPenalty: null,
+      seed: null,
+      ...(generationOptions || {}),
+    };
+    this.activeProtocol = chooseProtocol({ requested: requestedProtocol, mode, model, lowRam: this.lowRam });
+    this._syncSystemPrompt();
+  }
+
+  setLowRam(flag) {
+    this.lowRam = Boolean(flag);
     this._syncSystemPrompt();
   }
 
@@ -45,15 +215,49 @@ export class AgentEngine {
       requested: this.requestedProtocol,
       mode: this.mode,
       model: this.model,
+      lowRam: this.lowRam,
     });
+    const memoryBlock = this.storage ? this.storage.buildMemoryPromptBlock() : '';
+    const mcpBlock = this.tools?.mcp ? this.tools.mcp.buildPromptBlock() : '';
+    const externalApiBlock = this.tools?.externalApis ? this.tools.externalApis.buildPromptBlock() : '';
     const prompt = buildSystemPrompt({
       protocol: this.activeProtocol,
       mode: this.mode,
       workspaceDir: this.permissions.workspaceDir,
       systemPaths: this.permissions.getSystemPaths(),
+      personaPrompt: this.persona?.prompt || '',
+      memoryBlock,
+      mcpBlock,
+      externalApiBlock,
     });
     this.context.setSystemPrompt(prompt);
     this.context.setNumCtx(this.numCtx);
+  }
+
+  setPersona(persona) {
+    this.persona = persona || null;
+    this._syncSystemPrompt();
+  }
+
+  setGenerationOptions(patch = {}) {
+    if ('temperature' in patch) {
+      this.generationOptions.temperature =
+        patch.temperature === null || patch.temperature === '' ? null : Math.min(1.5, Math.max(0, Number(patch.temperature)));
+    }
+    if ('topP' in patch) {
+      this.generationOptions.topP =
+        patch.topP === null || patch.topP === '' ? null : Math.min(1.0, Math.max(0.1, Number(patch.topP)));
+    }
+    if ('repeatPenalty' in patch) {
+      this.generationOptions.repeatPenalty =
+        patch.repeatPenalty === null || patch.repeatPenalty === ''
+          ? null
+          : Math.min(1.6, Math.max(1.0, Number(patch.repeatPenalty)));
+    }
+    if ('seed' in patch) {
+      this.generationOptions.seed =
+        patch.seed === null || patch.seed === '' ? null : Math.round(Number(patch.seed));
+    }
   }
 
   setModel(model, newNumCtx = null) {
@@ -81,6 +285,10 @@ export class AgentEngine {
     this.think = Boolean(enabled);
   }
 
+  setAutoResetOnLoop(enabled) {
+    this.autoResetOnLoop = Boolean(enabled);
+  }
+
   refreshWorkspacePrompt() {
     this._syncSystemPrompt();
   }
@@ -92,7 +300,8 @@ export class AgentEngine {
   }
 
   /**
-   * Execute one full user turn (including multi-step tool execution & anti-idle verification).
+   * Execute one full user turn (including multi-step tool execution, anti-idle verification,
+   * and automatic text-loop detection & reset for small 3B-10B models).
    */
   async runTurn(userInput, callbacks = {}) {
     const {
@@ -110,6 +319,7 @@ export class AgentEngine {
       onNotice = () => {},
       onStepStart = () => {},
       onCompacted = () => {},
+      onLoopReset = () => {},
     } = callbacks;
 
     if (!this.model?.name) {
@@ -117,6 +327,11 @@ export class AgentEngine {
     }
 
     const expectsAction = this.mode !== 'chat' && detectActionIntent(userInput);
+    const isCasualTurn =
+      this.mode !== 'chat' &&
+      this.requestedProtocol !== 'native' &&
+      !expectsAction &&
+      isCasualConversationInput(userInput);
 
     // Combine explicitly uploaded/attached files with any inline @file or dragged paths in text
     const inlineFiles = await detectInlineFilesInMessage(userInput, this.permissions);
@@ -158,7 +373,16 @@ export class AgentEngine {
       onCompacted(compactRes);
     }
 
-    this.context.appendUser(finalUserText, shouldSendImages ? payload.images : null);
+    // Recall relevant long-range turns from SSD Context Offload Tier (<2 ms) without breaking KV prefix
+    let ssdRecallBlock = '';
+    if (!isCasualTurn && typeof this.context.recallFromSsd === 'function') {
+      ssdRecallBlock = this.context.recallFromSsd(userInput, {
+        topK: 3,
+        maxChars: this.lowRam ? 900 : 1600,
+      });
+    }
+    const enrichedUserText = ssdRecallBlock ? `${finalUserText}\n\n${ssdRecallBlock}` : finalUserText;
+    this.context.appendUser(enrichedUserText, shouldSendImages ? payload.images : null);
 
     const lastCallSignatures = new Set();
     let totalEvalCount = 0;
@@ -168,6 +392,8 @@ export class AgentEngine {
     let stepsRun = 0;
     let toolExecutions = 0;
     let retriedForIdle = false;
+    let loopResets = 0;
+    const maxLoopResets = 2;
 
     for (let step = 1; step <= this.maxSteps; step++) {
       if (signal?.aborted) {
@@ -187,22 +413,105 @@ export class AgentEngine {
         }
       };
 
+      const stepAbort = new AbortController();
+      const onExternalAbort = () => stepAbort.abort();
+      if (signal) {
+        if (signal.aborted) stepAbort.abort();
+        else signal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+
+      const textLoopDetector = new StreamLoopDetector();
+      const thinkLoopDetector = new StreamLoopDetector();
+      let loopHit = null;
+
       const parser = new StreamingToolParser({
         enabled: this.mode !== 'chat',
         onText: (chunk) => {
+          if (loopHit) return;
           markFirst();
           onText(chunk);
         },
         onToolStart: (info) => {
+          if (loopHit) return;
           markFirst();
           onToolStart(info);
         },
       });
 
-      const messages = this.context.buildMessages();
+      const useCasualFastPath = isCasualTurn && step === 1 && allAttachments.length === 0;
+      const hasPriorToolHistory = this.context.history.some(
+        (m) =>
+          m.role === 'tool' ||
+          (Array.isArray(m.tool_calls) && m.tool_calls.length > 0) ||
+          (m.role === 'assistant' &&
+            typeof m.content === 'string' &&
+            /<(?:write_file|edit_file|read_file|run_command|browser|github|mcp|memory|http_api|create_folder)\b/.test(m.content))
+      );
+      const rawMessages = this.context.buildMessages();
+      // KV-Cache-Aware Casual Fast-Path:
+      // - On fresh/conversational history: use 30-token chat system prompt (~35 tokens total = 58x faster!).
+      // - On mid-agent history with cached tool context: keep messages[0] unchanged to preserve ~100% KV-cache reuse!
+      const messages =
+        useCasualFastPath && !hasPriorToolHistory && rawMessages[0]?.role === 'system'
+          ? [
+              {
+                role: 'system',
+                content: buildSystemPrompt({
+                  protocol: 'none',
+                  mode: 'chat',
+                  personaPrompt: this.persona?.prompt || '',
+                }),
+              },
+              ...rawMessages.slice(1),
+            ]
+          : rawMessages;
       const estPromptTokens = this.context.getEstimatedTokens();
-      const toolsParam = this.getActiveToolsForRequest();
-      const thinkParam = this.model.supportsThinking ? this.think : undefined;
+      const rawTools = useCasualFastPath ? undefined : this.getActiveToolsForRequest();
+      const toolsParam = rawTools
+        ? selectRelevantNativeTools(userInput, rawTools, {
+            history: this.context.history,
+            isCloudVirtual: Boolean(this.model?.isCloudVirtual),
+          })
+        : undefined;
+      const forceNoThink = loopResets >= 2;
+      const thinkParam = this.model.supportsThinking ? (forceNoThink ? false : this.think) : undefined;
+
+      // Escalate anti-repetition sampling automatically after any detected text loop
+      const basePenalty =
+        this.generationOptions?.repeatPenalty !== null && this.generationOptions?.repeatPenalty !== undefined
+          ? this.generationOptions.repeatPenalty
+          : 1.05;
+      const repeatPenalty =
+        loopResets === 0 ? basePenalty : loopResets === 1 ? Math.max(1.22, basePenalty + 0.12) : Math.max(1.32, basePenalty + 0.22);
+      const repeatLastN = loopResets === 0 ? 64 : loopResets === 1 ? 256 : 384;
+      const defaultTemp =
+        this.generationOptions?.temperature !== null && this.generationOptions?.temperature !== undefined
+          ? this.generationOptions.temperature
+          : this.persona && this.persona.id !== 'default' && Number.isFinite(this.persona.temperature)
+            ? this.persona.temperature
+            : this.mode === 'chat'
+              ? 0.6
+              : 0.2;
+      const stepTemp = loopResets === 0 ? defaultTemp : Math.min(1.0, defaultTemp + loopResets * 0.15);
+      const stepTopP =
+        this.generationOptions?.topP !== null && this.generationOptions?.topP !== undefined
+          ? this.generationOptions.topP
+          : Number.isFinite(this.persona?.topP)
+            ? this.persona.topP
+            : 0.9;
+      const streamOpts = {
+        num_ctx: this.numCtx,
+        temperature: stepTemp,
+        top_p: stepTopP,
+        repeat_penalty: repeatPenalty,
+        repeat_last_n: repeatLastN,
+      };
+      if (useCasualFastPath && !this.model?.isCloudVirtual) {
+        streamOpts.num_predict = 384;
+      }
+      if (this.generationOptions?.seed !== null && this.generationOptions?.seed !== undefined && Number.isFinite(this.generationOptions.seed)) {
+        streamOpts.seed = this.generationOptions.seed;
+      }
 
       let res;
       try {
@@ -210,27 +519,88 @@ export class AgentEngine {
           model: this.model.name,
           messages,
           tools: toolsParam,
-          options: {
-            num_ctx: this.numCtx,
-            temperature: this.mode === 'chat' ? 0.6 : 0.2,
-            top_p: 0.9,
-            repeat_penalty: 1.05,
-          },
+          options: streamOpts,
           think: thinkParam,
           keepAlive: '30m',
-          signal,
+          signal: stepAbort.signal,
           onThinking: (chunk) => {
+            if (loopHit) return;
+            if (this.autoResetOnLoop) {
+              const hit = thinkLoopDetector.push(chunk);
+              if (hit) {
+                loopHit = { ...hit, source: 'thinking' };
+                stepAbort.abort();
+                return;
+              }
+            }
             markFirst();
             onThinking(chunk);
           },
           onToken: (chunk) => {
+            if (loopHit) return;
+            if (this.autoResetOnLoop) {
+              const hit = textLoopDetector.push(chunk);
+              if (hit) {
+                loopHit = { ...hit, source: 'text' };
+                stepAbort.abort();
+                return;
+              }
+            }
             parser.push(chunk);
           },
           onProgress: (prog) => {
-            onProgress(prog);
+            if (!loopHit) onProgress(prog);
           },
         });
       } catch (err) {
+        if (signal) signal.removeEventListener('abort', onExternalAbort);
+
+        // Handle automatic text-loop abort & reset cleanly (never treat it as a fatal user AbortError!)
+        if (loopHit && !signal?.aborted) {
+          if (loopResets < maxLoopResets) {
+            loopResets++;
+            const nextPenalty = loopResets === 1 ? 1.22 : 1.32;
+            let contextReset = false;
+
+            if (loopResets === 1) {
+              // Attempt 1: compact older conversation history to flush stale repetition cues
+              if (this.context.history.length > 4) {
+                this.context.compact(4);
+              }
+            } else {
+              // Attempt 2: full context reset keeping ONLY the current user request
+              this.context.clear();
+              this.context.appendUser(finalUserText, shouldSendImages ? payload.images : null);
+              contextReset = true;
+            }
+
+            const noticeMsg = contextReset
+              ? `↻ Зацикливание ИИ (${loopHit.reason}) — выполнен полный автосброс контекста и перезапуск ответа (${loopResets}/${maxLoopResets}, repeat_penalty=${nextPenalty})...`
+              : `↻ Зацикливание ИИ (${loopHit.reason}) — автоматический сброс ответа и перезапуск (${loopResets}/${maxLoopResets}, repeat_penalty=${nextPenalty})...`;
+
+            onLoopReset({
+              attempt: loopResets,
+              maxAttempts: maxLoopResets,
+              kind: loopHit.kind,
+              source: loopHit.source,
+              reason: loopHit.reason,
+              pattern: loopHit.pattern,
+              contextReset,
+              repeatPenalty: nextPenalty,
+              message: noticeMsg,
+            });
+            onNotice(noticeMsg);
+
+            step--;
+            continue;
+          }
+
+          onNotice(
+            `⚠ Генерация остановлена из-за повторного зацикливания модели (${loopHit.reason}) после ${maxLoopResets} автосбросов. Попробуйте очистить чат (/clear) или сменить модель (/model).`
+          );
+          break;
+        }
+
         // Automatic fallback: if model rejects images, strip images from last user message and retry cleanly
         if (
           err.statusCode === 400 &&
@@ -262,6 +632,45 @@ export class AgentEngine {
           continue;
         }
         throw err;
+      } finally {
+        if (signal) signal.removeEventListener('abort', onExternalAbort);
+      }
+
+      // Also catch case where loop was detected on the very last chunk before stream finished naturally
+      if (loopHit && !signal?.aborted) {
+        if (loopResets < maxLoopResets) {
+          loopResets++;
+          const nextPenalty = loopResets === 1 ? 1.22 : 1.32;
+          let contextReset = false;
+          if (loopResets === 1) {
+            if (this.context.history.length > 4) this.context.compact(4);
+          } else {
+            this.context.clear();
+            this.context.appendUser(finalUserText, shouldSendImages ? payload.images : null);
+            contextReset = true;
+          }
+          const noticeMsg = contextReset
+            ? `↻ Зацикливание ИИ (${loopHit.reason}) — выполнен полный автосброс контекста и перезапуск ответа (${loopResets}/${maxLoopResets}, repeat_penalty=${nextPenalty})...`
+            : `↻ Зацикливание ИИ (${loopHit.reason}) — автоматический сброс ответа и перезапуск (${loopResets}/${maxLoopResets}, repeat_penalty=${nextPenalty})...`;
+          onLoopReset({
+            attempt: loopResets,
+            maxAttempts: maxLoopResets,
+            kind: loopHit.kind,
+            source: loopHit.source,
+            reason: loopHit.reason,
+            pattern: loopHit.pattern,
+            contextReset,
+            repeatPenalty: nextPenalty,
+            message: noticeMsg,
+          });
+          onNotice(noticeMsg);
+          step--;
+          continue;
+        }
+        onNotice(
+          `⚠ Генерация остановлена из-за повторного зацикливания модели (${loopHit.reason}) после ${maxLoopResets} автосбросов.`
+        );
+        break;
       }
 
       parser.flush();
@@ -429,6 +838,9 @@ export class AgentEngine {
 
         const execResult = await this.tools.execute(call.name, call.arguments, { signal });
         toolExecutions++;
+        if (execResult?.memoryChanged) {
+          this._syncSystemPrompt();
+        }
         onToolResult({ call, preview, result: execResult });
 
         this.context.appendToolResult({
@@ -464,6 +876,7 @@ export class AgentEngine {
     return {
       stepsRun,
       toolExecutions,
+      loopResets,
       metrics: {
         ttftMs: firstTtftMs ?? lastMetrics?.ttftMs ?? 0,
         loadMs: lastMetrics?.loadMs ?? 0,
@@ -471,6 +884,11 @@ export class AgentEngine {
         tokPerSec: avgTokPerSec,
         promptEvalCount: lastMetrics?.promptEvalCount ?? 0,
         kvCachePct: lastMetrics?.kvCachePct ?? null,
+        provider: lastMetrics?.provider || 'ollama',
+        nodeId: lastMetrics?.nodeId || 'local_ollama',
+        nodeName: lastMetrics?.nodeName || '',
+        nodeModel: lastMetrics?.nodeModel || '',
+        failoverCount: lastMetrics?.failoverCount || 0,
       },
       contextUsage: this.context.getUsageStats(),
     };

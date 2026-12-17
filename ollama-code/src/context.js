@@ -39,12 +39,23 @@ export function estimateMessagesTokens(messages) {
  * and ONLY compact in a single batch when total context passes 75% of `numCtx`.
  */
 export class ContextManager {
-  constructor({ systemPrompt = '', numCtx = 8192 } = {}) {
+  constructor({ systemPrompt = '', numCtx = 8192, ssdTier = null, sessionId = 'default' } = {}) {
     this.systemPrompt = systemPrompt;
     this.numCtx = numCtx;
+    this.ssdTier = ssdTier || null;
+    this.sessionId = sessionId || 'default';
     this.history = []; // excludes system message
     this.compactions = 0;
     this.lastKnownPromptTokens = 0;
+  }
+
+  setSsdTier(ssdTier, sessionId = null) {
+    this.ssdTier = ssdTier || null;
+    if (sessionId) this.sessionId = sessionId;
+  }
+
+  setSessionId(sessionId) {
+    if (sessionId) this.sessionId = String(sessionId);
   }
 
   setSystemPrompt(prompt) {
@@ -52,13 +63,69 @@ export class ContextManager {
   }
 
   setNumCtx(numCtx) {
-    this.numCtx = Math.max(2048, Math.round(numCtx));
+    this.numCtx = Math.max(1024, Math.min(131072, Math.round(numCtx)));
   }
 
   clear() {
     this.history = [];
     this.compactions = 0;
     this.lastKnownPromptTokens = 0;
+    if (this.ssdTier && typeof this.ssdTier.clearSession === 'function') {
+      this.ssdTier.clearSession(this.sessionId);
+    }
+  }
+
+  /**
+   * Export lightweight serializable history for disk persistence (strips raw base64 images to keep file lean).
+   */
+  exportHistory() {
+    return this.history.slice(-80).map((m) => {
+      const copy = { role: m.role, content: typeof m.content === 'string' ? m.content : '' };
+      if (m.tool_name) copy.tool_name = m.tool_name;
+      if (m.tool_call_id) copy.tool_call_id = m.tool_call_id;
+      if (Array.isArray(m.tool_calls) && m.tool_calls.length > 0) copy.tool_calls = m.tool_calls;
+      return copy;
+    });
+  }
+
+  /**
+   * Restore serialized history from disk.
+   */
+  importHistory(items) {
+    if (!Array.isArray(items)) return;
+    this.history = items
+      .filter((m) => m && typeof m.role === 'string')
+      .slice(-80)
+      .map((m) => {
+        const copy = { role: m.role, content: typeof m.content === 'string' ? m.content : '' };
+        if (m.tool_name) copy.tool_name = m.tool_name;
+        if (m.tool_call_id) copy.tool_call_id = m.tool_call_id;
+        if (Array.isArray(m.tool_calls) && m.tool_calls.length > 0) copy.tool_calls = m.tool_calls;
+        return copy;
+      });
+  }
+
+  /**
+   * Truncate history right before the N-th user message (0-based, excluding synthetic [Результат ...] turns).
+   * Enables clean message editing and assistant response regeneration!
+   */
+  truncateBeforeUserTurn(userTurnIndex) {
+    if (userTurnIndex <= 0) {
+      this.history = [];
+      return;
+    }
+    let seen = 0;
+    for (let i = 0; i < this.history.length; i++) {
+      const m = this.history[i];
+      const isRealUser = m.role === 'user' && !(m.content || '').startsWith('[Результат ') && !(m.content || '').startsWith('[Сводка ');
+      if (isRealUser) {
+        if (seen === userTurnIndex) {
+          this.history = this.history.slice(0, i);
+          return;
+        }
+        seen++;
+      }
+    }
   }
 
   appendUser(content, images = null) {
@@ -115,13 +182,31 @@ export class ContextManager {
   getUsageStats() {
     const estimated = this.getEstimatedTokens();
     const pct = Math.min(100, Math.round((estimated / this.numCtx) * 100));
+    const ssdStats = this.ssdTier && typeof this.ssdTier.getSessionStats === 'function'
+      ? this.ssdTier.getSessionStats(this.sessionId)
+      : null;
     return {
       estimated,
       numCtx: this.numCtx,
       pct,
       turns: this.history.length,
       compactions: this.compactions,
+      ssdArchivedChunks: ssdStats?.chunks || 0,
+      ssdArchivedTokens: ssdStats?.tokens || 0,
+      effectiveTokens: estimated + (ssdStats?.tokens || 0),
     };
+  }
+
+  /**
+   * Retrieve relevant evicted chunks from the SSD Context Offload Tier (<2 ms)
+   * so long coding/chat sessions keep effective 64K-256K+ context without bloating active num_ctx.
+   */
+  recallFromSsd(query, { topK = 3, maxChars = 1500 } = {}) {
+    if (!this.ssdTier || !this.ssdTier.enabled || !query) return '';
+    const hits = this.ssdTier.recall(this.sessionId, query, { topK, maxChars });
+    if (!hits || hits.length === 0) return '';
+    const lines = hits.map((h, i) => `(${i + 1}) [${h.role}${h.toolName ? `/${h.toolName}` : ''}]: ${h.text}`);
+    return `[Из SSD-архива предыдущего контекста — для точности ответа]\n${lines.join('\n---\n')}`;
   }
 
   /**
@@ -187,10 +272,20 @@ export class ContextManager {
       }
     }
 
-    const recap = `[Сводка предыдущей части диалога]\n${summaryLines.slice(-18).join('\n')}`;
+    // Archive evicted messages onto SSD before compacting so zero long-range context is lost!
+    let ssdArchived = 0;
+    if (this.ssdTier && this.ssdTier.enabled && typeof this.ssdTier.archiveMessages === 'function') {
+      const arch = this.ssdTier.archiveMessages(this.sessionId, oldSlice);
+      ssdArchived = arch?.archived || 0;
+    }
+
+    const recapHeader = ssdArchived > 0
+      ? `[Сводка предыдущей части диалога · ${ssdArchived} фрагм. выгружено в SSD-архив контекста]`
+      : '[Сводка предыдущей части диалога]';
+    const recap = `${recapHeader}\n${summaryLines.slice(-18).join('\n')}`;
     this.history = [{ role: 'user', content: recap }, ...recentSlice];
     this.compactions++;
     const after = this.getEstimatedTokens();
-    return { compacted: true, before, after };
+    return { compacted: true, before, after, ssdArchived };
   }
 }
